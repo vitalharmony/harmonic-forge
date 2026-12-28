@@ -123,10 +123,17 @@ class PauseCase(unittest.TestCase):
     # AC 1 -----------------------------------------------------------------
     def test_every_lane_window_is_paused(self):
         names = {self.machine.lane(session, n) for n, session in enumerate(
-            ("lanes", "lanes-advisor", "lanes-lane1b", "kenekted", "kenekted-advisor", "leasepal"), 1)}
-        code, out = self.press("pause")
+            ("lanes", "lanes-advisor", "lanes-lane1b", "alpha", "alpha-advisor", "beta"), 1)}
+        code, out = self.press("pause", "--session", "lanes", "--session", "alpha", "--session", "beta")
         self.assertEqual((code, self.machine.frozen()), (0, names))
         self.assertIn("6 lanes paused since", out)
+
+    def test_a_window_that_was_not_named_is_reported_as_left_running(self):
+        lane = self.machine.lane("lanes", 1)
+        self.machine.lane("alpha", 2)
+        code, out = self.press("pause")
+        self.assertEqual((code, self.machine.frozen()), (0, {lane}))
+        self.assertIn("Left running, not a lane: tmux session alpha", out)
 
     def test_only_scopes_that_hold_a_lane_are_paused(self):
         lane = self.machine.lane("lanes", 1)
@@ -225,9 +232,9 @@ class PauseCase(unittest.TestCase):
         with mock.patch.object(lanes_pause.time, "time", return_value=1000.0):
             self.press("pause")
         self.machine.panes.clear()  # the frozen lane's window is no longer listed
-        second = self.machine.lane("kenekted", 2)
+        second = self.machine.lane("alpha", 2)
         with mock.patch.object(lanes_pause.time, "time", return_value=2000.0):
-            code, out = self.press("pause")
+            code, out = self.press("pause", "--session", "alpha")
         self.assertEqual(code, 0)
         self.assertEqual({k: v["since"] for k, v in self.record().items()}, {first: 1000.0, second: 2000.0})
         self.assertIn("2 lanes paused since " + lanes_pause.clock(1000.0), out)
@@ -310,8 +317,8 @@ class PauseCase(unittest.TestCase):
         self.press("pause")
         lanes_pause.record_path().unlink()
         self.machine.panes.clear()
-        new = self.machine.lane("kenekted", 2)
-        self.press("pause")
+        new = self.machine.lane("alpha", 2)
+        self.press("pause", "--session", "alpha")
         self.assertEqual(set(self.record()), {old, new})
 
     def test_a_second_resume_is_harmless(self):
@@ -348,9 +355,9 @@ class PauseCase(unittest.TestCase):
         self.assertIn("1 tmux scope paused, start time unknown.", self.press("status")[1])
 
     def test_the_phone_notice_carries_the_state_and_names_no_lane(self):
-        self.machine.lane("kenekted", 1)
+        self.machine.lane("alpha", 1)
         with mock.patch.object(lanes_pause.time, "time", return_value=1000.0):
-            self.press("pause", "--desktop")
+            self.press("pause", "--desktop", "--session", "alpha")
         text, topic = self.notify.call_args.args
         self.assertEqual(text, f"1 lane paused since {lanes_pause.clock(1000.0)}.")
         self.assertEqual(topic, str(self.home / lanes_pause.ntfy.REMINDER_TOPIC_RELPATH))

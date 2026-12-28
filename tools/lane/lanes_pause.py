@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Pause and resume every lane for a video call (harmonic-forge#2136).
 
-    lanes_pause.py pause|resume|status [--desktop]
+    lanes_pause.py pause|resume|status [--desktop] [--session NAME]...
 
 Each lane is a tmux pane in its own `tmux-spawn-<uuid>.scope`, so
 `systemctl --user freeze` stops a lane and everything it started, and `thaw`
 lets it carry on where it was. Nothing is killed. GitHub drops a push that is
 uploading at the freeze, so the lane must push again.
+
+Pause takes one `--session` for each lane window, the name `lanes-claude
+--session` was given. With none it pauses that launcher's default window.
 
 The record names what Pause froze. It is written before the freeze, so a pause
 killed partway can still be resumed. A missing or damaged record never stops
@@ -32,7 +35,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ntfy  # noqa: E402
 
 RECORD_RELPATH = Path(".local") / "state" / "harmonic-forge" / "lanes-paused.json"
-LANE_SESSION = re.compile(r"(lanes|kenekted|leasepal)(-advisor|-lane1b)?")
+#: `lanes-claude`'s own default window, and the sessions it starts beside a window.
+DEFAULT_SESSION = "lanes"
+BESIDE = ("", "-advisor", "-lane1b")
 SCOPE = re.compile(r"tmux-spawn-[0-9a-f-]+\.scope")
 #: No call may hold the lock for ever: a frozen program can leave a caller waiting.
 CALL_SECONDS = 20
@@ -63,7 +68,7 @@ def scope_of(pid: str) -> str | None:
     return last if SCOPE.fullmatch(last) else None
 
 
-def lane_scopes() -> tuple[dict[str, str], list[str], list[str]]:
+def lane_scopes(windows: list[str]) -> tuple[dict[str, str], list[str], list[str]]:
     """({scope: lane name}, lanes that cannot be paused, other tmux sessions)."""
     code, out, err = run(["tmux", "list-panes", "-a", "-F",
                           "#{session_name} #{pane_index} #{pane_pid}"])
@@ -71,12 +76,13 @@ def lane_scopes() -> tuple[dict[str, str], list[str], list[str]]:
         if "no server running" in err or "error connecting" in err:
             return {}, [], []
         return {}, [f"tmux did not list the lanes ({err.strip() or code})"], []
+    lane_sessions = {window + suffix for window in windows for suffix in BESIDE}
     scopes: dict[str, str] = {}
     unreadable: list[str] = []
     others: set[str] = set()
     for line in out.splitlines():
         session, index, pid = line.rsplit(" ", 2)
-        if not LANE_SESSION.fullmatch(session):
+        if session not in lane_sessions:
             others.add(session)
             continue
         name = f"{session} pane {int(index) + 1}"
@@ -153,8 +159,8 @@ def summary(paused: dict[str, dict]) -> str:
     return f"{len(paused)} lane{'s' if len(paused) > 1 else ''} paused since {since}."
 
 
-def pause() -> tuple[int, list[str]]:
-    lanes, unreadable, others = lane_scopes()
+def pause(windows: list[str]) -> tuple[int, list[str]]:
+    lanes, unreadable, others = lane_scopes(windows)
     if scope_of("self") in lanes:
         return 2, ["Refused: this runs inside a lane, which would freeze itself. Nothing was paused."]
     record, problem = load_record()
@@ -255,6 +261,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("verb", choices=("pause", "resume", "status"))
     parser.add_argument("--desktop", action="store_true", help="also send a phone notice and show a dialog")
+    parser.add_argument("--session", action="append", metavar="NAME",
+                        help=f"a lane window to pause; repeat for each (default: {DEFAULT_SESSION})")
     args = parser.parse_args(argv)
     if args.verb == "status":
         code, lines = status()
@@ -263,7 +271,7 @@ def main(argv: list[str] | None = None) -> int:
         # One press at a time. Released before the notice and the dialog.
         with record_path().with_suffix(".lock").open("a") as lock:
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-            code, lines = pause() if args.verb == "pause" else resume()
+            code, lines = pause(args.session or [DEFAULT_SESSION]) if args.verb == "pause" else resume()
     print("\n".join(lines))
     if args.desktop:
         show(args.verb, code, lines)

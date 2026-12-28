@@ -1534,6 +1534,12 @@ count = 1
 
 [[finding]]
 rule = "project-name"
+path = "tools/lane/lanes_pause.py"
+text = "RECORD_RELPATH = Path(\".local\") / \"state\" / \"harmonic-forge\" / \"lanes-paused.json\""
+count = 1
+
+[[finding]]
+rule = "project-name"
 path = "tools/lane/lanes_reap.py"
 text = "unit = f\"hrse-process-compose-{port}.service\" if port else None"
 count = 1
@@ -1840,6 +1846,18 @@ count = 1
 
 [[finding]]
 rule = "push-notify"
+path = "tools/lane/lanes_pause.py"
+text = "import ntfy"
+count = 1
+
+[[finding]]
+rule = "push-notify"
+path = "tools/lane/lanes_pause.py"
+text = "ntfy.notify(notice, str(Path.home() / ntfy.REMINDER_TOPIC_RELPATH), title=\"Lanes\", label=\"lanes-pause: \")"
+count = 1
+
+[[finding]]
+rule = "push-notify"
 path = "tools/lane/ntfy.py"
 text = "REMINDER_TOPIC_RELPATH = Path(\".local\") / \"share\" / \"ai-playlist-curator\" / \"ntfy-topic\""
 count = 1
@@ -1920,6 +1938,30 @@ count = 1
 rule = "systemd"
 path = "tools/lane/check_cgroup_delegation.py"
 text = "return root / \"user.slice\" / f\"user-{uid}.slice\" / f\"user@{uid}.service\" / \"cgroup.controllers\""
+count = 1
+
+[[finding]]
+rule = "systemd"
+path = "tools/lane/lanes_pause.py"
+text = "_, out, _ = run([\"systemctl\", \"--user\", \"show\", \"-p\", \"Id,ActiveState,FreezerState\", *scopes])"
+count = 1
+
+[[finding]]
+rule = "systemd"
+path = "tools/lane/lanes_pause.py"
+text = "code, out, _ = run([\"systemctl\", \"--user\", \"list-units\", \"--type=scope\", \"--plain\","
+count = 1
+
+[[finding]]
+rule = "systemd"
+path = "tools/lane/lanes_pause.py"
+text = "run([\"systemctl\", \"--user\", \"freeze\", *sorted(lanes)])"
+count = 1
+
+[[finding]]
+rule = "systemd"
+path = "tools/lane/lanes_pause.py"
+text = "run([\"systemctl\", \"--user\", \"thaw\", scope])"
 count = 1
 
 [[finding]]
