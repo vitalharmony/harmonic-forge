@@ -17,7 +17,11 @@ reworded, as `- <statement> (R-NNNN)`, with ` Exception: <ids>` appended from
 Lane. `compaction_marker.resolve_lane` cross-checks `LANE` against the
 payload's `cwd` (harmonic-forge#479): a `-lane2` checkout gets the Lane 2
 digest whatever `LANE` says. Lane 1, 2 or 3 maps to its manifest; anything
-else, unset included, gets `nolane.txt`.
+else, unset included, gets `nolane.txt`, whose text opens with `NOLANE_LINE`.
+A session with `LANE` set and no `LANE_AGENT` was not started by the launcher,
+which exports both, so it gets the no-lane text and `STRAY_LANE_WARNING`, in any
+folder (harmonic-forge#2219). A plain `claude` started from a launched lane's
+shell inherits both variables and is not told apart.
 
 Emits only when the SessionStart `source` is startup, clear or compact: a
 resumed or forked session's transcript already holds the digest. A payload
@@ -68,6 +72,9 @@ HEADINGS = {
     NOLANE_FILE: "# No-lane digest" + _BODY,
 }
 CARD_HEADING = "# Precheck card"
+NOLANE_LINE = "No-lane session: forge's pieces are loaded, not enforced."
+STRAY_LANE_WARNING = ("WARNING: LANE is set, but the lane launcher did not start this session, so it is "
+                      "not a lane session. Start one with lane1, lane2 or lane3.")
 MANIFEST_LINE = re.compile(r"^(R-\d{4}) ([0-9a-f]{8})$")
 
 
@@ -195,18 +202,21 @@ def card(rows: dict[str, dict], digests: Path = DIGESTS) -> str:
     return "\n".join(line for _label, line in _block(CARD_HEADING, CARD_FILE, rows, digests))
 
 
-def lines_of(lane: str | None, rows: dict[str, dict], digests: Path = DIGESTS) -> list[tuple[str, str]]:
-    """Every (label, line) of the context in emitted order: heading + rule lines, blank
-    line, card heading + card lines. `context` joins these and `overflow` walks them, so
-    the id `overflow` names is always the line that holds character LIMIT."""
+def lines_of(lane: str | None, rows: dict[str, dict], digests: Path = DIGESTS,
+             stray: bool = False) -> list[tuple[str, str]]:
+    """Every (label, line) of the context in emitted order: the no-lane opening, heading +
+    rule lines, blank line, card heading + card lines. `context` joins these and `overflow`
+    walks them, so the id `overflow` names is always the line that holds character LIMIT."""
     name = role_file(lane)
-    return (_block(HEADINGS[name], name, rows, digests) + [(CARD_FILE, "")]
+    opening = [NOLANE_LINE, *([STRAY_LANE_WARNING] if stray else [])] if name == NOLANE_FILE else []
+    return ([(name, line) for line in opening]
+            + _block(HEADINGS[name], name, rows, digests) + [(CARD_FILE, "")]
             + _block(CARD_HEADING, CARD_FILE, rows, digests))
 
 
-def context(lane: str | None, rows: dict[str, dict], digests: Path = DIGESTS) -> str:
-    """heading + rule lines, blank line, card heading + card lines."""
-    return "\n".join(line for _label, line in lines_of(lane, rows, digests))
+def context(lane: str | None, rows: dict[str, dict], digests: Path = DIGESTS, stray: bool = False) -> str:
+    """The lines of `lines_of`, joined."""
+    return "\n".join(line for _label, line in lines_of(lane, rows, digests, stray))
 
 
 def pin_drift(rows: dict[str, dict], digests: Path = DIGESTS) -> list[str]:
@@ -226,12 +236,13 @@ def pin_drift(rows: dict[str, dict], digests: Path = DIGESTS) -> list[str]:
     return problems
 
 
-def overflow(lane: str | None, rows: dict[str, dict], digests: Path = DIGESTS) -> str | None:
+def overflow(lane: str | None, rows: dict[str, dict], digests: Path = DIGESTS,
+             stray: bool = False) -> str | None:
     """The label of the first line, in emitted order, that takes the context to LIMIT or
     more characters (a rule id, or a manifest file name for a heading or the blank line
     before the card), else None. Walks `lines_of`, the sequence `context` joins."""
     total = 0
-    for index, (label, line) in enumerate(lines_of(lane, rows, digests)):
+    for index, (label, line) in enumerate(lines_of(lane, rows, digests, stray)):
         total += len(line) + (1 if index else 0)
         if total >= LIMIT:
             return label
@@ -251,11 +262,15 @@ def main() -> int:
         # Imported here, not at module level: compaction_marker does work at import
         # (MARKER_DIR from tempfile.gettempdir()), and a failure there must reach the
         # catch-all below, not escape as a traceback (AC5).
-        from compaction_marker import resolve_lane
-        lane, _ = resolve_lane(dict(os.environ), cwd if isinstance(cwd, str) and cwd else os.getcwd())
+        from compaction_marker import lane_of, resolve_lane
+        env = dict(os.environ)
+        lane, _ = resolve_lane(env, cwd if isinstance(cwd, str) and cwd else os.getcwd())
+        stray = lane_of(env) != "unknown" and not env.get("LANE_AGENT")
+        if stray:
+            lane = None
         try:
             rows = load_registry()
-            text = context(lane, rows)
+            text = context(lane, rows, stray=stray)
         except Unreadable as exc:
             print(f"role_digest: cannot read {exc}: no digest emitted", file=sys.stderr)
             return 0
@@ -263,7 +278,7 @@ def main() -> int:
             # Operator ruling 2026-12-09 ("1 y"): the build test is the stop, and a
             # run-time overflow (an uncommitted edit) still says which rule did it.
             print(f"role_digest: {role_file(lane)} reaches {len(text)} characters (cap {LIMIT}) at "
-                  f"{overflow(lane, rows)}: Claude Code will show a 2,000-character preview",
+                  f"{overflow(lane, rows, stray=stray)}: Claude Code will show a 2,000-character preview",
                   file=sys.stderr)
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart",
                                                  "additionalContext": text}}))

@@ -48,11 +48,14 @@ def tearDownModule():
 
 
 def run(lane: str | None, payload: dict | str | None, script: Path = SCRIPT,
-        cwd: str | None = None) -> subprocess.CompletedProcess:
-    """Run the hook. A dict payload gets `cwd` (default NEUTRAL) unless it names one."""
-    env = {k: v for k, v in os.environ.items() if k != "LANE"}
+        cwd: str | None = None, launched: bool = True) -> subprocess.CompletedProcess:
+    """Run the hook. A dict payload gets `cwd` (default NEUTRAL) unless it names one. A
+    lane is `launched`, as the launcher exports `LANE_AGENT` with `LANE`, unless told not."""
+    env = {k: v for k, v in os.environ.items() if k not in ("LANE", "LANE_AGENT")}
     if lane is not None:
         env["LANE"] = lane
+        if launched:
+            env["LANE_AGENT"] = "claude"
     if isinstance(payload, dict):
         payload = json.dumps({"cwd": cwd or NEUTRAL, **payload})
     return subprocess.run([sys.executable, str(script)], input=payload or "", capture_output=True,
@@ -145,7 +148,8 @@ class Verbatim(unittest.TestCase):
                     self.assertTrue(line.startswith(f"- {row['statement']} ({rid})"))
         for lane in LANES:
             name = rd.role_file(lane)
-            lines = emitted(run(lane, {"source": "startup"})).split("\n\n")[0].splitlines()[1:]
+            lines = emitted(run(lane, {"source": "startup"})).split("\n\n")[0].splitlines()
+            lines = lines[lines.index(rd.HEADINGS[name]) + 1:]
             with self.subTest(lane=lane):
                 self.assertEqual(lines, [rd.render_line(ROWS[rid]) for rid in ids_of(name)])
 
@@ -471,6 +475,67 @@ class LaneCrossCheck(unittest.TestCase):
             with self.subTest(lane=lane):
                 proc = run(lane, {"source": "startup", "cwd": "/x/harmonic-forge-lane2"})
                 self.assertTrue(emitted(proc).startswith("# Lane 2 digest"))
+
+
+class NoLaneOpening(unittest.TestCase):
+    """harmonic-forge#2219: a session the launcher did not start is told that forge's
+    pieces are loaded and not enforced, and one with `LANE` set to use the launcher."""
+
+    LINE = "No-lane session: forge's pieces are loaded, not enforced."
+    WARNING = "WARNING: LANE is set, but the lane launcher did not start this session"
+
+    def _stray(self, lane: str, cwd: str | None = None) -> str:
+        return emitted(run(lane, {"source": "startup"}, cwd=cwd, launched=False))
+
+    def test_a_no_lane_text_opens_with_the_line(self):
+        for source in ("startup", "clear", "compact"):
+            with self.subTest(source=source):
+                first, second = emitted(run(None, {"source": source})).splitlines()[:2]
+                self.assertEqual(first, self.LINE)
+                self.assertTrue(second.startswith("# No-lane digest"))
+        for source in ("resume", "fork"):
+            with self.subTest(source=source):
+                self.assertEqual(run(None, {"source": source}).stdout, "")
+
+    def test_a_lane_without_the_launcher_is_warned(self):
+        for lane in ("1", "2", "3"):
+            with self.subTest(lane=lane):
+                lines = self._stray(lane).splitlines()
+                self.assertEqual(lines[0], self.LINE)
+                self.assertTrue(lines[1].startswith(self.WARNING), lines[1])
+                self.assertTrue(lines[2].startswith("# No-lane digest"))
+        self.assertNotIn(self.WARNING, emitted(run(None, {"source": "startup"})))
+
+    def test_a_launched_lane_shows_neither(self):
+        for lane in ("1", "2", "3"):
+            with self.subTest(lane=lane):
+                text = emitted(run(lane, {"source": "startup"}))
+                self.assertEqual(text, rd.context(lane, ROWS))
+                self.assertNotIn(self.LINE, text)
+                self.assertNotIn(self.WARNING, text)
+
+    def test_the_folder_does_not_make_it_a_lane(self):
+        """No `LANE` in a lane folder keeps that lane's text, as before."""
+        self.assertIn(self.WARNING, self._stray("1", cwd="/x/harmonic-forge-lane2"))
+        plain = emitted(run(None, {"source": "startup"}, cwd="/x/harmonic-forge-lane2"))
+        self.assertTrue(plain.startswith("# Lane 2 digest"))
+
+    def test_the_two_lines_count_toward_the_limit(self):
+        self.assertLess(len(rd.context(None, ROWS, stray=True)), CONTEXT_LIMIT)
+        self.assertIsNone(rd.overflow(None, ROWS, stray=True))
+        digests = _fixture(Path(self.enterContext(tempfile.TemporaryDirectory())))
+        rows = copy.deepcopy(ROWS)
+        taken = set(ids_of("nolane.txt")) | set(ids_of("card.txt"))
+        pad, last = [rid for rid in rows if rid not in taken][:2]
+        opening = len(self.LINE) + len(rd.STRAY_LANE_WARNING) + 2
+        with (digests / "nolane.txt").open("a", encoding="utf-8") as fh:
+            fh.write("".join(f"{rid} {rd.pin_of(rows[rid])}\n" for rid in (pad, last)))
+        # The role block, both lines counted, ends 5 characters past the limit, inside `last`.
+        rows[pad]["statement"] = rows[last]["statement"] = ""
+        block = len(rd.context(None, rows, digests, stray=True)) - len("\n\n" + rd.card(rows, digests))
+        rows[last]["statement"] = "l" * opening
+        rows[pad]["statement"] = "p" * (CONTEXT_LIMIT + 5 - block - opening)
+        self.assertEqual(rd.overflow(None, rows, digests, stray=True), last)
 
 
 class Selection(unittest.TestCase):
