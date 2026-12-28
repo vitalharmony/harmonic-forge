@@ -1220,13 +1220,13 @@ path = "tools/lane/lanes_pause.py"
   exact = true
   examples = {match = [["status"]], not_match = [["status", "--desktop"], ["pause"]]}
   class = "read"
-  cite = ["tools/lane/lanes_pause.py:213", "tools/lane/lanes_pause.py:258-259"]
+  cite = ["tools/lane/lanes_pause.py:214", "tools/lane/lanes_pause.py:259-260"]
   [[tool.mode]]
   name = "pause, resume, --desktop"
   match = []
   class = "shared-state"
   gap = "no dry run; freezes or thaws every lane's systemd scope and writes the pause record; --desktop also sends the operator one phone notice"
-  cite = ["tools/lane/lanes_pause.py:175", "tools/lane/lanes_pause.py:200", "tools/lane/lanes_pause.py:141", "tools/lane/lanes_pause.py:240"]
+  cite = ["tools/lane/lanes_pause.py:176", "tools/lane/lanes_pause.py:201", "tools/lane/lanes_pause.py:142", "tools/lane/lanes_pause.py:241"]
 
 [[tool]]
 path = "tools/lane/lanes_reap.py"

@@ -5,7 +5,8 @@
 
 Each lane is a tmux pane in its own `tmux-spawn-<uuid>.scope`, so
 `systemctl --user freeze` stops a lane and everything it started, and `thaw`
-lets it carry on where it was. Nothing is killed.
+lets it carry on where it was. Nothing is killed. GitHub drops a push that is
+uploading at the freeze, so the lane must push again.
 
 The record names what Pause froze. It is written before the freeze, so a pause
 killed partway can still be resumed. A missing or damaged record never stops

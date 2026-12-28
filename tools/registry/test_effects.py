@@ -1060,13 +1060,14 @@ class TestExamples(unittest.TestCase):
 
     def test_required_modes_carry_examples(self):
         # AC1: every forge precheck and exact mode, 15 at d6455720; 16 with harmonic-forge#1905;
-        # 17 with harmonic-forge#1751; 18 with harmonic-forge#1880.
+        # 17 with harmonic-forge#1751; 18 with harmonic-forge#1880; 19 with harmonic-forge#1920;
+        # 20 with harmonic-forge#2136.
         self.assertEqual(effects.examples_missing(REGISTRY), [])
         required = {(t["path"], m["name"]) for t in REGISTRY["tools"] for m in t["modes"]
                     if "precheck" in m or m.get("exact")}
         carrying = {(t["path"], m["name"]) for t in REGISTRY["tools"] for m in t["modes"] if "examples" in m}
         self.assertEqual(carrying, required)
-        self.assertEqual(len(required), 19)
+        self.assertEqual(len(required), 20)
 
     def test_a_missing_example_is_named_by_validate(self):
         registry = live_copy(KILL_EXAMPLES, "")
