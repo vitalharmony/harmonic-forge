@@ -280,28 +280,28 @@ replay_tool = "imc_waiver"
   match = ["record"]
   class = "external-publish"
   guard_kind = "operator-grant"
-  guard = "IMC on a BATCH line: record refuses with no hook-written waiver record (tools/gh/imc_waiver.py:307-310)"
-  cite = ["tools/gh/imc_waiver.py:307-310", "tools/gh/imc_waiver.py:329"]
+  guard = "IMC on a BATCH line: record refuses with no hook-written waiver record (tools/gh/imc_waiver.py:317-320)"
+  cite = ["tools/gh/imc_waiver.py:317-320", "tools/gh/imc_waiver.py:339"]
   provenance = "minted"
   [[tool.mode]]
   name = "end"
   match = ["end"]
   class = "external-publish"
   gap = "posts the end comment and archives the receipt with no dry run"
-  cite = ["tools/gh/imc_waiver.py:567"]
+  cite = ["tools/gh/imc_waiver.py:657", "tools/gh/imc_waiver.py:653"]
   provenance = "minted"
   [[tool.mode]]
   name = "retire --all-closed"
   match = ["retire", "--all-closed"]
   class = "shared-state"
   gap = "archives every closed issue's waiver receipt"
-  cite = ["tools/gh/imc_waiver.py:728", "tools/gh/imc_waiver.py:659", "tools/gh/imc_waiver.py:667"]
+  cite = ["tools/gh/imc_waiver.py:780", "tools/gh/imc_waiver.py:749", "tools/gh/imc_waiver.py:757"]
   [[tool.mode]]
   name = "retire --key"
   match = ["retire"]
   class = "shared-state"
   gap = "archives one waiver receipt"
-  cite = ["tools/gh/imc_waiver.py:735", "tools/gh/imc_waiver.py:659", "tools/gh/imc_waiver.py:667"]
+  cite = ["tools/gh/imc_waiver.py:712", "tools/gh/imc_waiver.py:749", "tools/gh/imc_waiver.py:757"]
 
 [[tool]]
 path = "tools/gh/install_gh_shim.sh"
@@ -443,13 +443,29 @@ path = "tools/gh/lane_transition_report.py"
   cite = ["tools/gh/lane_transition_report.py:281", "tools/gh/lane_transition_report.py:288"]
 
 [[tool]]
+path = "tools/gh/merge_grant.py"
+  [[tool.mode]]
+  name = "status"
+  match = ["status"]
+  class = "read"
+  cite = ["tools/gh/merge_grant.py:355"]
+  [[tool.mode]]
+  name = "sync"
+  match = ["sync"]
+  class = "external-publish"
+  guard_kind = "operator-grant"
+  guard = "BATCH or /release line: sync posts only a grant the prompt hook wrote for this repo, or its end (tools/gh/merge_grant.py:239)"
+  cite = ["tools/gh/merge_grant.py:239", "tools/gh/merge_grant.py:229"]
+  provenance = "minted"
+
+[[tool]]
 path = "tools/gh/merge_record.py"
   [[tool.mode]]
   name = "judge"
   match = []
   class = "external-publish"
   gap = "writes the merge-record commit status with no dry run; a status written by hand never satisfies the check, which is pinned to the GitHub Actions app"
-  cite = ["tools/gh/merge_record.py:319-320"]
+  cite = ["tools/gh/merge_record.py:357-358"]
   provenance = "no-body"
 
 [[tool]]
@@ -898,7 +914,7 @@ path = "tools/lane/belt_plan.py"
   class = "shared-state"
   note = "SIGTERMs this claude process's earlier-conversation watcher of the same scope"
   gap = "signals a process with no dry run; /proc identity is re-checked, not pinned, before the signal (harmonic-forge#1844 Q2)"
-  cite = ["tools/lane/belt_plan.py:110", "tools/lane/belt_plan.py:132", "tools/lane/belt_plan.py:403", "tools/lane/belt_plan.py:475"]
+  cite = ["tools/lane/belt_plan.py:114", "tools/lane/belt_plan.py:172", "tools/lane/belt_plan.py:417", "tools/lane/belt_plan.py:490"]
 
 [[tool]]
 path = "tools/lane/build_cross_family_brief.py"
@@ -1456,7 +1472,7 @@ guard = "batch_gate.py:50 (batch_auth.decide: allow on a live BATCH or release g
 replay_tool = "gh-pr-merge"
 provenance = "no-body"
 validates = [
-  {class = "receipt", cite = "tools/hooks/batch_auth.py:1363-1417"},
+  {class = "receipt", cite = "tools/hooks/batch_auth.py:1778-1825"},
   {class = "receipt", cite = "tools/hooks/batch_gate.py:50"},
 ]
 
@@ -1467,7 +1483,7 @@ match = {adjacent = ["issue", "close"], recognizer = "classify_issue_close"}
 class = "external-publish"
 read_shape = "none"
 guard_kind = "hook"
-guard = "batch_gate.py:50 (batch_auth.decide asks on every close but one: an IMC key's canonical close whose R-0415 preconditions verify live, batch_auth.py:1429-1450)"
+guard = "batch_gate.py:50 (batch_auth.decide asks on every close but one: an IMC key's canonical close whose R-0415 preconditions verify live, batch_auth.py:1371-1486)"
 replay_tool = "gh-issue-close"
 provenance = {body = ["--comment", "-c"]}
 

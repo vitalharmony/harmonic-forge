@@ -129,6 +129,36 @@ class AuthorizationCheckTests(unittest.TestCase):
             self.assertEqual(bp.check_authorization("F509").status, bp.UNKNOWN)
 
 
+class GrantRecordTests(unittest.TestCase):
+    """harmonic-forge#2242: is the live grant on GitHub, where `merge-record` reads it?"""
+
+    def rows(self, posted, prs=()) -> list[bp.Finding]:
+        import merge_grant
+        with mock.patch.object(merge_grant, "is_posted", side_effect=[posted]) as asked, \
+                mock.patch.object(bp, "_open_prs", return_value=list(prs)), \
+                mock.patch.object(bp, "check_preclose", return_value=bp.Finding("F509", "preclose", bp.OK, "")), \
+                mock.patch.object(bp, "check_release", side_effect=lambda *a: a[3]), \
+                mock.patch.object(bp, "check_pr", return_value=([], None, [])), \
+                mock.patch("batch_context.live_batch_keys", return_value=["F509"]):
+            found, _line = bp.check_key("F509")
+        asked.assert_called_once_with("F509", prs[0] if prs else None)
+        return [f for f in found if f.guard == "grant on GitHub"]
+
+    def test_the_row_says_whether_it_is_posted_and_how_to_post_it(self) -> None:
+        for prs in ((), ("77",)):
+            with self.subTest(prs):
+                self.assertEqual([f.status for f in self.rows(True, prs)], [bp.OK])
+                row, = self.rows(False, prs)
+                self.assertEqual(row.status, bp.UNMET)
+                self.assertIn("merge_grant.py sync", row.detail)
+
+    def test_no_live_grant_has_no_row(self) -> None:
+        self.assertEqual(self.rows(None), [])
+
+    def test_a_grant_that_cannot_be_read_is_unknown(self) -> None:
+        self.assertEqual([f.status for f in self.rows(OSError("x"))], [bp.UNKNOWN])
+
+
 class ReportTests(unittest.TestCase):
     def _report(self, preclose: bp.Finding, live: list[str]) -> tuple[str, int]:
         with mock.patch.object(bp, "check_preclose", return_value=preclose), \

@@ -171,7 +171,7 @@ class DecideTests(Fixture):
         self.decide()
         self.assertEqual(self.calls, [
             ["gh", "pr", "list", "--repo", rg.REPO, "--head", "release/0.5.0", "--state", "all", "--limit",
-             "1000", "--json", "number,headRefName,headRefOid,baseRefName,isCrossRepository,mergedAt"],
+             "1000", "--json", "number,state,headRefName,headRefOid,baseRefName,isCrossRepository,mergedAt"],
             ["gh", "api", f"repos/{rg.REPO}/compare/main...{SHA}", "--jq", "[.files[] | [.filename, .status]]"]])
 
     def test_a_merged_pr_from_the_branch_ends_it(self) -> None:

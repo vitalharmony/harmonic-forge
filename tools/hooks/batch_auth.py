@@ -470,11 +470,15 @@ def _archive_pruned(entries: list[dict]) -> int:
         origin_of=lambda e: archive.origin_for_key(e.get("key")))
 
 
-def _all_revoked(entry: dict) -> bool:
-    """Every target was revoked by `revoke()` (harmonic-forge#1145)."""
-    targets = entry.get("targets") or []
-    return bool(targets) and all(
-        str(t.get("consumed_by") or "").startswith("revoked-") for t in targets)
+def merge_targets(entry: dict) -> list[dict]:
+    return [t for t in entry.get("targets") or [] if isinstance(t, dict)
+            and "merge" in str(t.get("action", "")).lower()]
+
+
+def _used_up(entry: dict) -> bool:
+    """Every merge target is consumed, by a merge or by `revoke()` (harmonic-forge#2242)."""
+    merges = merge_targets(entry)
+    return bool(merges) and all(t.get("consumed") for t in merges)
 
 
 def top_up(
@@ -483,17 +487,16 @@ def top_up(
     ttl_hours: float = DEFAULT_TTL_HOURS,
     state_path: Path | None = None,
     session_id: str | None = None,
-    rearm_revoked: bool = False,
+    rearm_used_up: bool = False,
     rearmed: list[str] | None = None,
 ) -> list[str]:
     """Extend a live grant instead of replacing it; authorize fresh keys.
 
-    harmonic-forge#1145: with `rearm_revoked`, a live entry whose EVERY target
-    was revoked (`consumed_by` starting `revoked-`, written only by `revoke()`)
-    is replaced by a fresh grant and its key appended to `rearmed`. Only the
-    operator-prompt hook passes it; the `top-up` CLI and every other caller
-    keep "a live key's targets are never rewritten". A target spent on a real
-    merge never qualifies, so a mixed entry is extended, not re-armed.
+    harmonic-forge#1145, #2242: with `rearm_used_up`, a live entry whose EVERY
+    merge target is consumed, by a merge or by `revoke()`, is replaced by a fresh
+    grant and its key appended to `rearmed`. Only the operator-prompt hook passes
+    it; the `top-up` CLI and every other caller keep "a live key's targets are
+    never rewritten". An entry with one merge target left is extended, not re-armed.
 
     **`authorize()` REPLACES an entry outright**, resetting consumption and
     wiping every recorded `link_pr` mapping. That was safe while its only
@@ -525,8 +528,8 @@ def top_up(
         for raw_key in keys:
             key = raw_key.upper()
             entry = state.get(key)
-            if entry is not None and _entry_live(entry, now) and rearm_revoked \
-                    and _all_revoked(entry):
+            if entry is not None and _entry_live(entry, now) and rearm_used_up \
+                    and _used_up(entry):
                 owners = entry.get("session_ids")
                 key, state[key] = _fresh_entry(raw_key, now, expires, actions, session_id)
                 if isinstance(owners, list):
@@ -1463,8 +1466,11 @@ def _imc_close_verified(repo: str, number: int, state: dict) -> bool:
                          ".[] | {association: .author_association, body}"])
         if code != 0:
             return False
+        # A merge-grant record that a belt tick posts after the close comment is not news.
+        import merge_grant  # noqa: PLC0415
         trusted = [c for c in (json.loads(line) for line in out.splitlines() if line.strip())
-                   if c.get("association") in _TRUSTED_ASSOCIATIONS]
+                   if c.get("association") in _TRUSTED_ASSOCIATIONS
+                   and not merge_grant.is_record(c.get("body"))]
         if not trusted:
             return False
         body = str(trusted[-1].get("body") or "")

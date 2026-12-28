@@ -158,12 +158,14 @@ class PlanOutput(unittest.TestCase):
     def test_belt_plan_tick_lane1_only(self):
         """harmonic-forge#1448 AC4 and #1477 AC2: Lane 1's tick runs the
         precheck report, then the lane's own task-list scan; #1600 AC3: then the
-        stale temp-dir sweep; #1453: then the pending UI plan grant sweep."""
+        stale temp-dir sweep; #1453: then the pending UI plan grant sweep;
+        #2242: then the merge grants not on GitHub yet."""
         self.assertEqual(json.loads(_run_vh("1").stdout)["tick"],
                          ["python3 ~/harmonic-forge/tools/precheck/gate_report.py --new-cases --mark-seen",
                           "python3 ~/harmonic-forge/tools/lane/tick_scan.py",
                           "python3 ~/harmonic-forge/tools/lane/tmp_sweep.py",
-                          "python3 ~/harmonic-forge/tools/gh/ui_grant.py sweep"])
+                          "python3 ~/harmonic-forge/tools/gh/ui_grant.py sweep",
+                          "python3 ~/harmonic-forge/tools/gh/merge_grant.py sync"])
         for lane in ("2", "3"):
             self.assertNotIn("tick", json.loads(_run_vh(lane).stdout))
 
@@ -173,7 +175,7 @@ class PlanOutput(unittest.TestCase):
         sys.path.insert(0, str(HERE.parent / "precheck"))
         import lint  # noqa: PLC0415
         tick = json.loads(_run_vh("1").stdout)["tick"]
-        self.assertEqual(len(tick), 4)
+        self.assertEqual(len(tick), 5)
         for command in tick:
             self.assertIsNone(lint.refuses(command, None, set()), command)
         self.assertIsNotNone(lint.refuses(" ; ".join(belt_plan.TICK_COMMANDS), None, set()))

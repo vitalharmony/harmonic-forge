@@ -9,12 +9,15 @@ runs the local hooks. The hooks keep their decisions and answer sooner.
 `decide` holds the rules, in order:
 
 1. the merge would close an issue (GitHub's own list): `failure`;
-2. a bot's PR: `success`;
+2. a bot's PR needs no review record;
 3. the PR names no issue: `failure`;
 4. a `tooling-exception` issue: its newest preclose record must cover this head;
 5. any other issue: its newest Lane 3 report must be a PASS for this head, or a
    carry-forward must bring a PASS to it;
-6. except that a PR of release documents alone needs no report.
+6. except that a PR of release documents alone needs no report;
+7. whatever passes so far, a bot's PR and a release's included, also needs the
+   operator's live merge grant on record (`merge_grant.py`): on the issue as
+   `F<issue>`, or on the PR as `F<PR>`. Without one it is `pending`.
 
 A read that fails is `failure` and names the read. `pending` means that the
 record is not there yet. Both block a merge.
@@ -37,6 +40,7 @@ import os
 import subprocess
 import sys
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 
 _TOOLS = Path(__file__).resolve().parents[1]
@@ -48,6 +52,7 @@ import block_missing_preclose_inspection as guard  # noqa: E402
 import check_lane3_ready as clr  # noqa: E402
 import gate_ci  # noqa: E402
 import manifest_scope  # noqa: E402
+import merge_grant  # noqa: E402
 import preclose_passes  # noqa: E402
 import preclose_record  # noqa: E402
 
@@ -59,7 +64,8 @@ FETCH_SECONDS = 120
 GH_SECONDS = 60
 #: Worst first: two PRs on one head share its one status.
 WORST = ("failure", "pending", "success")
-RELEASE_DOCS = ("README.md", "docs/ROADMAP.md")
+#: `release_grant.DOCS`, which a test holds this to.
+RELEASE_DOCS = ("README.md", "docs/ROADMAP.md", "docs/ide.md")
 RELEASE_NOTES = "release-notes/"
 
 
@@ -72,6 +78,7 @@ class Facts:
     """What was read about one PR. `decide` reads nothing else."""
 
     repo: str
+    number: int
     head: str
     closing: list[str] = field(default_factory=list)
     #: `merge_issues`' answer: a list, `UNRESOLVED`, or None for a failed read.
@@ -81,15 +88,40 @@ class Facts:
     receipt: dict | None = None
     accepted: bool = False
     refusal: str | None = None
-    #: Any other issue: the account's own comments, every path the PR touches,
-    #: and why the carried change is not this head's.
+    #: The account's own comments, on the issue and on the PR.
     comments: list[dict] = field(default_factory=list)
+    pr_comments: list[dict] = field(default_factory=list)
+    #: Any other issue: every path the PR touches, and why the carried change is
+    #: not this head's.
     paths: list[str] = field(default_factory=list)
     patch_refusals: list[str] = field(default_factory=list)
 
 
-def decide(facts: Facts) -> tuple[str, str]:
-    """`(state, description)` for one PR. Reads nothing."""
+def decide(facts: Facts, now: datetime) -> tuple[str, str]:
+    """`(state, description)` for one PR at `now`. Reads nothing."""
+    state, text = _reviewed(facts)
+    return _granted(facts, text, now) if state == "success" else (state, text)
+
+
+def _granted(facts: Facts, text: str, now: datetime) -> tuple[str, str]:
+    """The one rule every passing PR still has to meet: a live merge grant."""
+    threads = [(merge_grant.batch_auth.issue_key(facts.repo, number), comments)
+               for number, comments in [*((issue, facts.comments) for issue in facts.issues[:1]),
+                                        (facts.number, facts.pr_comments)]]
+    reasons = []
+    for key, comments in threads:
+        why = merge_grant.covers(comments, key, facts.head, now)
+        if why is None:
+            until = merge_grant.live_until(comments, key, facts.head, now)
+            return "success", f"{text}; merge grant until {merge_grant.local_time(until)}"
+        if why != merge_grant.NO_RECORD:
+            reasons.append(why)
+    why = f" ({'; '.join(reasons)})" if reasons else ""
+    return "pending", f"no live merge grant: BATCH {threads[0][0]}{why}"
+
+
+def _reviewed(facts: Facts) -> tuple[str, str]:
+    """The review record's own answer, before the grant is asked about."""
     if facts.closing:
         return "failure", f"the merge would close {', '.join(facts.closing)}: unlink it from the PR"
     if facts.issues is None:
@@ -212,9 +244,14 @@ def own_comments(comments: list[dict], account: str) -> list[dict]:
     return [c for c in comments if manifest_scope.same_login(c.get("login"), account)]
 
 
+def _thread(what: str, repo: str, number: int, account: str) -> list[dict]:
+    return own_comments(read_rows(what, f"repos/{repo}/issues/{number}/comments?per_page=100",
+                                  "{id, created_at, updated_at, body, login: .user.login}"), account)
+
+
 def gather(repo: str, number: int, head: str, account: str) -> Facts:
     """Read what `decide` needs for one PR, and no more. Raises on a failed read."""
-    facts = Facts(repo, head)
+    facts = Facts(repo, number, head)
     view = read_json("the PR", "pr", "view", str(number), "--repo", repo, "--json",
                      "headRefOid,changedFiles,closingIssuesReferences")
     if view.get("headRefOid") != head:
@@ -226,15 +263,19 @@ def gather(repo: str, number: int, head: str, account: str) -> Facts:
     if facts.closing:
         return facts
     facts.issues = guard.merge_issues(repo, str(number))
-    if not isinstance(facts.issues, list) or not facts.issues:
+    if not isinstance(facts.issues, list):
+        return facts
+    facts.pr_comments = _thread("the PR's comments", repo, number, account)
+    if not facts.issues:
         return facts
     issue = int(facts.issues[0])
     data = read_json(f"issue #{issue}", "api", f"repos/{repo}/issues/{issue}")
     facts.labels = {label["name"] for label in data["labels"]}
+    facts.comments = _thread(f"#{issue}'s comments", repo, issue, account)
     if guard.TOOLING_EXCEPTION_LABEL in facts.labels:
         _gather_tooling(facts, number, issue)
     else:
-        _gather_gated(facts, number, issue, account, view.get("changedFiles"))
+        _gather_gated(facts, number, view.get("changedFiles"))
     return facts
 
 
@@ -250,16 +291,13 @@ def _gather_tooling(facts: Facts, number: int, issue: int) -> None:
             raise ReadFailed("the PR's commits")
 
 
-def _gather_gated(facts: Facts, number: int, issue: int, account: str, changed: object) -> None:
+def _gather_gated(facts: Facts, number: int, changed: object) -> None:
     rows = read_rows("the PR's files", f"repos/{facts.repo}/pulls/{number}/files?per_page=100",
                      "{filename, previous_filename}")
     if len(rows) != changed:
         # GitHub lists 3,000 files at most, and a part cannot show "only documents".
         raise ReadFailed(f"the PR's files ({len(rows)} of {changed})")
     facts.paths = [path for row in rows for path in (row["filename"], row["previous_filename"]) if path]
-    facts.comments = own_comments(
-        read_rows(f"#{issue}'s comments", f"repos/{facts.repo}/issues/{issue}/comments?per_page=100",
-                  "{id, created_at, updated_at, body, login: .user.login}"), account)
     fields = carried(facts)
     if fields and not carried_refusals(facts, fields):
         # The PR's head stands in for the merge base: it is fetched already, so it adds no fetch.
@@ -274,7 +312,7 @@ def judge(repo: str, number: int, head: str, account: str) -> tuple[str, str]:
     """`decide`, with every failure to read turned into `failure`, so one PR
     never stops the others."""
     try:
-        return decide(gather(repo, number, head, account))
+        return decide(gather(repo, number, head, account), datetime.now(timezone.utc))
     except ReadFailed as exc:
         return "failure", f"could not read {exc}"
     except (Exception, SystemExit) as exc:  # noqa: BLE001 -- a fault never reads as a record

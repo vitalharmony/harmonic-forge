@@ -738,6 +738,25 @@ class EndTests(unittest.TestCase):
         entry = json.loads(self.batch.read_text())[KEY]
         self.assertTrue(all(t["consumed"] for t in entry["targets"]))
 
+    def test_end_puts_the_revoked_grant_on_record_as_ended(self) -> None:
+        import merge_grant  # noqa: PLC0415
+        with patch.object(merge_grant, "STATE_DIR", self.tmp / "merge-grants"), \
+                patch.dict(imc_waiver.os.environ, {"LANE": "1"}), \
+                patch.object(merge_grant.imc_waiver, "post_and_confirm", return_value=URL) as post:
+            self.assertEqual(self.end()["status"], "ended")
+        self.assertEqual([call.args[2].split("\n", 1)[0] for call in post.call_args_list],
+                         [f"## Merge grant ended — {KEY}", f"## IMC ended — {KEY}"])
+
+    def test_a_failed_grant_record_never_fails_the_end(self) -> None:
+        import merge_grant  # noqa: PLC0415
+        for fault in (SystemExit("refused"), RuntimeError("boom")):
+            with self.subTest(fault=fault), patch.object(merge_grant, "sync", side_effect=fault):
+                self.setUp()
+                gh = EndGh()
+                self.assertEqual(self.end(gh)["status"], "ended")
+                self.assertTrue((gh.posted_body or "").startswith("## IMC ended"))
+                self.assertFalse(imc_waiver.live_merge_grant(KEY, self.batch))
+
     def test_hook_record_archived_not_deleted(self) -> None:
         self.end()
         self.assertFalse((self.state / f"{KEY}.json").exists())

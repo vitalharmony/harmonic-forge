@@ -57,6 +57,7 @@ WORKTREE = "~/Harmonic_Projects/.worktrees/harmonic-forge-release-0.y.0"
 RECORD = "~/Harmonic_Projects/reports/release-reviews/forge-v0.y.0/release.md"
 MERGE_LINE = ("gh pr merge <pr> --repo vitalharmony/harmonic-forge --squash "
               "--match-head-commit <40-hex sha>")
+GRANT_SYNC = "python3 ~/harmonic-forge/tools/gh/merge_grant.py sync"
 COUNT_MOVED = "Re-read the milestone. If `closed_issues` is no longer the closed count, "
 MILESTONE_READ = ("gh api repos/vitalharmony/harmonic-forge/milestones/<n> "
                   "--jq '{title,open_issues,closed_issues}'")
@@ -186,7 +187,9 @@ REQUIRED = {
                    "it again renews it, otherwise the filled-in `BATCH F<r>`. Never wait for the "
                    "merge. If it could not check, run it again."],
     "CI": ['gh api "repos/vitalharmony/harmonic-forge/actions/runs?head_sha=<sha>"',
-           "wait in the background with `timeout 2400 gh pr checks <pr> --repo "
+           "in a repo whose `main` requires the `merge-record` status, first put the merge approval on "
+           f"GitHub for this head, or that status never turns green: `{GRANT_SYNC}`, in its own Bash call. "
+           "Then wait in the background with `timeout 2400 gh pr checks <pr> --repo "
            "vitalharmony/harmonic-forge --watch --interval 30`",
            "full 40-character head SHA",
            "Require at least one run, and every run `status` `completed` with `conclusion` "
@@ -204,7 +207,9 @@ REQUIRED = {
                     "`git merge-base --is-ancestor origin/main <40-hex sha>`, on the PR head "
                     "the CI step checked and never on the local branch. If it does not exit 0, "
                     "do not merge: do what the Push step says for that case; its push updates the "
-                    "open PR. Otherwise squash merge, pinning the head so a moved branch "
+                    "open PR. Otherwise, in a repo whose `main` requires the `merge-record` status, run "
+                    f"`{GRANT_SYNC}` again, and if it prints a line, wait for that status with the "
+                    "command the CI step waits with. Then squash merge, pinning the head so a moved branch "
                     f"cannot slip in, alone in its own Bash call: `{MERGE_LINE}`.",
                     "A batch-merge authorization is the operator's to mint."],
     "Adopter test green": ["Do this step last before the tag, and again in a session that resumes at the Tag step.",

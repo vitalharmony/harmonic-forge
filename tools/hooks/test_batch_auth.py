@@ -287,10 +287,10 @@ class SessionScopeTests(StateFixture):
         self.assertEqual(self._entry("F1063")["session_ids"], ["session-A"])
 
 
-class RearmRevokedTests(StateFixture):
-    """harmonic-forge#1145: `imc_waiver.py end` revokes a key's merge targets,
-    and a re-typed BATCH line used to only extend that dead entry. Only the
-    operator-prompt path (`rearm_revoked=True`) replaces an all-revoked entry."""
+class RearmUsedUpTests(StateFixture):
+    """harmonic-forge#1145, #2242: a key's merge targets can all be revoked or
+    spent before its grant expires, and a re-typed BATCH line used to only extend
+    that dead entry. Only the operator-prompt path (`rearm_used_up=True`) replaces it."""
 
     def _merges(self, key="F1"):
         return [t for t in ba._load(self.state_path)[key]["targets"]
@@ -313,7 +313,7 @@ class RearmRevokedTests(StateFixture):
         ba.revoke(["F1"], state_path=self.state_path)
         rearmed: list[str] = []
         ba.top_up(["F1"], state_path=self.state_path,
-                  rearm_revoked=True, rearmed=rearmed)
+                  rearm_used_up=True, rearmed=rearmed)
         self.assertEqual(rearmed, ["F1"])
         self.assertTrue(self._merges())
         self.assertTrue(all(not t["consumed"] for t in self._merges()))
@@ -322,7 +322,7 @@ class RearmRevokedTests(StateFixture):
         rearmed: list[str] = []
         with mock.patch.object(ba, "_now", return_value=now or datetime.now(timezone.utc)):
             fresh = ba.top_up(["F1"], state_path=self.state_path, session_id=session_id,
-                              rearm_revoked=True, rearmed=rearmed)
+                              rearm_used_up=True, rearmed=rearmed)
         return fresh, rearmed, ba._load(self.state_path)["F1"]
 
     def test_k1a_rearmed_targets_are_fresh_and_nothing_is_newly_authorized(self):
@@ -379,28 +379,41 @@ class RearmRevokedTests(StateFixture):
         self._spend(count=1, by="revoked-2026-10-22T00:00:00+00:00")
         rearmed: list[str] = []
         ba.top_up(["F1"], state_path=self.state_path,
-                  rearm_revoked=True, rearmed=rearmed)
+                  rearm_used_up=True, rearmed=rearmed)
         self.assertEqual(rearmed, [])
         self.assertEqual([t["consumed"] for t in self._merges()], [True, False])
 
-    def test_k4_all_merged_is_extended_not_rearmed(self):
+    def _assert_two_fresh_slots(self):
+        fresh, rearmed, _entry = self._rearm()
+        self.assertEqual((fresh, rearmed), ([], ["F1"]))
+        self.assertTrue(self._merges())
+        self.assertEqual([(t["consumed"], t["consumed_by"]) for t in self._merges()],
+                         [(False, None)] * len(self._merges()))
+
+    def test_k4_all_merged_is_rearmed(self):
         self._grant()
         self._spend()
-        rearmed: list[str] = []
-        ba.top_up(["F1"], state_path=self.state_path,
-                  rearm_revoked=True, rearmed=rearmed)
-        self.assertEqual(rearmed, [])
-        self.assertTrue(all(t["consumed_by"] == "real-merge-hash" for t in self._merges()))
+        self._assert_two_fresh_slots()
 
-    def test_k4b_mixed_merged_and_revoked_is_not_rearmed(self):
+    def test_k4b_mixed_merged_and_revoked_is_rearmed(self):
         self._grant()
         self._spend(count=1)
         ba.revoke(["F1"], state_path=self.state_path)
-        rearmed: list[str] = []
-        ba.top_up(["F1"], state_path=self.state_path,
-                  rearm_revoked=True, rearmed=rearmed)
+        self._assert_two_fresh_slots()
+
+    def test_k4c_one_merged_and_one_left_is_extended_not_rearmed(self):
+        self._grant()
+        self._spend(count=1)
+        _fresh, rearmed, _entry = self._rearm()
         self.assertEqual(rearmed, [])
-        self.assertTrue(all(t["consumed"] for t in self._merges()))
+        self.assertEqual([t["consumed"] for t in self._merges()], [True, False])
+
+    def test_k4d_an_entry_with_no_merge_target_is_not_rearmed(self):
+        self._grant()
+        state = ba._load(self.state_path)
+        state["F1"]["targets"] = []
+        ba._save(state, self.state_path)
+        self.assertEqual(self._rearm()[1], [])
 
 
 class TopUpCliTests(StateFixture):
@@ -3120,6 +3133,16 @@ class ImcCloseTests(StateFixture):
                 self.assertEqual(self.decide(command), ("allow", ba.ALLOW_IMC_CLOSE))
         # harmonic-forge#1870: it judges the merge commit, which is on main.
         self.assertEqual(set(self.asked_at), {"main"})
+
+    def test_a_merge_grant_record_after_the_close_comment_changes_nothing(self):
+        """harmonic-forge#2242: a belt tick can post one between the close comment and the close."""
+        import merge_grant  # noqa: PLC0415
+        for body in (merge_grant.ended_body("F1933", "batch", "A", "B"),
+                     merge_grant.grant_body("F1933", "batch", "A", "B")):
+            self.comments.append({"association": "OWNER", "body": body})
+            self.assertEqual(self.decide(), ("allow", ba.ALLOW_IMC_CLOSE))
+        self.comments.append({"association": "OWNER", "body": "a later note"})
+        self.assertEqual(self.decide(), self.ASK)
 
     def test_ac2_each_precondition_false_asks(self):
         def no_waiver():

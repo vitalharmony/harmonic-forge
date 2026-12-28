@@ -188,6 +188,21 @@ def check_authorization(key: str) -> Finding:
                    f"will prompt. Send a chat message containing `BATCH {key}`")
 
 
+def check_grant_record(key: str, pr: str | None) -> list[Finding]:
+    """Is the live grant, a BATCH one or the release PR's own, on record on GitHub
+    (harmonic-forge#2242)? No row without a live grant: the authorization row says that."""
+    try:
+        import merge_grant  # noqa: PLC0415
+        posted = merge_grant.is_posted(key, pr)
+    except Exception as exc:  # noqa: BLE001 - unreadable is never "posted"
+        return [Finding(key, "grant on GitHub", UNKNOWN, f"could not be checked ({exc})")]
+    if posted is None:
+        return []
+    return [Finding(key, "grant on GitHub", OK, "posted") if posted else
+            Finding(key, "grant on GitHub", UNMET,
+                    f"`merge-record` stays pending until it is posted: {merge_grant.SYNC_COMMAND}")]
+
+
 #: Seconds the CI judge may take, from the call (its own default counts from import).
 CI_SECONDS = 20
 #: The same for the release approval's two reads.
@@ -368,7 +383,7 @@ def check_key(key: str) -> tuple[list[Finding], str | None]:
         if authorization.status == UNMET and prs != []:  # harmonic-forge#2150
             authorization = Finding(key, "batch authorization", UNKNOWN,
                                     "no live BATCH; a release approval could not be checked without one open PR")
-        found = [authorization, check_preclose(key)]
+        found = [authorization, *check_grant_record(key, None), check_preclose(key)]
         if prs is None:
             found.append(Finding(key, "pull request", UNKNOWN, "could not list the open PRs"))
         elif prs:
@@ -385,7 +400,7 @@ def check_key(key: str) -> tuple[list[Finding], str | None]:
         found.append(Finding(key, "guarded issue", UNKNOWN,
                              f"the merge guard checks {checked} for PR #{prs[0]}, not #{target[1]}"))
         line = None
-    return [authorization, *found], line
+    return [authorization, *check_grant_record(key, prs[0]), *found], line
 
 
 def _merge_lines(lines: list[str]) -> list[str]:

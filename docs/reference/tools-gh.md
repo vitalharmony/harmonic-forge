@@ -57,6 +57,7 @@ Tests excluded.
 | [`lane_comment_grammar.py`](../../tools/gh/lane_comment_grammar.py) | The lane-comment grammar: markers, headings and the admit/block readers (harmonic-forge#1592). |
 | [`lane_transition_report.py`](../../tools/gh/lane_transition_report.py) | Report bounded, elapsed lane-transition outliers from GitHub issue threads. |
 | [`markdown_strip.py`](../../tools/gh/markdown_strip.py) | The visible text of a GitHub comment body (harmonic-forge#1103 reforge). |
+| [`merge_grant.py`](../../tools/gh/merge_grant.py) | The operator's merge grant, on record on GitHub (harmonic-forge#2242). |
 | [`merge_record.py`](../../tools/gh/merge_record.py) | The `merge-record` commit status: does this PR's issue hold the record its merge needs? (harmonic-forge#1870) |
 | [`orphan_report.py`](../../tools/gh/orphan_report.py) | Report-only: name orphaned test graphs at a lane's finish line (hrse#2218). |
 | [`pitch_receipt.py`](../../tools/gh/pitch_receipt.py) | Pitch-inspection receipts for Tooling Exception handoffs (harmonic-forge#838). |
