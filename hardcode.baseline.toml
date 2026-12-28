@@ -160,6 +160,12 @@ count = 1
 
 [[finding]]
 rule = "forge-root"
+path = "tools/onboard/lane_tasks.py"
+text = "DEFAULT_ROOT = \"~/harmonic-forge\""
+count = 1
+
+[[finding]]
+rule = "forge-root"
 path = "tools/precheck/gate_report.py"
 text = "CAPTURE = \"python3 ~/harmonic-forge/tools/memory/capture_failure.py\""
 count = 1
@@ -1564,20 +1570,20 @@ count = 1
 
 [[finding]]
 rule = "project-name"
-path = "tools/onboard/lane_tasks.py"
-text = "\"# richer version of its own (hrse does): the check verifies a declared task\","
-count = 2
-
-[[finding]]
-rule = "project-name"
-path = "tools/onboard/lane_tasks.py"
-text = "\"f = b / \\\"harmonic-forge\\\" / \\\"instance.toml\\\"; \""
-count = 1
+path = "tools/onboard/lane-tasks.toml"
+text = "hf_forge_root=\"$(python3 -I -E -c 'import os, sys, pathlib, tomllib; c = os.environ.get(\"HARMONIC_FORGE_ROOT\", \"\"); x = os.environ.get(\"XDG_CONFIG_HOME\", \"\"); b = pathlib.Path(x) if x.startswith(\"/\") else pathlib.Path.home() / \".config\"; f = b / \"harmonic-forge\" / \"instance.toml\"; v = \"\" if c or not f.is_file() else tomllib.load(open(f, \"rb\")).get(\"forge_root\", \"\"); ok = isinstance(v, str) and v.startswith((\"/\", \"~/\")); c = c or (os.path.expanduser(v) if ok else \"\"); c.startswith(\"/\") or sys.exit(0); sys.path.insert(0, os.path.join(c, \"tools\", \"settings\")); print(__import__(\"instance\").resolve_forge_root(pathlib.Path(c), os.environ)[0])' 2>/dev/null || true)\""
+count = 4
 
 [[finding]]
 rule = "project-name"
 path = "tools/onboard/lane_tasks.py"
 text = "BEGIN_MARKER = \"# >>> harmonic-forge lane tasks (generated, harmonic-forge#730) >>>\""
+count = 1
+
+[[finding]]
+rule = "project-name"
+path = "tools/onboard/lane_tasks.py"
+text = "DEFAULT_ROOT = \"~/harmonic-forge\""
 count = 1
 
 [[finding]]

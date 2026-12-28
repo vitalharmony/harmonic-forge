@@ -1,7 +1,7 @@
-"""harmonic-forge#1566 TC3 and TC5: every generated lane task resolves the
+"""harmonic-forge#1566 TC3 and TC5: every shared lane task resolves the
 forge root at run time (HARMONIC_FORGE_ROOT, else instance.toml forge_root,
 else a refusal), with no home default, and wrapper_parity still discovers the
-platform scripts the block invokes."""
+platform scripts the tasks invoke."""
 from __future__ import annotations
 
 import os
@@ -10,7 +10,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import tomllib
 import unittest
 from pathlib import Path
 
@@ -28,9 +27,7 @@ TASKS = {"l1-post": {"usage_args": ""},
 
 
 def bodies() -> dict[str, str]:
-    block = lane_tasks.render()
-    inner = block.split(lane_tasks.BEGIN_MARKER, 1)[1].split(lane_tasks.END_MARKER, 1)[0]
-    return {name: task["run"] for name, task in tomllib.loads(inner)["tasks"].items()}
+    return {name: task["run"] for name, task in lane_tasks.shared_tasks().items()}
 
 
 class TC3RunTimeRoot(unittest.TestCase):
@@ -186,7 +183,7 @@ class TC3RunTimeRoot(unittest.TestCase):
 
     def test_a_forge_root_without_tools_hooks_refuses_by_name(self) -> None:
         """Sticky-wicket S2 / dismissed finding 5: `launch_view` refuses a root
-        with no `tools/hooks/`, and the generated tasks now agree."""
+        with no `tools/hooks/`, and the shared tasks agree."""
         root = self.home / "hookless forge"
         self.real_forge(root, hooks=False)
         self.write_instance(f'forge_root = "{root}"\n')
@@ -208,7 +205,7 @@ class TC5WrapperParity(unittest.TestCase):
         forge = HERE.parents[1]
         with tempfile.TemporaryDirectory() as tmp:
             mise = Path(tmp) / "mise.toml"
-            mise.write_text(lane_tasks.render(), encoding="utf-8")
+            mise.write_text(lane_tasks.INCLUDE, encoding="utf-8")
             return subprocess.run(
                 [sys.executable, str(forge / "tools" / "gh" / "wrapper_parity.py"),
                  "--mise-toml", str(mise), *args],
@@ -221,7 +218,7 @@ class TC5WrapperParity(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("[wrapper-parity] tools/gh wrappers forward verbatim: OK", proc.stdout)
 
-    def test_a_rendered_block_is_discovered(self) -> None:
+    def test_an_included_task_is_discovered(self) -> None:
         forge = HERE.parents[1]
         proc = self.parity("--discover", "--expect", "l1-post,lane-comment")
         # Pass-1 survivor: the exit code and the discovered scripts decide, not the

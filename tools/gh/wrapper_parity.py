@@ -150,7 +150,7 @@ _FORGE_ROOT_REF = re.compile(
     r'|\$L1_TOOLS_FORGE)(/[\w./-]*\.py)"?'
 )
 
-# harmonic-forge#1566: lane_tasks' generated tasks resolve the root into the
+# harmonic-forge#1566: the shared lane tasks resolve the root into the
 # private shell variable `hf_forge_root` first (through
 # `instance.resolve_forge_root`: env, else instance.toml `forge_root`, else a
 # refusal; never `~/harmonic-forge`; never exported) and invoke
@@ -238,11 +238,29 @@ def script_flags(script: Path) -> set[str]:
 
 
 def _load_tasks(mise_toml: Path) -> dict:
+    """The tasks a repo's `mise.toml` gives it, the shared ones included. File tasks
+    are not read; forge-onboard warns about one that replaces a shared task."""
     try:
         data = tomllib.loads(mise_toml.read_text(encoding="utf-8"))
     except (OSError, tomllib.TOMLDecodeError) as exc:
         raise ParityError(f"could not read {mise_toml}: {exc}") from exc
     tasks = data.get("tasks")
+    onboard = str(Path(__file__).resolve().parents[1] / "onboard")
+    if onboard not in sys.path:
+        sys.path.append(onboard)
+    import lane_tasks  # noqa: PLC0415
+    if lane_tasks.has_include(data):
+        # harmonic-forge#2264: the repo's own version of a shared task wins, as in mise.
+        # Read from this checkout, not the include's root, as `_runtime_forge_root` is.
+        try:
+            shared = lane_tasks.shared_tasks()
+        except (OSError, tomllib.TOMLDecodeError) as exc:
+            raise ParityError(f"could not read {lane_tasks.SHARED_FILE}: {exc}") from exc
+        for name, entry in (tasks if isinstance(tasks, dict) else {}).items():
+            # mise lays a local table with nothing to run over the shared task.
+            partial = isinstance(entry, dict) and not entry.keys() & {"run", "file"}
+            shared[name] = {**shared.get(name, {}), **entry} if partial else entry
+        return shared
     if not isinstance(tasks, dict):
         raise ParityError(f"no [tasks] table in {mise_toml}")
     return tasks

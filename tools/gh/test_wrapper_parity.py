@@ -452,12 +452,12 @@ class DiscoverExpectFlag(_TmpDirCase):
 
 
 class RuntimeRootSpelling(_TmpDirCase):
-    """Sticky-wicket S3 (harmonic-forge#1566): the generated lane tasks'
+    """Sticky-wicket S3 (harmonic-forge#1566): the shared lane tasks'
     `"$hf_forge_root"` resolves env, then instance.toml `forge_root`,
     never `~/harmonic-forge`; the checker asks the same resolver
     (`hook_forge_root.resolve`), falling back to its own checkout where the
     tasks would refuse. Run as the handoff's literal
-    `--shape --expect l1-post,lane-comment` over a rendered block."""
+    `--shape --expect l1-post,lane-comment` over a repo that includes them."""
 
     _FORGE = Path(__file__).resolve().parents[2]
 
@@ -467,7 +467,7 @@ class RuntimeRootSpelling(_TmpDirCase):
         sys.path.insert(0, str(self._FORGE / "tools" / "onboard"))
         import lane_tasks
         mise = self.tmp_path / "mise.toml"
-        mise.write_text(lane_tasks.render(), encoding="utf-8")
+        mise.write_text(lane_tasks.INCLUDE, encoding="utf-8")
         home = self.tmp_path / "home"
         home.mkdir()
         env = {k: v for k, v in os.environ.items() if k != "HARMONIC_FORGE_ROOT"}
@@ -508,6 +508,41 @@ class RuntimeRootSpelling(_TmpDirCase):
         self.assertEqual(discover.returncode, 0, discover.stderr)
         found = dict(line.split("\t", 1) for line in discover.stdout.splitlines() if "\t" in line)
         self.assertEqual(found.get("l1-post"), str(self._FORGE / "tools" / "gh" / "l1_post.py"))
+
+
+class IncludedLaneTasks(_TmpDirCase):
+    """harmonic-forge#2264: a repo that includes the shared lane tasks has them."""
+
+    def _mise(self, own=""):
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "onboard"))
+        import lane_tasks
+        mise = self.tmp_path / "mise.toml"
+        mise.write_text(lane_tasks.INCLUDE + own, encoding="utf-8")
+        return lane_tasks, mise
+
+    def test_the_shared_tasks_are_read_and_the_repos_own_version_wins(self):
+        lane_tasks, mise = self._mise()
+        self.assertEqual(wp._load_tasks(mise), lane_tasks.shared_tasks())
+        _, mise = self._mise('[tasks.lane3-end]\nrun = "own"\n')
+        tasks = wp._load_tasks(mise)
+        self.assertEqual(tasks["lane3-end"], {"run": "own"})
+        self.assertEqual(tasks["l1-post"], lane_tasks.shared_tasks()["l1-post"])
+
+    def test_a_local_table_with_no_run_changes_the_shared_task(self):
+        lane_tasks, mise = self._mise('[tasks.lane-comment]\nusage = "own"\n')
+        shared = lane_tasks.shared_tasks()["lane-comment"]
+        self.assertEqual(wp._load_tasks(mise)["lane-comment"], {**shared, "usage": "own"})
+
+    def test_a_missing_or_broken_shared_file_is_named(self):
+        from unittest import mock
+        lane_tasks, mise = self._mise()
+        broken = self.tmp_path / "broken.toml"
+        broken.write_text("[l1-post\n", encoding="utf-8")
+        for path in (self.tmp_path / "absent.toml", broken):
+            with self.subTest(path.name), mock.patch.object(lane_tasks, "SHARED_FILE", path), \
+                    mock.patch.object(lane_tasks.shared_tasks, "__defaults__", (path,)), \
+                    self.assertRaisesRegex(wp.ParityError, path.name):
+                wp._load_tasks(mise)
 
 
 class LiveScriptParsing(unittest.TestCase):

@@ -1,4 +1,4 @@
-"""harmonic-forge#1689 AC3: the generated `lane3-begin` floor stamps the
+"""harmonic-forge#1689 AC3: the shared `lane3-begin` floor stamps the
 session's owner pid into LANE3_ACTIVE, through the forge's
 `tools/lane/lane3_marker.py --print-owner`, and refuses on no owner."""
 from __future__ import annotations
@@ -8,7 +8,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import tomllib
 import unittest
 from datetime import datetime
 from pathlib import Path
@@ -20,9 +19,7 @@ import lane_tasks  # noqa: E402
 
 
 def floor_body(name: str) -> str:
-    block = lane_tasks.render()
-    inner = block.split(lane_tasks.BEGIN_MARKER, 1)[1].split(lane_tasks.END_MARKER, 1)[0]
-    return tomllib.loads(inner)["tasks"][name]["run"]
+    return lane_tasks.shared_tasks()[name]["run"]
 
 
 def stub_forge(root: Path, owner_output: str, exit_code: int = 0) -> None:

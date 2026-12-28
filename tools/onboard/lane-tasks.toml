@@ -1,0 +1,148 @@
+# The lane tasks every onboarded repo shares (harmonic-forge#2264). A repo's own
+# mise.toml includes this file, so a fix here reaches every repo at once. The
+# include line is `INCLUDE` in lane_tasks.py; `forge_onboard.py --apply` adds it.
+#
+# - In an included file a task is `[name]`, not `[tasks.name]`.
+# - A repo's own version of a task, in its mise.toml, wins over the one here.
+# - No template syntax: mise asks each user to trust a file that has it.
+# - An error or an unknown field here stops every mise command in every repo that
+#   includes this file. test_lane_tasks_include.py loads it through mise.
+# - No backslash in a body.
+#
+# THE FORGE ROOT (harmonic-forge#1566). Each task that runs a forge script first
+# resolves the root into the shell variable `hf_forge_root`: HARMONIC_FORGE_ROOT,
+# else `forge_root` in instance.toml, else a refusal that names both. The include
+# cannot read instance.toml: it finds this file under HARMONIC_FORGE_ROOT, else at
+# ~/harmonic-forge, and forge_onboard.py reports a `forge_root` that differs. A
+# task never runs from ~/harmonic-forge by default.
+#
+# - The value only says where tools/settings/instance.py is. That module's
+#   `resolve_forge_root` decides, as it does for the launcher and the hooks, so a
+#   relative or missing root, or one with no tools/hooks/, is refused here too.
+# - Any error in the reader prints nothing, and the refusal line follows. `|| true`
+#   keeps a `set -e` task alive long enough to print it.
+# - It is a statement of its own, never a substitution inside the command's path:
+#   a failure there loses its status, and the task would run `/tools/...`.
+# - The variable is never exported, so child processes see the caller's own
+#   HARMONIC_FORGE_ROOT unchanged.
+
+[l1-post]
+description = "Post a Lane 1 protocol artifact through the platform-owned transport. The attested --sha/--branch resolve against the invoking checkout, independently of the target --repo; omit --repo to resolve the invoking checkout through projects.toml. The script owns the flag surface, so pass its arguments after `--`."
+usage = '''
+arg "args" var=#true help="tools/gh/l1_post.py arguments verbatim, e.g. --issue 123 --kind handoff --sha <sha> --branch main --file body.md --plan-first false"
+'''
+run = """
+# mise single-quotes each `var=#true` value that needs it inside $usage_args.
+# `eval "set -- ..."` reads those quotes once, into the positional parameters,
+# so every value arrives as typed. Left unquoted, $usage_args was split and
+# glob-expanded before the quotes were read (harmonic-forge#1920).
+hf_forge_root="$(python3 -I -E -c 'import os, sys, pathlib, tomllib; c = os.environ.get("HARMONIC_FORGE_ROOT", ""); x = os.environ.get("XDG_CONFIG_HOME", ""); b = pathlib.Path(x) if x.startswith("/") else pathlib.Path.home() / ".config"; f = b / "harmonic-forge" / "instance.toml"; v = "" if c or not f.is_file() else tomllib.load(open(f, "rb")).get("forge_root", ""); ok = isinstance(v, str) and v.startswith(("/", "~/")); c = c or (os.path.expanduser(v) if ok else ""); c.startswith("/") or sys.exit(0); sys.path.insert(0, os.path.join(c, "tools", "settings")); print(__import__("instance").resolve_forge_root(pathlib.Path(c), os.environ)[0])' 2>/dev/null || true)"
+[ -n "$hf_forge_root" ] || { echo "lane task: no forge root -- set HARMONIC_FORGE_ROOT or forge_root in instance.toml (#1566)" >&2; exit 1; }
+eval "set -- $usage_args"
+HF_CALLER_CWD="$MISE_ORIGINAL_CWD" python3 "$hf_forge_root"/tools/gh/l1_post.py "$@"
+"""
+
+[lane-comment]
+description = "Post an attested lane discussion/spec/gate-result through the platform transport; omit --repo to resolve the invoking checkout through projects.toml. The script owns the flag surface (harmonic-forge#1117)."
+usage = '''
+arg "[args]" var=#true help="tools/gh/post_lane_discussion.py arguments verbatim, e.g. --issue 123 --file body.md --kind discussion"
+'''
+run = '''
+hf_forge_root="$(python3 -I -E -c 'import os, sys, pathlib, tomllib; c = os.environ.get("HARMONIC_FORGE_ROOT", ""); x = os.environ.get("XDG_CONFIG_HOME", ""); b = pathlib.Path(x) if x.startswith("/") else pathlib.Path.home() / ".config"; f = b / "harmonic-forge" / "instance.toml"; v = "" if c or not f.is_file() else tomllib.load(open(f, "rb")).get("forge_root", ""); ok = isinstance(v, str) and v.startswith(("/", "~/")); c = c or (os.path.expanduser(v) if ok else ""); c.startswith("/") or sys.exit(0); sys.path.insert(0, os.path.join(c, "tools", "settings")); print(__import__("instance").resolve_forge_root(pathlib.Path(c), os.environ)[0])' 2>/dev/null || true)"
+[ -n "$hf_forge_root" ] || { echo "lane task: no forge root -- set HARMONIC_FORGE_ROOT or forge_root in instance.toml (#1566)" >&2; exit 1; }
+eval "set -- $usage_args"
+HF_CALLER_CWD="$MISE_ORIGINAL_CWD" python3 "$hf_forge_root"/tools/gh/post_lane_discussion.py "$@"
+'''
+
+[gate-checkout]
+description = "Lane 3: switch to a branch without discarding uncommitted work. Refuses pathspec forms and dirty trees. Refuses if a live process (dev server, running test) has its cwd inside this worktree — a second actor's checkout would otherwise silently yank state out from under it, no lock or error (harmonic-forge#137)."
+usage = '''
+arg "<branch>" help="Branch name to check out"
+'''
+run = '''
+set -e
+branch="$usage_branch"
+
+if [ -z "$branch" ]; then
+  echo "gate-checkout: branch name is required" >&2
+  exit 1
+fi
+
+case "$branch" in
+  -*|.|..|/*|*[[:space:]]*)
+    echo "gate-checkout: invalid branch name '$branch'" >&2
+    exit 1
+    ;;
+esac
+
+if [ -n "$(git status --porcelain)" ]; then
+  echo "gate-checkout: refusing to switch branches with a dirty working tree" >&2
+  exit 1
+fi
+
+hf_forge_root="$(python3 -I -E -c 'import os, sys, pathlib, tomllib; c = os.environ.get("HARMONIC_FORGE_ROOT", ""); x = os.environ.get("XDG_CONFIG_HOME", ""); b = pathlib.Path(x) if x.startswith("/") else pathlib.Path.home() / ".config"; f = b / "harmonic-forge" / "instance.toml"; v = "" if c or not f.is_file() else tomllib.load(open(f, "rb")).get("forge_root", ""); ok = isinstance(v, str) and v.startswith(("/", "~/")); c = c or (os.path.expanduser(v) if ok else ""); c.startswith("/") or sys.exit(0); sys.path.insert(0, os.path.join(c, "tools", "settings")); print(__import__("instance").resolve_forge_root(pathlib.Path(c), os.environ)[0])' 2>/dev/null || true)"
+[ -n "$hf_forge_root" ] || { echo "lane task: no forge root -- set HARMONIC_FORGE_ROOT or forge_root in instance.toml (#1566)" >&2; exit 1; }
+python3 "$hf_forge_root"/tools/worktree/check_worktree_busy.py "$(pwd)" || exit 1
+
+git fetch origin "$branch" --quiet || {
+  echo "gate-checkout: could not fetch '$branch' from origin" >&2
+  exit 1
+}
+
+# A branch already checked out in a sibling worktree cannot be attached here;
+# a detached checkout of the same commit gates identically (harmonic-forge#29/#30).
+if git checkout "$branch" --quiet 2>/dev/null; then
+  git merge --ff-only "origin/$branch" --quiet || true
+else
+  git checkout --detach "origin/$branch" --quiet
+  echo "gate-checkout: '$branch' is checked out elsewhere; using a detached checkout of origin/$branch"
+fi
+git --no-pager log -1 --format="gate-checkout: now at %h %s"
+'''
+
+[lane3-begin]
+description = "Lane 3: mark this worktree as actively filling Lane 3, unlocking gate-checkout for the next 12 hours (harmonic-forge#138). Run once per Lane 3 session, from the worktree you're gating in, before using it."
+run = '''
+set -e
+# harmonic-forge#1689: the marker names this session's owner pid, resolved by
+# the same function the marker's readers use, or forge_onboard's advance guard
+# (hrse#1757) reads it as ownerless and advances a worktree mid-gate. No owner
+# refuses rather than writing a marker that disables the guard.
+hf_forge_root="$(python3 -I -E -c 'import os, sys, pathlib, tomllib; c = os.environ.get("HARMONIC_FORGE_ROOT", ""); x = os.environ.get("XDG_CONFIG_HOME", ""); b = pathlib.Path(x) if x.startswith("/") else pathlib.Path.home() / ".config"; f = b / "harmonic-forge" / "instance.toml"; v = "" if c or not f.is_file() else tomllib.load(open(f, "rb")).get("forge_root", ""); ok = isinstance(v, str) and v.startswith(("/", "~/")); c = c or (os.path.expanduser(v) if ok else ""); c.startswith("/") or sys.exit(0); sys.path.insert(0, os.path.join(c, "tools", "settings")); print(__import__("instance").resolve_forge_root(pathlib.Path(c), os.environ)[0])' 2>/dev/null || true)"
+[ -n "$hf_forge_root" ] || { echo "lane task: no forge root -- set HARMONIC_FORGE_ROOT or forge_root in instance.toml (#1566)" >&2; exit 1; }
+owner_pid="$(python3 "$hf_forge_root"/tools/lane/lane3_marker.py --print-owner)"
+if [ -z "$owner_pid" ] || [ "$owner_pid" = "0" ]; then
+  echo "lane3-begin: could not resolve this session's owner pid; refusing to write a marker that would disable the advance guard" >&2
+  exit 1
+fi
+git_dir="$(git rev-parse --absolute-git-dir)"
+# Its own assignment so `set -e` stops on a failed `date`, and an empty value
+# refuses. The marker carries only writer-generated values (harmonic-forge#1689
+# REFORGE): no path, so nothing untrusted can inject a second `owner_pid=`.
+started_at="$(date -Iseconds)"
+if [ -z "$started_at" ]; then
+  echo "lane3-begin: could not read the start time; refusing to write the marker" >&2
+  exit 1
+fi
+# Atomic like check_lane3_ready.mark_active: a temp file in the git dir renamed
+# onto the marker, so a reader never sees a truncated marker, and the temp file
+# is removed if anything fails before the rename.
+tmp="$(mktemp "$git_dir/.LANE3_ACTIVE.XXXXXX")"
+trap 'rm -f "$tmp"' EXIT
+# The format's newlines are literal, because a task body may hold no
+# backslash (test_lane_tasks_root TC3).
+printf 'owner_pid=%s
+started_at=%s
+' "$owner_pid" "$started_at" > "$tmp"
+mv -f "$tmp" "$git_dir/LANE3_ACTIVE"
+echo "lane3-begin: $(pwd) marked Lane 3-active"
+'''
+
+[lane3-end]
+description = "Lane 3: clear the LANE3_ACTIVE marker set by lane3-begin (harmonic-forge#433). Without it a finished worktree reads as Lane 3-active forever and has to be cleared by hand."
+run = '''
+set -e
+git_dir="$(git rev-parse --absolute-git-dir)"
+rm -f "$git_dir/LANE3_ACTIVE"
+echo "lane3-end: $(pwd) cleared"
+'''

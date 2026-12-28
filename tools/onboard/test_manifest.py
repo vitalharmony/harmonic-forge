@@ -417,6 +417,14 @@ class GateTaskTests(unittest.TestCase):
                     mf.load(path)
                 self.assertIn("lane3_preflight_task", str(caught.exception))
 
+    def test_lane_task_overrides_holds_only_declared_shared_tasks(self) -> None:
+        """harmonic-forge#2264: a misspelled name is refused, never ignored."""
+        path = write(MINIMAL + PROTOCOL + '    lane_task_overrides = ["lane3-begin"]\n')
+        self.assertEqual(mf.load(path)[0].protocol.lane_task_overrides, ["lane3-begin"])
+        for value in ('["lane3-begn"]', '["check"]', '"lane3-begin"', "[1]"):
+            with self.subTest(value), self.assertRaisesRegex(mf.ManifestError, "lane_task_overrides"):
+                mf.load(write(MINIMAL + PROTOCOL + f"    lane_task_overrides = {value}\n"))
+
     def test_a_declared_lane3_preflight_task_loads(self) -> None:
         path = write(MINIMAL + PROTOCOL + '    lane3_preflight_task = "lane3-preflight"\n')
         self.assertEqual(mf.load(path)[0].protocol.lane3_preflight_task, "lane3-preflight")

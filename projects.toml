@@ -156,6 +156,11 @@
 #                       (`{run_id}` its only placeholder).
 #   lane1_raw_post_comment  Optional (harmonic-forge#1597). `true` refuses Lane
 #                       1's raw `post-comment` for the repo. Default false.
+#   lane_task_overrides  Optional (harmonic-forge#2264). The shared lane tasks
+#                       this repo replaces on purpose, in a repo whose mise.toml
+#                       includes tools/onboard/lane-tasks.toml. forge-onboard
+#                       warns about any other local version, which hides the
+#                       shared task from every later fix.
 #   ci_parity_task      Optional (harmonic-forge#802). A repo's CI standard is
 #                       `verify` -> `mise run ci-check`; a repo whose CI
 #                       instead mirrors `check`'s commands against its own
