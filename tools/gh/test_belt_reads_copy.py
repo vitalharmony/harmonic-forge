@@ -4,6 +4,7 @@ GitHub is `test_gh_copy.Case`'s: a map of threads, with the two calls that leave
 stood in for. `gh_read`, `gh_copy` and the belt's own readers run for real.
 """
 import contextlib
+import datetime as dt
 import fcntl
 import io
 import json
@@ -19,6 +20,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _etag_cache  # noqa: E402
 import belt_mechanics  # noqa: E402
+import candidate_store  # noqa: E402
 import gh_budget  # noqa: E402
 import gh_copy  # noqa: E402
 import gh_read  # noqa: E402
@@ -36,6 +38,7 @@ class BeltCase(Case):
         self.moved: dict = {}  # number -> where that issue is now
         self.skew = 0.0  # seconds added to both clocks
         self.hang = 0.0  # seconds that a GraphQL call takes to give no answer
+        self.no_comments = False  # every comments page gives 502
         self.err = io.StringIO()
         for patcher in (mock.patch.object(sys, "stderr", self.err),
                         mock.patch.object(time, "time", lambda real=time.time: real() + self.skew),
@@ -52,6 +55,8 @@ class BeltCase(Case):
     def rest(self, account, path, counter=None):
         found = re.fullmatch(r"repos/([^/]+/[^/]+)/issues/(\d+)(.*)", path)
         repo, number = found[1], int(found[2])
+        if self.no_comments and found[3]:
+            return _etag_cache.Response(502, None, False)
         repo = REPO if repo.lower() == REPO.lower() else repo  # GitHub ignores case
         if repo == REPO and number in self.moved:
             repo, number = self.moved[number]
@@ -293,6 +298,24 @@ class FaultTests(BeltCase):
             W._reset_tick_reads()
             self.assertEqual(self.ids(5), [5000, 5001])
 
+    def test_a_clock_set_back_makes_no_old_copy_new(self):
+        self.add(5)
+        self.another_lane_reads(5)
+        self.issues[5]["comments"].append(self.comment(5, 5001))
+        self.issues[5]["issue"]["comments"] = 2
+        self.skew -= 3600
+        W._reset_tick_reads()
+        self.assertEqual(self.ids(5), [5000, 5001])
+
+    def test_a_rate_limited_graphql_side_is_asked_once(self):
+        numbers = list(range(5, 15))
+        self.hold(*numbers)
+        self.reads()
+        self.query_answer = _etag_cache.RawResponse(403, "HTTP/2.0 403", "{}", "secondary rate limit", 1)
+        W._reset_tick_reads()
+        self.assertEqual([self.ids(n) for n in numbers], [[n * 1000] for n in numbers])
+        self.assertEqual(len([r for r in self.reads() if r.startswith("query")]), 1)
+
     def test_an_answer_from_inside_the_check_does_not_go_stale_while_it_is_handed_over(self):
         self.add(5)
         W._reset_tick_reads()
@@ -311,6 +334,78 @@ class FaultTests(BeltCase):
         with mock.patch.object(gh_copy, "_writing", slow):
             self.assertEqual(self.ids(5), [5000])
         self.assertEqual(self.reads(), [])
+
+
+class WholeThreadTests(BeltCase):
+    """harmonic-forge#1830: a list shorter than the issue's own count is not the thread."""
+
+    def test_a_short_thread_is_held_until_it_is_whole(self):
+        for in_check in (True, False):
+            with self.subTest(in_check=in_check):
+                number = 5 if in_check else 6
+                self.add(number, comments=2)
+                late = self.issues[number]["comments"].pop()
+                W._reset_tick_reads()
+                if not in_check:
+                    W._end_tick_reads()
+                self.assertIsNone(self.ids(number))
+                self.assertIn(f"1 of 2 comments of https://github.com/{REPO}/issues/{number}", self.err.getvalue())
+                self.issues[number]["comments"].append(late)
+                if in_check:
+                    W._reset_tick_reads()
+                self.assertEqual(self.ids(number), [number * 1000, number * 1000 + 1])
+
+    def test_a_short_thread_from_the_live_reader_is_refused(self):
+        self.add(5, comments=2)
+        self.issues[5]["comments"].pop()
+        with self.assertRaisesRegex(gh_read.graphql.Refused, "1 of 2 comments"):
+            gh_read.thread(REPO, 5)
+
+    def test_a_comment_posted_between_the_two_reads_is_delivered(self):
+        def post():
+            self.during = lambda: None
+            self.issues[5]["comments"].append(self.comment(5, 5001))
+        self.add(5)
+        self.during = post
+        self.assertEqual([c["id"] for c in W._read_live(REPO, 5).comments], [5000, 5001])
+
+
+class ClosedTests(BeltCase):
+    def queue(self, pairs, store_read_at=None):
+        return W.queue_cycle([REPO], "l2", {(REPO, 5): "handoff owes=implement"}, "", candidate_pairs=pairs,
+                             store_read_at=store_read_at)[:2]
+
+    def test_a_closed_issue_whose_thread_cannot_be_read_leaves_the_queue(self):
+        self.add(5)
+        self.issues[5]["issue"].update(state="closed", closed_at="2026-12-02T00:00:00Z")
+        self.no_comments = True
+        out = io.StringIO()
+        for _ in range(3):
+            W._reset_tick_reads()
+            self.assertFalse(W._issue_is_open(REPO, 5))
+            self.assertIsNone(self.ids(5))
+            with contextlib.redirect_stdout(out):
+                W._announce_held_threads()
+        self.assertIn(f"operator-owed: belt-thread-held {REPO}#5", out.getvalue())
+        queued, lines = self.queue({(REPO, 5)})
+        self.assertEqual(queued, {})
+        self.assertIn("left-queue-for-l2", " ".join(lines))
+
+    def test_a_handoff_posted_after_the_check_began_survives_a_closed_state_read_before_it(self):
+        self.hold(5)
+        self.issues[5]["issue"].update(milestone=None, state="closed", closed_at="2026-12-02T00:00:00Z",
+                                       updated_at="2026-12-02T00:00:00Z")
+        store = self.home / "candidates"
+        store.mkdir()
+        with mock.patch.object(candidate_store, "DEFAULT_CANDIDATES_DIR", store):
+            W._reset_tick_reads()
+            self.assertFalse(W._issue_is_open(REPO, 5))
+            self.issues[5]["issue"].update(state="open", closed_at=None)
+            candidate_store.record_candidate(REPO, 5, "handoff", "l1")
+            self.skew += 2
+            now = dt.datetime.fromtimestamp(time.time(), dt.timezone.utc)
+            self.queue(W.read_queue_candidates([REPO], "l2"), now)
+            self.assertEqual(set(W.read_queue_candidates([REPO], "l2")), {(REPO, 5)})
 
 
 class GoneTests(BeltCase):

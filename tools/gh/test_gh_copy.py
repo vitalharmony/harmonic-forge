@@ -360,9 +360,20 @@ class ReadTests(Case):
         def delete():
             self.during = lambda: None
             self.issues[5]["comments"].pop()
+            self.issues[5]["issue"]["comments"] = 1
         self.during = delete
         found = self.get(5)
-        self.assertEqual((found.issue["comments"], len(found.comments)), (1, 1))
+        self.assertEqual((found.issue["comments"], len(found.comments), found.stale), (1, 1, False))
+
+    def test_a_thread_that_stays_short_is_read_twice_and_never_given_as_whole(self):
+        """GitHub's count and its list can be out of step for a while."""
+        self.add(5, comments=2)
+        late = self.issues[5]["comments"].pop()
+        with self.assertRaisesRegex(R.ReadFailed, "no whole thread"):
+            self.get(5)
+        self.assertEqual(self.reads(), ["rest 5", "rest 5/comments"] * 2)
+        self.issues[5]["comments"].append(late)
+        self.assertEqual([c["id"] for c in self.get(5).comments], [5000, 5001])
 
     def test_a_damaged_copy_is_read_again(self):
         self.hold(5)

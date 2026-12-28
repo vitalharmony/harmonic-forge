@@ -443,6 +443,11 @@ class _Read(NamedTuple):
     milestone: str | None = None
     comments: list[dict] | None = None
 
+    @property
+    def held(self) -> bool:
+        """The thread could not be read, whether or not its issue could."""
+        return self.comments is None and self.state != "missing"
+
 
 #: harmonic-forge#958 AC5: one read per issue per tick, whichever readers ask. Cleared at
 #: the start of every tick (`_reset_tick_reads`), so nothing is served across ticks. A
@@ -495,15 +500,15 @@ def _announce_held_threads() -> None:
     per thread (harmonic-forge#2168). A tick that does not count breaks the row."""
     for key, read in _TICK_THREADS.items():
         repo, issue = key
-        if read.state is not None:  # it was read, which ends any hold episode
+        if not read.held:  # which ends any hold episode
             _SHORT_STREAK.pop(key, None)
             if key in _SHORT_ANNOUNCED:
                 _SHORT_ANNOUNCED.discard(key)
                 _save_held_announced()
             continue
-        others = [other.state for (other_repo, number), other in _TICK_THREADS.items()
+        others = [other.held for (other_repo, number), other in _TICK_THREADS.items()
                   if (other_repo, number) != key and _account_of(other_repo) == _account_of(repo)]
-        if others and not any(others):
+        if others and all(others):
             _SHORT_STREAK.pop(key, None)
             continue
         streak = _SHORT_STREAK[key] = _SHORT_STREAK.get(key, 0) + 1
@@ -1401,7 +1406,8 @@ def _issue_meta(repo: str, issue: int) -> tuple[str | None, set[str] | None, str
 
 def _read_thread(repo: str, issue: int) -> _Read:
     """The one read behind `_issue_meta` and `_fetch_all_comments` (harmonic-forge#2168).
-    Never raises: any failure is a `_Read` with no state, which every caller holds on."""
+    Never raises: any failure is a `_Read` that is `held`, with no state unless the issue
+    itself reads closed."""
     key = (repo, issue)
     if _TICK_READS_ON and key in _TICK_THREADS:
         return _TICK_THREADS[key]
@@ -1409,16 +1415,16 @@ def _read_thread(repo: str, issue: int) -> _Read:
     read = None if late else _from_copy(repo, issue)
     if read is None:
         read = _read_live(repo, issue)
-        if late and read.state is None and not gh_budget.unavailable(_account_of(repo), "graphql"):
+        if late and read.held and not gh_budget.unavailable(_account_of(repo), "graphql"):
             read = _from_copy(repo, issue) or read
-    if read.state is None:
+    if read.held:
         print(f"[watch_lane_posts] {repo}#{issue}: holding this tick", file=sys.stderr)
     if _TICK_READS_ON:
         _TICK_THREADS[key] = read
     return read
 
 
-def _as_read(issue: dict, comments: list[dict]) -> _Read:
+def _as_read(issue: dict, comments: list[dict] | None) -> _Read:
     milestone = issue["milestone"]
     return _Read(issue["state"], {label["name"] for label in issue["labels"]},
                  milestone["title"] if milestone else None, comments)
@@ -1455,7 +1461,7 @@ def _read_live(repo: str, issue: int) -> _Read:
     """The thread over REST, where an unchanged page is free, with this belt's own account map:
     it needs neither the copy, GraphQL nor the manifest. A confirmed 404 or 410 is "missing".
     REST follows an issue that moved, and the thread is then read at its new address."""
-    account = _account_of(repo)
+    account, failed = _account_of(repo), _Read()
     try:
         resp = _etag_cache.conditional_get(account, f"repos/{repo}/issues/{issue}", _COUNTER)
         # harmonic-forge#866: a 404 means the issue is gone only when this
@@ -1469,12 +1475,14 @@ def _read_live(repo: str, issue: int) -> _Read:
         if not resp.body:
             raise gh_read.ReadFailed(f"HTTP {resp.status}")
         found = gh_read.rest_issue_fields(json.loads(resp.body))
+        if found["state"] == "closed":  # it is retired whatever its thread does (harmonic-forge#1564)
+            failed = _as_read(found, None)
         at = _ADDRESS.fullmatch(found["html_url"])
-        return _as_read(found, gh_read._rest_comments(account, at[1], int(at[2])))
+        return _as_read(found, gh_read.graphql.paired(found, gh_read._rest_comments(account, at[1], int(at[2]))))
     except Exception as exc:  # noqa: BLE001 -- reported, not swallowed
         print(f"[watch_lane_posts] {repo}#{issue}: thread read failed over REST as {account}: {exc}",
               file=sys.stderr)
-    return _Read()
+    return failed
 
 
 #: `(repo, issue)` -> the state `_fetch_all_comments`' own issue read reported
@@ -1674,6 +1682,8 @@ def discover_queue(repo: str, lane: str,
         return {}, True
 
     read_before = store_read_at or dt.datetime.now(dt.timezone.utc)
+    if _TICK_READS_ON:  # a state from the shared copy can be as old as the tick
+        read_before = min(read_before, dt.datetime.fromtimestamp(_TICK_BEGAN, dt.timezone.utc))
     excluded = queue_qualifiers(repo, lane)
     queued: dict[int, str] = {}
     fetch_failed = False

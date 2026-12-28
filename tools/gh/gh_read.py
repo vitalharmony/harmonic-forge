@@ -242,7 +242,7 @@ def thread(repo: str, number: int, *, max_age: float | None = None) -> gh_copy.A
         return gh_copy.thread(repo, number, max_age)
     started = time.time()
     found = issue(repo, number)
-    return gh_copy.Answer(found, comments(repo, number), time.time() - started, False)
+    return gh_copy.Answer(found, graphql.paired(found, comments(repo, number)), time.time() - started, False)
 
 
 def pull(repo: str, number: int) -> dict:
