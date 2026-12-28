@@ -39,7 +39,12 @@ _BELOW_ROOT = "/tools/onboard/lane-tasks.toml"
 #: `env.HARMONIC_FORGE_ROOT` stops every mise command in the repo when it is unset.
 INCLUDE_PATH = ("{% if env.HARMONIC_FORGE_ROOT %}{{ env.HARMONIC_FORGE_ROOT }}"
                 "{% else %}" + DEFAULT_ROOT + "{% endif %}" + _BELOW_ROOT)
-INCLUDE = f'[task_config]\nincludes = ["{INCLUDE_PATH}"]\n'
+#: mise's own default task folders. `includes` replaces them, so the include names
+#: them too. A later entry wins: the shared file is first, and a repo's own file
+#: task replaces the shared one.
+DEFAULT_FOLDERS = ("mise-tasks", ".mise-tasks", "mise/tasks", ".mise/tasks", ".config/mise/tasks")
+INCLUDE = "[task_config]\nincludes = [\n" + "".join(
+    f'  "{entry}",\n' for entry in (INCLUDE_PATH, *DEFAULT_FOLDERS)) + "]\n"
 
 
 def shared_tasks(path: Path = SHARED_FILE) -> dict[str, dict]:

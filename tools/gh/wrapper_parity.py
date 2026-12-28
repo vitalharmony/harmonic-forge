@@ -254,7 +254,11 @@ def _load_tasks(mise_toml: Path) -> dict:
             shared = lane_tasks.shared_tasks()
         except (OSError, tomllib.TOMLDecodeError) as exc:
             raise ParityError(f"could not read {lane_tasks.SHARED_FILE}: {exc}") from exc
-        return {**shared, **(tasks if isinstance(tasks, dict) else {})}
+        for name, entry in (tasks if isinstance(tasks, dict) else {}).items():
+            # mise lays a local table with nothing to run over the shared task.
+            partial = isinstance(entry, dict) and not entry.keys() & {"run", "file"}
+            shared[name] = {**shared.get(name, {}), **entry} if partial else entry
+        return shared
     if not isinstance(tasks, dict):
         raise ParityError(f"no [tasks] table in {mise_toml}")
     return tasks

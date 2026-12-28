@@ -12,8 +12,9 @@
 # THE FORGE ROOT (harmonic-forge#1566). Each task that runs a forge script first
 # resolves the root into the shell variable `hf_forge_root`: HARMONIC_FORGE_ROOT,
 # else `forge_root` in instance.toml, else a refusal that names both. The include
-# may find this file at ~/harmonic-forge by default; a task never runs from there
-# by default.
+# cannot read instance.toml: it finds this file under HARMONIC_FORGE_ROOT, else at
+# ~/harmonic-forge, and forge_onboard.py reports a `forge_root` that differs. A
+# task never runs from ~/harmonic-forge by default.
 #
 # - The value only says where tools/settings/instance.py is. That module's
 #   `resolve_forge_root` decides, as it does for the launcher and the hooks, so a

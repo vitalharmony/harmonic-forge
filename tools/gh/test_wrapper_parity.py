@@ -528,6 +528,11 @@ class IncludedLaneTasks(_TmpDirCase):
         self.assertEqual(tasks["lane3-end"], {"run": "own"})
         self.assertEqual(tasks["l1-post"], lane_tasks.shared_tasks()["l1-post"])
 
+    def test_a_local_table_with_no_run_changes_the_shared_task(self):
+        lane_tasks, mise = self._mise('[tasks.lane-comment]\nusage = "own"\n')
+        shared = lane_tasks.shared_tasks()["lane-comment"]
+        self.assertEqual(wp._load_tasks(mise)["lane-comment"], {**shared, "usage": "own"})
+
     def test_a_missing_or_broken_shared_file_is_named(self):
         from unittest import mock
         lane_tasks, mise = self._mise()
