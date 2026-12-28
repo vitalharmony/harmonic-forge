@@ -456,6 +456,20 @@ class TestDeferExisting(unittest.TestCase):
                 self.assertEqual(posts, [])
                 discharge.assert_not_called()
 
+    def test_a_title_that_is_no_release_is_refused_and_the_obligation_stands(self):
+        """harmonic-forge#2254: a deferral does not open hrse's Platform, open or closed."""
+        for titles in ({"Platform": 9}, {}):
+            with self.subTest(titles=titles), patch.dict(FORGE_MILESTONES, titles):
+                code, _created, discharge, posts = self._defer(milestone="Platform")
+                self.assertEqual(code, 1)
+                self.assertEqual(posts, [])
+                discharge.assert_not_called()
+
+    def test_a_later_release_is_accepted(self):
+        code, _created, discharge, _posts = self._defer(milestone="0.4")
+        self.assertEqual(code, 0)
+        discharge.assert_called_once_with(FORGE, 42)
+
     def test_a_failed_retry_post_leaves_the_obligation(self):
         code, _created, discharge, posts = self._defer(post_rc=1)
         self.assertEqual(code, 1)

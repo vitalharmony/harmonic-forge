@@ -267,6 +267,13 @@ class MilestoneAndUiBeforeCreation(Harness):
         self.assert_refused_before_creation(code, err, "parking milestone",
                                             "--deferral-trigger", "--parked-with-handoff")
 
+    def test_a_title_that_is_no_release_prints_one_milestone_refusal(self):
+        """harmonic-forge#2254: the parking routes are refused for it too, so none is offered."""
+        self.mocks["fetch_milestones"].return_value = {**self.MILESTONES, "Platform": 4}
+        code, _, err = self.run_main(self.argv("--milestone", "Platform"))
+        self.assert_refused_before_creation(code, err, "it is not a numbered release")
+        self.assertNotIn("parking milestone", err)
+
     def test_ac5_a_ui_change_refuses_naming_awaiting_ui_grant(self):
         self.mocks["home"].return_value = True
         self.handoff_path.write_text(handoff(ui="replaces the queue panel"), encoding="utf-8")

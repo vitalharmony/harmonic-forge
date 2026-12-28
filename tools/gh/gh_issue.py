@@ -751,7 +751,7 @@ DEFERRAL_HEADING = "## R-0352 deferral"
 def _defer_existing(args) -> int:
     """harmonic-forge#1382 C2: retry the R-0352 deferral for an issue that
     already exists, with no second filing. Refuses unless the issue's live
-    milestone is a parking one. Idempotent: a deferral comment already on the
+    milestone is a later numbered release or `Later`. Idempotent: a deferral comment already on the
     issue (a POST that timed out after the server accepted it) discharges the
     obligation without posting again. 0 on discharge, 1 otherwise."""
     issue = args.defer_existing
@@ -766,6 +766,12 @@ def _defer_existing(args) -> int:
     if not milestone or not is_parking_milestone(milestone, titles):
         print(f"[GH] ERROR: {args.repo}#{issue} is in {milestone or 'no milestone'!r}, not a "
               "parking milestone; a deferral does not discharge it (post its handoff).",
+              file=sys.stderr)
+        return 1
+    from release_milestone import is_release_title  # noqa: PLC0415
+    if milestone != "Later" and not is_release_title(milestone):  # harmonic-forge#2254
+        print(f"[GH] ERROR: {args.repo}#{issue} is in {milestone!r}: it is not a numbered "
+              "release. Move the issue to a numbered release, or to 'Later', then retry.",
               file=sys.stderr)
         return 1
     comments = _run(["gh", "api", "--paginate",
