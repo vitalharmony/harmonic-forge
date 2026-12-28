@@ -1,0 +1,196 @@
+#!/usr/bin/env python3
+"""The missing-pieces notice (harmonic-forge#2220), against throwaway repos, a throwaway
+registry and a throwaway HOME."""
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+FORGE = HERE.parents[1]
+for _folder in (HERE, FORGE / "tools" / "onboard", FORGE / "tools" / "lane"):
+    sys.path.insert(0, str(_folder))
+
+import hookset_root  # noqa: E402
+import pieces_notice as N  # noqa: E402
+import sync_pieces as S  # noqa: E402
+import test_sync_pieces as base  # noqa: E402
+
+ENTRY = HERE / "user_pieces_notice.json"
+MINE = {"hooks": [{"type": "command", "command": "echo mine"}]}
+
+
+class Base(base.Base):
+    """`one`, `two` and the forge root are registered, healthy, and have GitHub origins."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        rows = (("forge", "F", self.forge), ("one", "A", self.one), ("two", "B", self.two))
+        self.registry.write_text("".join(
+            f'[[project]]\nname = "{n}"\nprefix = "{p}"\nrepo = "o/{n}"\naccount = "o"\npath = "{path}"\n'
+            for n, p, path in rows))
+        for name, _prefix, path in rows:
+            base.git("remote", "add", "origin", f"https://github.com/o/{name}.git", cwd=path)
+        self.lane2 = self.home / "work/one-lane2"
+        base.git("worktree", "add", "-q", "--detach", str(self.lane2), cwd=self.one)
+        code, text = self.run_sync()
+        self.assertEqual(code, 0, text)
+
+    def start(self, cwd: Path | None, source: str = "startup", **env: str) -> tuple[str, str]:
+        """(stdout, stderr) of one session start; the exit code is always 0."""
+        payload = {"source": source, **({"cwd": str(cwd)} if cwd else {})}
+        kept = {k: v for k, v in os.environ.items() if k not in ("LANE", "LANE_AGENT")}
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, {**kept, **env}, clear=True), \
+                mock.patch.object(sys, "stdin", io.StringIO(json.dumps(payload))), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            self.assertEqual(N.main(), 0)
+        return out.getvalue(), err.getvalue()
+
+    def line(self, cwd: Path, **env: str) -> str:
+        out, err = self.start(cwd, **env)
+        self.assertEqual(err, "")
+        said = json.loads(out)
+        self.assertEqual(said["systemMessage"], said["hookSpecificOutput"]["additionalContext"])
+        self.assertEqual(said["hookSpecificOutput"]["hookEventName"], "SessionStart")
+        self.assertNotIn("\n", said["systemMessage"])
+        return said["systemMessage"]
+
+    def quiet(self, cwd: Path, source: str = "startup", **env: str) -> None:
+        self.assertEqual(self.start(cwd, source, **env), ("", ""))
+
+    def clone(self, name: str, origin: str | None) -> Path:
+        repo = self.make_repo(name)
+        if origin:
+            base.git("remote", "add", "origin", origin, cwd=repo)
+        return repo
+
+
+class LostLines(Base):
+    def test_a_registered_repo_without_its_lines_names_the_sync(self) -> None:  # AC1
+        command = f"sync_pieces.py --project {self.one}"
+        self.put(self.one, base.SAVED)
+        self.assertTrue(self.line(self.one).endswith(command))
+        (self.one / S.SETTINGS).unlink()
+        self.assertTrue(self.line(self.one).endswith(command))
+        self.assertTrue(self.line(self.one, LANE="1").endswith(command))
+        self.assertNotEqual(self.start(self.one, "clear")[0], "")
+        self.quiet(self.two)
+
+    def test_one_lost_event_is_enough(self) -> None:
+        settings = self.got(self.one)
+        del settings["hooks"]["UserPromptSubmit"]
+        self.put(self.one, settings)
+        self.assertIn("missing or out of date", self.line(self.one))
+
+    def test_a_lane_worktree_is_judged_by_its_own_file(self) -> None:
+        (self.lane2 / S.SETTINGS).unlink()
+        said = self.line(self.lane2)
+        self.assertIn(f"in {self.lane2}.", said)
+        self.assertTrue(said.endswith(f"--project {self.one}"))
+        self.quiet(self.one)
+
+
+class UnregisteredClone(Base):
+    def test_a_second_clone_names_the_registered_checkout(self) -> None:  # AC2
+        clone = self.clone("work/again", "git@github.com:O/One.git")
+        said = self.line(clone)
+        self.assertIn(f"{clone} is a clone of o/one that is not registered", said)
+        self.assertIn(str(self.one), said)
+        self.assertTrue(said.endswith(f"sync_pieces.py --project {clone}"))
+
+    def test_a_second_clone_of_forge_is_not_told_to_sync(self) -> None:  # AC2
+        said = self.line(self.clone("work/forge-again", "https://github.com/o/forge"))
+        self.assertTrue(said.endswith(f"Work in the registered checkout, {self.forge}."))
+        self.assertNotIn("sync_pieces.py", said)
+
+
+class Quiet(Base):
+    def test_a_healthy_repo_says_nothing(self) -> None:  # AC3
+        inside = self.one / "a/b"
+        inside.mkdir(parents=True)
+        issue = self.home / "work/.worktrees/one-7-impl"
+        base.git("worktree", "add", "-q", "--detach", str(issue), cwd=self.one)
+        for folder in (self.one, inside, self.lane2, issue, self.forge):
+            with self.subTest(folder=folder):
+                self.quiet(folder)
+
+    def test_a_users_own_hook_after_forges_is_healthy(self) -> None:  # AC3
+        for event in ("UserPromptSubmit", "SessionStart"):
+            with self.subTest(event=event):
+                settings = self.got(self.one)
+                settings["hooks"][event].append(MINE)
+                self.put(self.one, settings)
+                self.quiet(self.one)
+
+    def test_a_launched_lane_says_nothing(self) -> None:  # AC3
+        (self.one / S.SETTINGS).unlink()
+        self.quiet(self.one, LANE="1", LANE_AGENT="claude")
+
+    def test_other_starts_say_nothing(self) -> None:
+        (self.one / S.SETTINGS).unlink()
+        for source in ("resume", "fork", "compact"):
+            with self.subTest(source=source):
+                self.quiet(self.one, source)
+
+    def test_a_folder_that_is_not_forges_says_nothing(self) -> None:  # AC3
+        plain = self.home / "plain"
+        plain.mkdir()
+        self.quiet(plain)
+        for name, origin in (("none", None), ("local", str(self.one)),
+                             ("other", "https://github.com/else/where.git")):
+            with self.subTest(name=name):
+                self.quiet(self.clone(f"work/{name}", origin))
+
+
+class NeverBlocks(Base):
+    """AC4: exit 0, an empty stdout and one line on stderr."""
+
+    def assert_only_stderr(self, cwd: Path | None) -> None:
+        out, err = self.start(cwd)
+        self.assertEqual(out, "")
+        self.assertEqual(len(err.splitlines()), 1, err)
+
+    def test_settings_that_are_not_json(self) -> None:
+        self.put(self.one, "{not json")
+        self.assert_only_stderr(self.one)
+
+    def test_settings_whose_hooks_are_not_an_object(self) -> None:
+        self.put(self.one, {"hooks": []})
+        self.assert_only_stderr(self.one)
+
+    def test_a_registry_that_does_not_parse(self) -> None:
+        self.registry.write_text("[[project")
+        self.assert_only_stderr(self.one)
+
+    def test_a_git_that_fails(self) -> None:
+        with mock.patch("manifest_git._layout", return_value=None):
+            self.assert_only_stderr(self.one)
+
+    def test_a_payload_without_a_folder(self) -> None:
+        self.assert_only_stderr(None)
+
+    def test_no_payload(self) -> None:
+        err = io.StringIO()
+        with mock.patch.object(sys, "stdin", io.StringIO("")), contextlib.redirect_stderr(err):
+            self.assertEqual(N.main(), 0)
+        self.assertEqual(len(err.getvalue().splitlines()), 1)
+
+
+class TheEntry(unittest.TestCase):
+    def test_it_is_one_guarded_session_start_block_naming_only_this_script(self) -> None:
+        hooks = json.loads(ENTRY.read_text(encoding="utf-8"))["hooks"]
+        command = hookset_root.GUARDED_COMMAND.replace("{script}", "tools/hooks/pieces_notice.py")
+        self.assertEqual(hooks, {"SessionStart": [{"matcher": "startup|clear", "hooks": [
+            {"type": "command", "command": command, "timeout": 10}]}]})
+        hookset_root.render_checked({"hooks": hooks}, FORGE)
+
+
+if __name__ == "__main__":
+    unittest.main()

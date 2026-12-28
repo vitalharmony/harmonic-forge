@@ -1,0 +1,30 @@
+{
+  "_comment": [
+    "harmonic-forge#2220: the versioned source of a SessionStart hook that lives in",
+    "the untracked user settings file, settings.json in the ~/.claude folder.",
+    "",
+    "WHY USER LEVEL. It reports a repo whose own settings have lost forge's hook",
+    "lines, or a clone that never had them, so it cannot live in those settings.",
+    "",
+    "INSTALL. Put the forge checkout's path in place of @FORGE_ROOT@, then add the",
+    "block below to the SessionStart list in the user settings file. Keep the blocks",
+    "already there, and every other key. On a machine with no forge checkout at that",
+    "path it does nothing.",
+    "",
+    "LIMIT. Like every hook, it does not run when disableAllHooks is set."
+  ],
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|clear",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"@FORGE_ROOT@/tools/hooks/pieces_notice.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
