@@ -171,7 +171,9 @@ class Included(onboard.Base):
         self.assertEqual(self.check().status, fo.OK, self.check().detail)
 
     def test_an_untrusted_repo_is_told_to_trust_it(self) -> None:
-        del os.environ["MISE_TRUSTED_CONFIG_PATHS"]
+        # mise trusts every repo when a variable says it runs in CI, so keep only these.
+        for name in set(os.environ) - {"PATH", "HOME", "HARMONIC_FORGE_ROOT"}:
+            del os.environ[name]  # restored by Base's patch.dict
         check = self.check()
         self.assertEqual(check.status, fo.FAIL)
         self.assertIn("mise trust", check.detail)
