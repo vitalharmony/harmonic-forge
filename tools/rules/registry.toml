@@ -2241,16 +2241,16 @@ text_sha = "293a6a8f0d46b166"
 id = "R-0341"
 file = "rules/lane-tooling-reference.md"
 anchor = "batch"
-statement = "A chat message containing uppercase BATCH followed by issue keys on one line creates the authorization automatically on UserPromptSubmit, before the turn's first tool call: two merge targets per key, 12-hour TTL; it grants merges only, never a close target (harmonic-forge#612), and a batched issue closes by an explicit close command after its merge (harmonic-forge#911)."
-text_sha = "3e2b959be4793b4a"
+statement = "A chat message containing uppercase BATCH followed by issue keys on one line creates the authorization automatically on UserPromptSubmit, before the turn's first tool call: two merge targets per key, 12-hour TTL; it grants merges only, never a close target (harmonic-forge#612), and a batched issue closes by an explicit close command after its merge (harmonic-forge#911). In forge, GitHub also needs the grant on record: merge_grant.py sync posts it, and merge-record stays pending without it."
+text_sha = "b00cf09ef893cacc"
 hooks = [{ script = "tools/hooks/expand_lane_shorthand.py", events = ["UserPromptSubmit"], wired_in = "project settings, tools/lane/lane_hooks.json" }]
 
 [[rule]]
 id = "R-0486"
 file = "rules/lane-tooling-reference.md"
 anchor = "batch"
-statement = "Typing /release X.Y alone in a message, in a forge checkout, also approves one merge: the PR from forge's own branch release/X.Y.0 into main, while it changes only release-notes/vX.Y.0.md, README.md, docs/ROADMAP.md and docs/ide.md. It lasts 12 hours, typing it again renews it, it ends when a PR from that branch has merged, and it grants no close and no BATCH lease. CI and the pinned merge form still apply (harmonic-forge#2150)."
-text_sha = "5d115f16d15d70e5"
+statement = "Typing /release X.Y alone in a message, in a forge checkout, also approves one merge: the PR from forge's own branch release/X.Y.0 into main, while it changes only release-notes/vX.Y.0.md, README.md, docs/ROADMAP.md and docs/ide.md. It lasts 12 hours, typing it again renews it, it ends when a PR from that branch has merged, and it grants no close and no BATCH lease. CI and the pinned merge form still apply (harmonic-forge#2150). GitHub also needs this approval on record: merge_grant.py sync posts it on the PR for the head it was checked at, and merge-record stays pending without it."
+text_sha = "ba7ab66e862ade0f"
 hooks = [{ script = "tools/hooks/expand_lane_shorthand.py", events = ["UserPromptSubmit"], wired_in = "project settings, tools/lane/lane_hooks.json" }]
 
 [[rule]]

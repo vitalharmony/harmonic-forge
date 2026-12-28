@@ -830,9 +830,25 @@ class BatchRearmTests(unittest.TestCase):
         tmp = self._revoked_state()
         with mock.patch.object(ba, "STATE_PATH", tmp):
             receipt = m.authorize_batch("BATCH F1", state_path=tmp)
-        self.assertIn("re-armed F1", receipt)
+        self.assertIn("re-armed F1 (nothing was left on the old grant; 2 fresh merge slots each", receipt)
         self.assertNotIn("extended F1", receipt)
         self.assertTrue(all(not t["consumed"] for t in self._merges(tmp)))
+
+    def test_the_receipt_says_who_puts_a_forge_grant_on_github(self) -> None:
+        """harmonic-forge#2242: the hook writes a local file, and `sync` posts it."""
+        import batch_auth as ba
+
+        command = "`python3 ~/harmonic-forge/tools/gh/merge_grant.py sync`"
+        for line, lane, ends in (("BATCH F1", "1", command), ("BATCH H2, F1", "", command),
+                                 ("BATCH F1", "2", "Lane 1's next belt tick posts it."),
+                                 ("BATCH F1", "3", "Lane 1's next belt tick posts it."),
+                                 ("BATCH H2", "1", "(harmonic-forge#502).")):
+            with self.subTest(line=line, lane=lane), mock.patch.dict(os.environ, {"LANE": lane}):
+                tmp = Path(tempfile.mkdtemp()) / "state.json"
+                with mock.patch.object(ba, "STATE_PATH", tmp):
+                    receipt = m.authorize_batch(line, state_path=tmp)
+                self.assertTrue(receipt.endswith(ends), receipt)
+                self.assertEqual("merge_grant.py" in receipt, ends == command)
 
     def test_k5_a_non_operator_batch_line_never_rearms(self) -> None:
         import batch_auth as ba

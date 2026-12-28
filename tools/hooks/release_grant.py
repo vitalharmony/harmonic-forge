@@ -121,17 +121,26 @@ def _read(run, *arguments: str):
         return None
 
 
+def own_pulls(run, version: str) -> list[dict] | None:
+    """Every PR, open or not, from forge's own branch for this release into `main`.
+    None when they could not be read."""
+    branch = f"release/{version}.0"
+    pulls = _read(run, "pr", "list", "--repo", REPO, "--head", branch, "--state", "all", "--limit", "1000",
+                  "--json", "number,state,headRefName,headRefOid,baseRefName,isCrossRepository,mergedAt")
+    if not isinstance(pulls, list):
+        return None
+    # `--head` matches the name only, so a fork's branch is listed too.
+    return [pull for pull in pulls if pull["isCrossRepository"] is False
+            and pull["headRefName"] == branch and pull["baseRefName"] == "main"]
+
+
 def _judge(run, number, version: str) -> Outcome:
     """Is this PR the release's own, unmerged and only documents? The answer carries the
     PR's `sha` once it is known to be the release's own."""
     branch = f"release/{version}.0"
-    pulls = _read(run, "pr", "list", "--repo", REPO, "--head", branch, "--state", "all", "--limit", "1000",
-                  "--json", "number,headRefName,headRefOid,baseRefName,isCrossRepository,mergedAt")
-    if not isinstance(pulls, list):
+    own = own_pulls(run, version)
+    if own is None:
         return Outcome(UNCHECKED, f"the PRs from {branch} could not be read", version)
-    # `--head` matches the name only, so a fork's branch is listed too.
-    own = [pull for pull in pulls if pull["isCrossRepository"] is False
-           and pull["headRefName"] == branch and pull["baseRefName"] == "main"]
     merged = [pull["number"] for pull in own if pull["mergedAt"]]
     if merged:
         return Outcome(NOT_COVERED, f"{branch} already merged, in PR #{merged[0]}", version)

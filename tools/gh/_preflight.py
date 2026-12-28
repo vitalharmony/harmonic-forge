@@ -39,7 +39,7 @@ regenerate; tools/registry/test_effects.py fails when the two differ.
 | `gh_issue.py` | handoff-file | external-publish | precheck: `--dry-run` |
 | `gh_issue.py` | create | external-publish | gap: a dry run exists and is not required (harmonic-forge#1879) |
 | `gh_shim` | wrapper | shared-state | gap: spends the operator's one-shot scan override on the next call |
-| `imc_waiver.py` | record | external-publish | guard (operator grant): IMC on a BATCH line: record refuses with no hook-written waiver record (tools/gh/imc_waiver.py:307-310) |
+| `imc_waiver.py` | record | external-publish | guard (operator grant): IMC on a BATCH line: record refuses with no hook-written waiver record (tools/gh/imc_waiver.py:317-320) |
 | `imc_waiver.py` | end | external-publish | gap: posts the end comment and archives the receipt with no dry run |
 | `imc_waiver.py` | retire --all-closed | shared-state | gap: archives every closed issue's waiver receipt |
 | `imc_waiver.py` | retire --key | shared-state | gap: archives one waiver receipt |
@@ -50,6 +50,7 @@ regenerate; tools/registry/test_effects.py fails when the two differ.
 | `l2_post.py` | snapshot | shared-state | gap: writes a snapshot receipt a later post reads |
 | `l2_post.py` | resolve-lock | shared-state | gap: clears the issue's failure lock |
 | `l2_post.py` | post | external-publish | gap: no dry run |
+| `merge_grant.py` | sync | external-publish | guard (operator grant): BATCH or /release line: sync posts only a grant the prompt hook wrote for this repo, or its end (tools/gh/merge_grant.py:239) |
 | `merge_record.py` | judge | external-publish | gap: writes the merge-record commit status with no dry run; a status written by hand never satisfies the check, which is pinned to the GitHub Actions app |
 | `pitch_receipt.py` | record | shared-state | gap: writes the pitch receipt l1_post reads |
 | `post_comment.py` | post | external-publish | precheck: `--dry-run` |
@@ -104,7 +105,7 @@ regenerate; tools/registry/test_effects.py fails when the two differ.
 | `xf_ledger.py` | record | shared-state | gap: no precheck; cross_family_call.sh files each call's envelope and brief in the cross-family ledger that preclose_check --rebase-verdict reads (harmonic-forge#1756 D13); never fails the call |
 | `git push` | outside command | external-publish | guard (hook): block_unchecked_push.py:118 (check_receipt.push_refusal), and check_receipt.py verify at pre-push (:203) |
 | `gh pr merge` | outside command | irreversible | guard (hook): batch_gate.py:50 (batch_auth.decide: allow on a live BATCH or release grant, else ask) |
-| `gh issue close` | outside command | external-publish | guard (hook): batch_gate.py:50 (batch_auth.decide asks on every close but one: an IMC key's canonical close whose R-0415 preconditions verify live, batch_auth.py:1429-1450) |
+| `gh issue close` | outside command | external-publish | guard (hook): batch_gate.py:50 (batch_auth.decide asks on every close but one: an IMC key's canonical close whose R-0415 preconditions verify live, batch_auth.py:1371-1486) |
 | `gh` | outside command | external-publish | gap: no guard on a gh write outside the named families |
 | `curl, wget` | outside command | external-publish | gap: no guard on an HTTP write |
 | `podman, docker` | outside command | shared-state | gap: no guard on a container write |

@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -65,13 +66,28 @@ def record(number: int, *entries: dict, login: str = ACCOUNT, status: str = "com
     return comment(number, m.preclose_record.render(REPO, ISSUE, receipt), login)
 
 
+def merge_grant(number: int, key: str = f"F{ISSUE}", by: str = "batch", head: str = "any", hours: float = 6,
+                login: str = ACCOUNT, **kw) -> dict:
+    now = datetime.now(timezone.utc)
+    return comment(number, m.merge_grant.grant_body(key, by, now.isoformat(), (now + timedelta(hours=hours)).isoformat(),
+                                                    head), login, **kw)
+
+
+def grant_ended(number: int, key: str = f"F{ISSUE}", by: str = "batch") -> dict:
+    now = datetime.now(timezone.utc).isoformat()
+    return comment(number, m.merge_grant.ended_body(key, by, now, now))
+
+
 class GitHub:
-    """`gh` for one repo. `down` holds the path parts whose reads fail."""
+    """`gh` for one repo. `down` holds the path parts whose reads fail. The issue
+    holds a live merge grant unless a test takes it away."""
 
     def __init__(self):
         self.prs: dict[int, dict] = {}
         self.labels: set[str] = set()
         self.comments: list[dict] = []
+        self.grants: list[dict] = [merge_grant(1000)]
+        self.pr_comments: list[dict] = []
         self.statuses: dict[str, list[dict]] = {}
         self.writer = "github-actions[bot]"
         self.down: set[str] = set()
@@ -120,7 +136,9 @@ class GitHub:
         if path.endswith("/statuses"):
             return rows(self.statuses.get(path.split("/")[2], []))
         if path == f"/issues/{ISSUE}/comments":
-            return rows(self.comments)
+            return rows(self.comments + self.grants)
+        if path.endswith("/comments") and int(path.split("/")[2]) in self.prs:
+            return rows(self.pr_comments)
         if path == f"/issues/{ISSUE}":
             return json.dumps({"labels": [{"name": name} for name in sorted(self.labels)]})
         raise AssertionError(f"unexpected read: {line}")
@@ -227,7 +245,8 @@ class WhichIssueTests(Base):
         self.gh.labels, self.gh.comments = TOOLING, [record(1, self.entry)]
         self.assertState(self.verdict(closing=None), "failure", "could not read the issues this PR will close")
 
-    def test_a_bot_pr_needs_no_record(self):
+    def test_a_bot_pr_needs_no_review_record(self):
+        self.gh.pr_comments = [merge_grant(1, f"F{PR}")]
         self.assertState(self.verdict(branch="dependabot/pip/x", bot=True), "success", "bot")
 
     def test_a_pr_that_names_no_issue_fails(self):
@@ -338,8 +357,11 @@ class GatedIssueTests(Base):
         self.assertState(self.verdict(self.rebased), "pending", "no Lane 3 PASS")
 
     def test_release_documents_alone_need_no_report(self):
-        files = ("README.md", "docs/ROADMAP.md", "release-notes/v0.5.0.md")
+        files = ("README.md", "docs/ROADMAP.md", "docs/ide.md", "release-notes/v0.5.0.md")
         self.assertState(self.verdict(files=files), "success", "release documents only")
+
+    def test_the_release_documents_are_the_release_approvals_own(self):
+        self.assertEqual(m.RELEASE_DOCS, m.merge_grant.release_grant.DOCS)
 
     def test_any_other_file_needs_a_report(self):
         for other in ("mise.toml", "docs/README.md", "tools/release-notes/x.py",
@@ -349,6 +371,90 @@ class GatedIssueTests(Base):
 
     def test_a_part_of_the_file_list_is_a_failed_read(self):
         self.assertState(self.verdict(files=("README.md",), changed=2), "failure", "the PR's files (1 of 2)")
+
+
+class MergeGrantTests(Base):
+    """harmonic-forge#2242: a PR that passes its review still needs a live grant on record."""
+
+    def setUp(self):
+        super().setUp()
+        self.gh.labels, self.gh.comments = set(TOOLING), [record(1, self.entry)]
+
+    def pending(self, text: str, **kw) -> None:
+        self.assertState(self.verdict(**kw), "pending", "no live merge grant: BATCH F7" + text)
+
+    def test_no_grant_is_pending(self):
+        self.gh.grants = []
+        self.assertEqual(self.verdict(), ("pending", "no live merge grant: BATCH F7"))
+
+    def test_a_lane_3_pass_needs_one_too(self):
+        self.gh.labels, self.gh.comments, self.gh.grants = set(), [report(1, "PASS", self.head)], []
+        self.pending("")
+
+    def test_release_documents_need_one_too(self):
+        self.gh.labels, self.gh.comments, self.gh.grants = set(), [], []
+        self.pending("", files=("README.md",))
+
+    def test_the_success_text_says_when_the_grant_ends(self):
+        self.assertRegex(self.verdict()[1], r"covers this head; merge grant until .*Z\)$")
+
+    def test_another_accounts_grant_counts_for_nothing(self):
+        self.gh.grants = [merge_grant(1000, login=FORGED)]
+        self.gh.pr_comments = [merge_grant(1001, f"F{PR}", login=FORGED)]
+        self.assertEqual(self.verdict(), ("pending", "no live merge grant: BATCH F7"))
+
+    def test_another_accounts_record_ends_nothing(self):
+        self.gh.grants.append({**grant_ended(1001), "login": FORGED})
+        self.assertState(self.verdict(), "success", "merge grant until")
+
+    def test_an_expired_grant_is_pending(self):
+        self.gh.grants = [merge_grant(1000, hours=-1)]
+        self.pending(" (the batch grant expired at")
+
+    def test_a_live_grant_then_an_expired_one_is_pending(self):
+        self.gh.grants.append(merge_grant(1001, hours=-1))
+        self.pending(" (the batch grant expired at")
+
+    def test_an_edited_grant_is_pending(self):
+        self.gh.grants = [merge_grant(1000, updated="2026-12-27T11:00:00Z")]
+        self.pending(" (the batch grant's record was edited)")
+
+    def test_an_ended_grant_is_pending(self):
+        self.gh.grants.append(grant_ended(1001))
+        self.pending(" (the batch grant ended at")
+
+    def test_a_batch_grant_covers_a_later_head(self):
+        self.assertState(self.verdict(self.rebased), "success", "merge grant until")
+
+    def test_a_release_grant_on_the_pr_covers_its_own_head_only(self):
+        self.gh.grants = []
+        self.gh.pr_comments = [merge_grant(1, f"F{PR}", "release-0.5", self.head)]
+        self.assertState(self.verdict(), "success", "merge grant until")
+        self.pending(f" (the release-0.5 grant is for head {self.head[:12]})", sha=self.rebased)
+
+    def test_the_grant_must_name_the_thread_it_is_on(self):
+        self.gh.grants, self.gh.pr_comments = [merge_grant(1000, f"F{PR}")], [merge_grant(1, f"F{ISSUE}")]
+        self.pending("")
+
+    def test_a_missing_review_is_named_and_not_the_grant(self):
+        self.gh.grants = []
+        for labels, comments, text in ((TOOLING, [], "no completed preclose record"),
+                                       (set(), [], "no Lane 3 PASS")):
+            with self.subTest(text):
+                self.gh.labels, self.gh.comments = set(labels), comments
+                state, said = self.verdict()
+                self.assertState((state, said), "pending", text)
+                self.assertNotIn("grant", said)
+
+    def test_a_bot_pr_needs_its_own_grant(self):
+        self.assertEqual(self.verdict(branch="dependabot/pip/x", bot=True),
+                         ("pending", "no live merge grant: BATCH F9"))
+
+    def test_a_thread_that_cannot_be_read_fails(self):
+        for number, name in ((PR, "the PR's comments"), (ISSUE, "#7's comments")):
+            with self.subTest(name):
+                self.gh.down = {f"issues/{number}/comments"}
+                self.assertState(self.verdict(), "failure", f"could not read {name}")
 
 
 class StatusTests(Base):
@@ -430,13 +536,18 @@ class WorkflowTests(unittest.TestCase):
 
     def test_it_runs_the_default_branch_and_never_the_prs_code(self):
         self.assertIn("ref: ${{ github.event.repository.default_branch }}", self.CODE)
-        self.assertIn("if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)", self.CODE)
+        self.assertIn("if: github.event_name == 'schedule' || "
+                      "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)\n", self.CODE)
+        self.assertEqual(self.CODE.count("ref: ${{"), 1)
         self.assertNotIn("head.", self.CODE)
         self.assertNotIn("  pull_request:", self.CODE)
 
     def test_its_job_never_shares_the_required_name(self):
         self.assertIn("    name: merge-record-check", self.CODE)
         self.assertEqual(self.CODE.count("name: merge-record\n"), 1)  # the workflow's own
+
+    def test_it_also_runs_every_hour_because_a_grant_expires_with_no_event(self):
+        self.assertIn('  schedule:\n    - cron: "23 * * * *"\n', self.CODE)
 
     def test_a_running_job_is_never_cancelled(self):
         self.assertIn("cancel-in-progress: false", self.CODE)

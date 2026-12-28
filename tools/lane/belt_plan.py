@@ -72,7 +72,8 @@ LOOP_ARGS = "30m proactively find work to do"
 #: Lane 1's per-tick reads: the precheck telemetry report (harmonic-forge#1448
 #: AC4), then the lane's own task-list entries it owes (harmonic-forge#1477).
 #: Then the stale temp-dir sweep (#1600), then the pending UI plan grant sweep
-#: (harmonic-forge#1453). harmonic-forge#1929: four commands, each run as its own
+#: (harmonic-forge#1453), then the merge grants not on GitHub yet
+#: (harmonic-forge#2242). harmonic-forge#1929: five commands, each run as its own
 #: call in this order (precheck lint rule 6 refuses a chain of state-changing
 #: steps), and a failure in one never skips the rest.
 TICK_COMMANDS: tuple[str, ...] = (
@@ -80,6 +81,7 @@ TICK_COMMANDS: tuple[str, ...] = (
     "python3 ~/harmonic-forge/tools/lane/tick_scan.py",
     "python3 ~/harmonic-forge/tools/lane/tmp_sweep.py",
     "python3 ~/harmonic-forge/tools/gh/ui_grant.py sweep",
+    "python3 ~/harmonic-forge/tools/gh/merge_grant.py sync",
 )
 
 

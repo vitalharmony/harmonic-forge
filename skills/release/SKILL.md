@@ -182,7 +182,10 @@ typing the line again renews it.
    tell the operator at once, with the line that fixes it: `/release {{version}}` when
    the row says that typing it again renews it, otherwise the filled-in
    `BATCH {{prefix}}<r>`. Never wait for the merge. If it could not check, run it again.
-1. **CI:** wait in the background with
+1. **CI:** in a repo whose `main` requires the `merge-record` status, first put the
+   merge approval on GitHub for this head, or that status never turns green:
+   `python3 ~/harmonic-forge/tools/gh/merge_grant.py sync`, in its own Bash call.
+   Then wait in the background with
    `timeout 2400 gh pr checks <pr> --repo {{repo}} --watch --interval 30`
    (a bare polling loop is refused). Then read the PR's runs on its full
    40-character head SHA (the endpoint does not match an abbreviated one),
@@ -197,8 +200,10 @@ typing the line again renews it.
    `git merge-base --is-ancestor origin/main <40-hex sha>`, on the PR head
    {{step:CI}} checked and never on the local branch. If it does not exit 0, do
    not merge: do what {{step:Push}} says for that case; its push updates the open
-   PR. Otherwise squash merge, pinning the head so a moved branch cannot
-   slip in, alone in its own Bash call:
+   PR. Otherwise, in a repo whose `main` requires the `merge-record` status, run
+   `python3 ~/harmonic-forge/tools/gh/merge_grant.py sync` again, and if it prints a
+   line, wait for that status with the command {{step:CI}} waits with. Then squash
+   merge, pinning the head so a moved branch cannot slip in, alone in its own Bash call:
    `gh pr merge <pr> --repo {{repo}} --squash --match-head-commit <40-hex sha>`.
    Keep `--repo`: the merge gate does not accept `-R` under either approval. If the
    gate still prompts, the operator approves within 60 minutes of the prompt;

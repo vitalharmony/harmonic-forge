@@ -514,6 +514,17 @@ def _revoke_authority(key: str, moment: datetime, batch_state_path: Path | None)
         os.replace(hook, archive_dir() / f"{key}.hook.{_stamp(moment)}.json")
 
 
+def _post_grant_end(key: str, batch_state_path: Path | None, runner) -> None:
+    """Put the revoked merge grant on record as ended (harmonic-forge#2242). A
+    failure prints and never fails `end`: the next `merge_grant.py sync` posts it."""
+    try:
+        import merge_grant  # noqa: PLC0415
+        for line in merge_grant.sync(key, state_path=batch_state_path, runner=runner):
+            print(line)
+    except (Exception, SystemExit) as exc:  # noqa: BLE001
+        print(f"imc-waiver: the merge grant's end is not on record yet ({type(exc).__name__}: {exc})")
+
+
 def _pending_end(key: str) -> Path | None:
     """The newest archived receipt still marked `ending`: an `end` that
     crashed under the pre-journal layout. Completed by a retry."""
@@ -639,6 +650,7 @@ def end(key: str, *, reason: str, now: datetime | None = None,
         run_id = str(ending.get("ended_at"))
         archived = archive_dir() / f"{key}.waiver.{_stamp(_parse_time(run_id) or moment)}.json"
         _revoke_authority(key, moment, batch_state_path)
+        _post_grant_end(key, batch_state_path, runner)
         url = ending.get("end_comment_url") or _existing_end_comment(repo, issue, key, run_id,
                                                                      runner)
         if url is None:

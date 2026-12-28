@@ -716,19 +716,19 @@ def _authorize_batch(prompt: str, state_path: Path | None, session_id: str | Non
         # harmonic-forge#612: no `gh issue close` target -- BATCH grants
         # merges only. A batched issue closes by an explicit close command
         # after its merge (harmonic-forge#911), not a target here.
-        # harmonic-forge#1145: only this operator-prompt path re-arms a key whose
-        # every target was revoked (an ended IMC waiver revokes them).
+        # harmonic-forge#1145, #2242: only this operator-prompt path re-arms a key
+        # with no merge left, used or revoked (an ended IMC waiver revokes them).
         rearmed: list[str] = []
         fresh = top_up(keys, actions=["gh pr merge", "gh pr merge"],
                        state_path=state_path, session_id=session_id,
-                       rearm_revoked=True, rearmed=rearmed)
+                       rearm_used_up=True, rearmed=rearmed)
     except Exception as exc:  # noqa: BLE001
         return (f"BATCH authorization FAILED for {', '.join(keys)}: {exc}. "
                 "Every merge will prompt. Fix before relying on it.")
     extended = [k for k in keys if k not in fresh and k.upper() not in rearmed]
     parts = []
     if rearmed:
-        parts.append(f"re-armed {', '.join(rearmed)} (every target revoked; 2 fresh merge "
+        parts.append(f"re-armed {', '.join(rearmed)} (nothing was left on the old grant; 2 fresh merge "
                      f"slots each, {DEFAULT_TTL_HOURS:g}h TTL)")
     if fresh:
         parts.append(f"authorized {', '.join(fresh)} (2 merge slots each, "
@@ -739,7 +739,22 @@ def _authorize_batch(prompt: str, state_path: Path | None, session_id: str | Non
         parts.append(f"extended {', '.join(extended)} (already live; "
                      "consumption and PR links preserved)")
     return "BATCH: " + "; ".join(parts) + " — written before this turn's " \
-           "first tool call (harmonic-forge#502)."
+           "first tool call (harmonic-forge#502)." + _grant_record_note(keys)
+
+
+def _grant_record_note(keys: list[str]) -> str:
+    """What puts this grant on GitHub, where forge's `merge-record` check reads it
+    (harmonic-forge#2242). This hook never waits on GitHub, so it only says so."""
+    from _lane3_env import FORGE_REPO  # noqa: PLC0415
+    from batch_auth import REPO_PREFIXES  # noqa: PLC0415
+
+    prefix = REPO_PREFIXES.get(FORGE_REPO)
+    if not prefix or not any(key.upper().startswith(prefix) for key in keys):
+        return ""
+    if os.environ.get("LANE") in ("2", "3"):
+        return " GitHub needs the grant on record too: Lane 1's next belt tick posts it."
+    return (" GitHub needs the grant on record too, so run this now, in its own Bash call: "
+            "`python3 ~/harmonic-forge/tools/gh/merge_grant.py sync`")
 
 
 #: `IMC` (harmonic-forge#895, R-0384): uppercase, a whole word. Lowercase is
