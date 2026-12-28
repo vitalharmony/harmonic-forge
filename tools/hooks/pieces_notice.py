@@ -34,12 +34,6 @@ from pathlib import Path
 ONBOARD = Path(__file__).resolve().parents[1] / "onboard"
 
 
-def _shape(settings: dict) -> dict[str, list[str]]:
-    """Each event's blocks as sorted text, so that their order does not count."""
-    return {event: sorted(json.dumps(block, sort_keys=True) for block in blocks)
-            for event, blocks in settings.get("hooks", {}).items()}
-
-
 def notice(cwd: str) -> str | None:
     """The line for a session started in `cwd`, or None when there is nothing to say."""
     import manifest
@@ -53,21 +47,29 @@ def notice(cwd: str) -> str | None:
     projects = manifest.load()
     sync = f"python3 {shlex.quote(str(sync_pieces.FORGE_ROOT))}/tools/onboard/sync_pieces.py --project "
     here = next((p for p in projects if p.checkout == main), None)
+    if here is None:
+        try:
+            origin = manifest_git.origin_of(main)
+        except manifest.ManifestError:
+            return None  # no origin, or one that forge's registry could not hold
+        twin = next((p for p in projects if p.repo == origin), None)
+        if twin is None:
+            return None
+        # The sync also keeps a separate clone that stands at a lane path.
+        if twin.checkout and twin.checkout.is_dir() and {root, main} & set(twin.worktrees):
+            here = twin
     if here:
-        checkout = root if root in here.worktrees else main
-        before = sync_pieces._read(checkout / sync_pieces.SETTINGS)
-        settings = json.loads(before[0]) if before else {}
-        if _shape(settings) == _shape(sync_pieces.merged(settings, *sync_pieces.wanted())):
+        checkout = root if root != main and root in here.worktrees else main
+        path = checkout / sync_pieces.SETTINGS
+        settings = json.loads(path.read_bytes()) if path.exists() else {}
+        new = sync_pieces.merged(settings, *sync_pieces.wanted())["hooks"]
+        old = settings.get("hooks", {})
+        if old.keys() == new.keys() and all(
+                len(old[e]) == len(new[e]) and all(b in new[e] for b in old[e])
+                and all(b in old[e] for b in new[e]) for e in new):
             return None
         return (f"Forge's hook lines are missing or out of date in {checkout}. "
-                f"To restore them, or see why the sync skips this file, run: {sync}{shlex.quote(str(main))}")
-    try:
-        origin = manifest_git.origin_of(main)
-    except manifest.ManifestError:
-        return None  # no origin, or one that forge's registry could not hold
-    twin = next((p for p in projects if p.repo == origin), None)
-    if twin is None:
-        return None
+                f"To restore them, or see why the sync skips this file, run: {sync}{shlex.quote(str(here.checkout))}")
     line = (f"Forge: {main} is a clone of {origin} that is not registered, so forge's "
             "sync does not keep its hook lines here.")
     work = f" Work in the registered checkout, {twin.checkout}"

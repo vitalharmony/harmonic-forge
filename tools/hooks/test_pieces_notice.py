@@ -109,12 +109,42 @@ class LostLines(Base):
         self.put(self.one, settings)
         self.assertIn("missing or out of date", self.line(self.one))
 
+    def test_a_changed_block_is_out_of_date(self) -> None:
+        settings = self.got(self.one)
+        settings["hooks"]["UserPromptSubmit"][0]["hooks"][0]["timeout"] = 999
+        self.put(self.one, settings)
+        self.assertIn("missing or out of date", self.line(self.one))
+
     def test_a_lane_worktree_is_judged_by_its_own_file(self) -> None:
         (self.lane2 / S.SETTINGS).unlink()
         said = self.line(self.lane2)
         self.assertIn(f"in {self.lane2}.", said)
         self.assertTrue(said.endswith(f"--project {self.one}"))
         self.quiet(self.one)
+
+    def test_a_clone_at_a_lane_path_is_judged_by_its_own_file(self) -> None:
+        """The sync keeps such a clone, so it is not told to register."""
+        base.git("worktree", "remove", "--force", str(self.lane2), cwd=self.one)
+        clone = self.clone("work/one-lane2", "https://github.com/o/one.git")
+        self.assertEqual(self.run_sync("--project", str(self.one))[0], 0)
+        self.quiet(clone)
+        (clone / S.SETTINGS).unlink()
+        said = self.line(clone)
+        self.assertIn(f"missing or out of date in {clone}.", said)
+        self.assertTrue(said.endswith(self.sync(self.one)))
+
+    def test_a_linked_settings_file_is_read(self) -> None:
+        real = self.home / "dot.json"
+        real.write_text('{"model": "x"}', encoding="utf-8")
+        (self.one / S.SETTINGS).unlink()
+        (self.one / S.SETTINGS).symlink_to(real)
+        self.assertIn("missing or out of date", self.line(self.one))
+
+    def test_a_lane_folder_that_cannot_be_named_does_not_silence_the_main_checkout(self) -> None:
+        row = f'path = "{self.one}"\n'
+        self.registry.write_text(self.registry.read_text().replace(row, row + 'worktree_dir = "~no-such-user/w"\n'))
+        (self.one / S.SETTINGS).unlink()
+        self.assertIn(f"missing or out of date in {self.one}.", self.line(self.one))
 
 
 class UnregisteredClone(Base):
@@ -124,6 +154,14 @@ class UnregisteredClone(Base):
         self.assertIn(f"{clone} is a clone of o/one that is not registered", said)
         self.assertIn(f"Work in the registered checkout, {self.one}, or register this one", said)
         self.assertTrue(said.endswith(self.sync(clone)))
+
+    def test_a_path_with_a_space_is_quoted(self) -> None:
+        clone = self.clone("work/one more", "https://github.com/o/one.git")
+        self.assertTrue(self.line(clone).endswith(f"--project '{clone}'"))
+        self.registry.write_text(self.registry.read_text().replace(f'path = "{self.one}"', f'path = "{clone}"'))
+        said = self.line(clone)
+        self.assertIn("missing or out of date", said)
+        self.assertTrue(said.endswith(f"--project '{clone}'"))
 
     def test_without_a_registered_folder_it_names_only_the_registration(self) -> None:  # AC2
         clone = self.clone("work/again", "https://github.com/o/one.git")
@@ -139,7 +177,10 @@ class UnregisteredClone(Base):
         """A checkout that was registered before still holds forge's lines."""
         clone = self.clone("work/again", "https://github.com/o/one.git")
         self.registry.write_text(self.registry.read_text().replace(f'path = "{self.one}"', f'path = "{clone}"'))
-        self.assertIn("forge's sync does not keep its hook lines here", self.line(self.one))
+        self.assertEqual(self.line(self.one), (
+            f"Forge: {self.one} is a clone of o/one that is not registered, so forge's sync does not keep "
+            f"its hook lines here. Work in the registered checkout, {clone}, or register this one: set `path` "
+            f"for one in projects.toml to {self.one}, then {self.sync(self.one)}"))
 
     def test_a_second_clone_of_forge_is_not_told_to_sync(self) -> None:  # AC2
         said = self.line(self.clone("work/forge-again", "https://github.com/o/forge"))
@@ -164,6 +205,13 @@ class Quiet(Base):
                 settings["hooks"][event].append(MINE)
                 self.put(self.one, settings)
                 self.quiet(self.one)
+
+    def test_a_timeout_written_as_a_float_is_healthy(self) -> None:  # AC3
+        settings = self.got(self.one)
+        handler = settings["hooks"]["UserPromptSubmit"][0]["hooks"][0]
+        handler["timeout"] = float(handler["timeout"])
+        self.put(self.one, settings)
+        self.quiet(self.one)
 
     def test_a_launched_lane_says_nothing(self) -> None:  # AC3
         (self.one / S.SETTINGS).unlink()
