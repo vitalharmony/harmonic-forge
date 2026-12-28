@@ -253,7 +253,7 @@ class Joined(Case):
         self.assertEqual(titles(out), [
             "Clean and current", "Milestone empty", "Branch", "Notes source", "Consumer changes",
             "IDE retest", "Draft", "README and ROADMAP", "Gate", "Consumer check", "Commit", "Push", "CI", "Merge",
-            "Adopter test green", "Tag", "Verify installed", "Next milestone", "Refinement pass", "Open the next release", "Back to main"])
+            "Adopter test green", "Tag", "Verify installed", "Later is empty", "Next milestone", "Refinement pass", "Open the next release", "Back to main"])
 
     def test_the_schema_is_what_is_checked(self):
         """A profile error comes from the schema file, not from a second list in the script."""

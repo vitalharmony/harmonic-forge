@@ -29,9 +29,6 @@ follow-on skill ships it is this by-hand checklist. Ask for its line,
    milestone move that fixes an inversion, merge directive text, or
    adopt; at most 10 reductions. The pass's results go into neither the
    release notes nor the board; the publish in {{step:Next milestone}} is separate.
-5. Review `Later` from the same snapshot (`docs/ROADMAP.md`, Parking):
-   list each `Later` item whose trigger has passed or whose reason no
-   longer holds, as proposals for the operator to rule on.
 
 A pass skipped here may run later against the copied snapshot, reported
 as "late", with no rescan.

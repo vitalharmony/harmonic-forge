@@ -43,11 +43,13 @@ ORDER = ["Clean and current", "Milestone empty, read by number", "Branch",
          "Notes source", "Consumer changes", "IDE retest", "Draft", "README and ROADMAP", "Gate",
          "Consumer check", "Commit",
          "Push", "CI", "Merge", "Adopter test green", "Tag",
-         "Verify installed", "Next milestone, then close", "Refinement pass",
+         "Verify installed", "Later is empty", "Next milestone, then close", "Refinement pass",
          "Open the next release", "Back to main"]
 
 CONSUMER_CHECK = "python3 skills/release/consumer_check.py table"
 CONSUMER_NOTES = "python3 skills/release/consumer_check.py notes --log <scratch path>"
+LATER_READ = ("gh api repos/vitalharmony/harmonic-forge/milestones "
+              "--jq '.[] | select(.title==\"Later\") | {number,open_issues}'")
 SCAN = "python3 tools/gh/bounded_scan.py --repo F --scope open-issues"
 CLOSED_SCAN = "python3 ~/harmonic-forge/tools/gh/bounded_scan.py --repo F --scope milestone=<n>:closed"
 WORKTREE = "~/Harmonic_Projects/.worktrees/harmonic-forge-release-0.y.0"
@@ -241,6 +243,19 @@ REQUIRED = {
                          "If something merged first, never move the tag: report it and let the "
                          "operator rule on what counts as installed.",
                          "Start the Next milestone step only once this comment is posted and read back."],
+    "Later is empty": ["the milestone does not close while `Later` holds an open issue. During the "
+                       f"Milestone empty step, read the `Later` count with `{LATER_READ}`, and tell the "
+                       "operator the count then, so that placing the issues does not wait for the tag.",
+                       "Do the rest last before the Next milestone step, each time that step starts or goes "
+                       "on after a stop, but only while the milestone it closes is still open.",
+                       "Read the `Later` count again with the same command. If it prints nothing, stop and "
+                       "ask the operator.",
+                       "While `open_issues` is not 0, do not start the Next milestone step. Give the operator "
+                       "the count and the page that lists the issues, "
+                       "`https://github.com/vitalharmony/harmonic-forge/milestone/<number>`, then stop and ask "
+                       "them to place, fold or close each one.",
+                       "Move only issues that the operator names by number, with the move command in the "
+                       "Milestone empty step. Then go back to item 1."],
     "Next milestone, then close": ['select(.title=="0.<y+1>")',
                                    "gh api repos/vitalharmony/harmonic-forge/milestones -f title=0.<y+1>",
                                    MILESTONE_READ,
@@ -287,8 +302,7 @@ REQUIRED = {
                         "ledger.json", "harmonic-forge#1788",
                         "python3 tools/rules/query_rules.py --duplicates",
                         "python3 tools/memory/memory_triage.py --counts",
-                        "at most 10 reductions", 'reported as "late", with no rescan',
-                        "Review `Later`", "as proposals for the operator to rule on"],
+                        "at most 10 reductions", 'reported as "late", with no rescan'],
     "Open the next release": ["The operator rules on both, and nothing is moved or filed "
                               "without that.",
                               "read the closed release's committed-core issue numbers from its "

@@ -16,6 +16,7 @@
     {"at": "before-push", "title": "Consumer check, from the live checkout", "file": ".claude/release/consumer-check.md"},
     {"at": "before-tag", "title": "Adopter test green", "file": ".claude/release/adopter-test-green.md"},
     {"at": "after-tag", "title": "Verify installed, before anything else merges", "file": ".claude/release/verify-installed.md"},
+    {"at": "after-tag", "title": "Later is empty", "file": ".claude/release/later-is-empty.md"},
     {"at": "after-milestone-close", "title": "Refinement pass (after the milestone close; never blocks the tag)", "file": ".claude/release/refinement-pass.md"},
     {"at": "after-milestone-close", "title": "Open the next release", "file": ".claude/release/open-the-next-release.md"}
   ]
