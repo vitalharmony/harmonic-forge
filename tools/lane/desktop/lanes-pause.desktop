@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Pause lanes
+Comment=Freeze every lane for a video call. Nothing is lost.
+Exec=bash -lc "python3 ~/harmonic-forge/tools/lane/lanes_pause.py pause --desktop"
+Icon=media-playback-pause
+Terminal=false
+Categories=Development;
