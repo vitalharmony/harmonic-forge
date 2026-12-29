@@ -153,6 +153,7 @@ class VerdictTests(unittest.TestCase):
         (self.repo / "leaked.txt").write_text("x")
         self.assertEqual(self._verdict(before, 0)[0], 1)
         self.assertEqual(self._verdict(before, 1)[0], 1)
+        self.assertEqual(self._verdict(before, 2)[0], 2)  # a run that broke stays broken
 
     def test_a_check_that_did_not_run_says_so_and_keeps_the_exit_code(self) -> None:
         for code in (0, 1):

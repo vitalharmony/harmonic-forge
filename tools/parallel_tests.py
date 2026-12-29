@@ -130,7 +130,7 @@ def run(runner: Path, suite: unittest.TestSuite, root: Path, jobs: int = JOBS) -
                 broke = broke or child.broke(expected[child.module])
     finally:
         for child in running:
-            child.process.terminate()
+            child.process.kill()  # SIGTERM waits for a C call to return
         for child in running:
             child.process.wait()
             child.log.close()
