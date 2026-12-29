@@ -62,8 +62,8 @@ the launcher's hooks.
 ## Limits
 
 - The proof that a person typed an approval prevents accidents. A hostile program can fake it.
-- An agent that holds your GitHub login may be able to merge past forge's rules. Forge's own
-  repo has a required GitHub check against that, and your repo does not get it.
+- Until [harmonic-forge#1870](https://github.com/vitalharmony/harmonic-forge/issues/1870)
+  ships, an agent that holds your GitHub login may be able to merge past forge's rules.
 
 ## VS Code
 
