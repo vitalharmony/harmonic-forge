@@ -295,7 +295,7 @@ class TestGateNarrowsToWhatTheRepoControls(_Repo):
         _code, report = m.check(self.repo)
         self.assertIn("~/memstore/MEMORY.md +100", report)
         self.assertIn("NOT gated", report)
-        self.assertIn("2000 bytes", report,
+        self.assertIn("2000 in total", report,
                       "the printed total must still include the grown file")
 
     def test_in_repo_growth_still_gates(self):
@@ -639,6 +639,77 @@ class TestMissingKeyShrinkCredit(unittest.TestCase):
         self._strip_outside_files()
         gone.unlink()
         self.assertEqual(m.check(self.repo)[0], 0)
+
+
+class TestCeilingAndInRepoBytes(_Repo):
+    """harmonic-forge#1779: the ceiling is hard on the repo's own bytes, and a
+    file that moves in or out of the repo counts at its in-repo size."""
+
+    ENTRY = '\n[[increase]]\ndate = "2026-12-29"\nfiles = ["CLAUDE.md"]\nbytes = {}\nwhy = "w"\n'
+
+    def setUp(self) -> None:
+        super().setUp()
+        out = tempfile.TemporaryDirectory()
+        self.addCleanup(out.cleanup)
+        self.outside = Path(out.name).resolve()
+
+    def link(self, name: str) -> None:
+        (self.outside / name).touch()
+        os.symlink(self.outside / name, self.repo / name)
+
+    def base(self, files: dict[str, int], outside: list[str] | None, tail: str = "") -> None:
+        head = "" if outside is None else f"outside_files = {outside}\n".replace("'", '"')
+        self.write_baseline(f"total_bytes = {sum(files.values())}\n{head}[files]\n"
+                            + "".join(f'"{k}" = {v}\n' for k, v in files.items()) + tail)
+
+    def test_over_the_ceiling_fails_with_a_matching_entry(self):
+        self.base({"CLAUDE.md": 100}, [], self.ENTRY.format(47_901))
+        self.set_surface(**{"CLAUDE.md": 48_001})
+        code, report = m.check(self.repo)
+        self.assertEqual(code, 1, report)
+        self.assertIn("1 bytes over the ceiling", report)
+        self.assertIn("largest: CLAUDE.md 48001", report)
+
+    def test_under_the_ceiling_passes_with_a_matching_entry(self):
+        self.base({"CLAUDE.md": 100}, [], self.ENTRY.format(47_899))
+        self.set_surface(**{"CLAUDE.md": 47_999})
+        self.assertEqual(m.check(self.repo)[0], 0)
+
+    def test_unchanged_over_the_ceiling_still_fails(self):
+        self.base({"CLAUDE.md": 48_001}, [])
+        self.set_surface(**{"CLAUDE.md": 48_001})
+        self.assertEqual(m.check(self.repo)[0], 1)
+
+    def test_a_large_outside_file_does_not_count_against_the_ceiling(self):
+        self.link("big.md")
+        self.base({"CLAUDE.md": 100, "big.md": 61_000}, ["big.md"])
+        self.set_surface(**{"CLAUDE.md": 100, "big.md": 61_000})
+        code, report = m.check(self.repo)
+        self.assertEqual(code, 0, report)
+        self.assertIn("100 bytes in this repo, 61100 in total", report)
+        self.assertNotIn("shrank", report)
+
+    def test_growth_with_no_entry_fails(self):
+        self.base({"CLAUDE.md": 100}, [])
+        self.set_surface(**{"CLAUDE.md": 101})
+        self.assertEqual(m.check(self.repo)[0], 1)
+
+    def test_an_outside_link_that_becomes_a_local_file_grows_by_the_whole_file(self):
+        for size in (500, 1200):
+            with self.subTest(size=size):
+                self.base({"CLAUDE.md": 100, "rule.md": 900}, ["rule.md"])
+                self.set_surface(**{"CLAUDE.md": 100, "rule.md": size})
+                code, report = m.check(self.repo)
+                self.assertEqual(code, 1, report)
+                self.assertIn(f"grew by {size} bytes", report)
+
+    def test_a_local_file_that_becomes_an_outside_link_credits_the_whole_file(self):
+        self.link("rule.md")
+        self.set_surface(**{"CLAUDE.md": 800, "rule.md": 700})
+        self.base({"CLAUDE.md": 100, "rule.md": 700}, [])
+        self.assertEqual(m.check(self.repo)[0], 0)
+        self.base({"CLAUDE.md": 100, "rule.md": 700}, None)
+        self.assertEqual(m.check(self.repo)[0], 1, "an old baseline credits no shrinkage")
 
 
 class TestKeysForFilesOutsideTheRepo(unittest.TestCase):

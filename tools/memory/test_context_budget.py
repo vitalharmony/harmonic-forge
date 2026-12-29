@@ -212,20 +212,26 @@ class ReportingTests(SurfaceTestBase):
         super().setUp()
         self.write("CLAUDE.md", "x" * 1000)
 
-    def test_summary_line_states_over_or_ok(self) -> None:
-        self.assertTrue(cb.summary_line(self.repo, budget=100).endswith("OVER"))
-        self.assertTrue(cb.summary_line(self.repo, budget=10_000).endswith("ok"))
+    def test_the_summary_states_the_total_and_no_verdict(self) -> None:
+        self.write("CLAUDE.md", "x" * 70_000)
+        line = cb.summary_line(self.repo)
+        self.assertIn("70KB in total", line)
+        self.assertIn("ceiling 48KB", line)
+        self.assertNotRegex(line, r"\bOVER\b|\bok\b")
 
-    def test_gate_exits_one_only_over_budget(self) -> None:
-        argv = ["--repo", str(self.repo), "--summary"]
-        self.assertEqual(cb.main(argv + ["--gate", "--budget", "100"]), 1)
-        self.assertEqual(cb.main(argv + ["--gate", "--budget", "10000"]), 0)
+    def test_the_removed_flags_exit_two_and_a_large_surface_exits_zero(self) -> None:
+        import contextlib
+        import io
 
-    def test_without_gate_over_budget_still_exits_zero(self) -> None:
-        """`mise run hygiene` calls this report-only. If being over budget
-        exited 1 there, the sweep would fail for text no commit touched."""
-        self.assertEqual(
-            cb.main(["--repo", str(self.repo), "--summary", "--budget", "100"]), 0)
+        self.write("CLAUDE.md", "x" * 70_000)
+        for flags in (["--gate"], ["--budget", "100"]):
+            with self.subTest(flags=flags), contextlib.redirect_stderr(io.StringIO()), \
+                    self.assertRaises(SystemExit) as stop:
+                cb.main(["--repo", str(self.repo), *flags])
+            self.assertEqual(stop.exception.code, 2)
+        for flags in ([], ["--summary"], ["--json"]):
+            with self.subTest(flags=flags), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(cb.main(["--repo", str(self.repo), *flags]), 0)
 
     def test_json_is_parseable_and_totals_agree(self) -> None:
         import io
@@ -238,11 +244,10 @@ class ReportingTests(SurfaceTestBase):
                          sum(f["bytes"] for f in payload["files"]))
         self.assertEqual(payload["total_bytes"], 1000)
 
-    def test_report_names_the_largest_contributors_when_over(self) -> None:
-        text, total = cb.report(self.repo, budget=100)
-        self.assertIn("OVER BUDGET", text)
-        self.assertIn("Largest contributors:", text)
-        self.assertIn("CLAUDE.md", text)
+    def test_the_table_states_the_ceiling_and_no_verdict(self) -> None:
+        text, total = cb.report(self.repo)
+        self.assertIn("ceiling 48000 for the repo's own files", text)
+        self.assertNotIn("OVER", text)
         self.assertEqual(total, 1000)
 
 
