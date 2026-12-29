@@ -42,8 +42,9 @@ base does not register is validated together with the base and returned with
 `tomllib` and guarded by:
 - instance keys (`forge_root`, `projects_root`, `timezone`) refused: they
   belong in instance.toml, so a clone cannot redirect the install;
-- machine-local keys (`path`, `worktree_dir`) and `token_exception` refused:
-  they belong in `projects.toml`;
+- machine-local keys (`path`, `worktree_dir`) and the operator keys
+  (`token_exception`, `board_path`, `audience`) refused: they belong in
+  `projects.toml`;
 - identity guard: a registered repo's `account`, `name`, `prefix` and
   `workspace` (slot, BATCH key, belt queue) are absent or the base value exactly;
 - a regular file only: a FIFO, device or directory at the path is refused
@@ -92,7 +93,7 @@ from manifest_protocol import ManifestError, normalize_repo
 OVERLAY_RELPATH = Path(".claude") / "forge.toml"
 INSTANCE_KEYS = ("forge_root", "projects_root", "timezone")
 MACHINE_LOCAL_KEYS = ("path", "worktree_dir")
-OPERATOR_KEYS = ("token_exception",)
+OPERATOR_KEYS = ("token_exception", "board_path", "audience")
 IDENTITY_KEYS = ("account", "name", "prefix", "workspace")
 #: What an overlay-only repo may not share with any base entry (any case).
 CLAIM_KEYS = ("name", "prefix", "workspace")

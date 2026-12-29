@@ -25,6 +25,10 @@ _VERSION_TITLE = re.compile(r"^\d+(?:\.\d+)*$")
 _VERSION = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 #: GitHub login grammar, ASCII only (harmonic-forge#1596).
 _LOGIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}")
+#: One lowercase path segment, the status-hub page (harmonic-forge#1878).
+_BOARD_PATH = re.compile(r"/[a-z0-9]+(?:-[a-z0-9]+)*")
+#: A tuple, so an unhashable value is refused, not raised as TypeError.
+_AUDIENCES = ("operator-only", "client")
 
 
 def check_min_version(value: object, label: str, name: str) -> None:
@@ -43,10 +47,32 @@ def parse_version(value: str) -> tuple[int, int, int]:
     return int(match.group(1)), int(match.group(2)), int(match.group(3))
 
 
+def check_status_board(project: Project, seen: dict[str, str], target: Path | str) -> None:
+    """`board_path` and `audience` (harmonic-forge#1878). `seen` maps path to project."""
+    where = f"{target}: {project.name}"
+    if project.audience is not None and project.audience not in _AUDIENCES:
+        raise ManifestError(
+            f"{where} audience {project.audience!r} is not one of {', '.join(_AUDIENCES)}")
+    path = project.board_path
+    if path is None:
+        return
+    if not isinstance(path, str) or not _BOARD_PATH.fullmatch(path):
+        raise ManifestError(
+            f"{where} board_path {path!r} is not one lowercase path segment, such as /alpha")
+    if project.audience is None:
+        raise ManifestError(f"{where} sets board_path but declares no audience")
+    if path in seen:
+        raise ManifestError(
+            f"{target}: board_path {path!r} claimed by both {seen[path]} and {project.name}")
+    seen[path] = project.name
+
+
 def validate(projects: list[Project], target: Path | str) -> None:
     seen_prefix: dict[str, str] = {}
     seen_repo: dict[str, str] = {}
+    seen_board: dict[str, str] = {}
     for project in projects:
+        check_status_board(project, seen_board, target)
         if not isinstance(project.onboarded, bool):
             raise ManifestError(
                 f"{target}: {project.name} onboarded must be boolean")

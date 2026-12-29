@@ -26,7 +26,7 @@ from test_quickstart_text import SETTINGS  # noqa: E402
 SCHEMA = ROOT / "schemas" / "gate-adapter.schema.json"
 POINTER = "rules/universal-agent.md"
 #: Spelled out, never read from the code: a key dropped there must fail here.
-LEFT_BEHIND = ("path", "worktree_dir", "token_exception")
+LEFT_BEHIND = ("path", "worktree_dir", "token_exception", "board_path", "audience")
 
 
 class InstallCase(DoctorCase):
@@ -331,7 +331,8 @@ class Migration(InstallCase):
     def test_migration_writes_the_entry_and_it_loads_to_the_same_project(self) -> None:
         entry = self.app_entry(
             extra='workspace = "w"\nmilestones = true\nactive_milestones = ["@current-release", "Later"]\n'
-                  f'onboarded = true\ntoken_exception = "a \\"reason\\""\nworktree_dir = "{self.app.parent}"\n',
+                  f'onboarded = true\ntoken_exception = "a \\"reason\\""\nworktree_dir = "{self.app.parent}"\n'
+                  'board_path = "/app"\naudience = "client"\n',
             protocol='[project.protocol]\nworktree_name = "{checkout}-lane{lane}"\n' + self.LANE_KEYS
                      + 'runs_lane3 = true\nrebase_regenerate = { "docs/a b.md" = "docs" }\n'
                        'rebase_provision_task = "provision"\n')

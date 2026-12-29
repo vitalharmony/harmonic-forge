@@ -69,6 +69,60 @@ class LoadTests(unittest.TestCase):
         self.assertEqual([p.name for p in mf.load(path)], ["zulu", "alpha"])
 
 
+def board_entry(name: str, prefix: str, extra: str) -> str:
+    return f'[[project]]\nname = "{name}"\nprefix = "{prefix}"\n{extra}\n'
+
+
+class StatusBoardTests(unittest.TestCase):
+    """harmonic-forge#1878: `board_path` and `audience`."""
+
+    def load(self, *extras: str):
+        names = (("alpha", "A"), ("beta", "B"))
+        return mf.load(write("".join(board_entry(*names[i], e) for i, e in enumerate(extras))))
+
+    def refuses(self, extra: str, *fragments: str) -> None:
+        with self.assertRaises(mf.ManifestError) as ctx:
+            self.load(extra)
+        for fragment in ("alpha", *fragments):
+            self.assertIn(fragment, str(ctx.exception))
+
+    def test_both_keys_load(self) -> None:
+        for audience in ("client", "operator-only"):
+            with self.subTest(audience):
+                project = self.load(f'board_path = "/a-1"\naudience = "{audience}"')[0]
+                self.assertEqual((project.board_path, project.audience), ("/a-1", audience))
+
+    def test_neither_key_means_no_board(self) -> None:
+        project = self.load("")[0]
+        self.assertEqual((project.board_path, project.audience), (None, None))
+
+    def test_audience_alone_loads_with_no_board(self) -> None:
+        self.assertIsNone(self.load('audience = "client"')[0].board_path)
+
+    def test_a_duplicate_path_names_both_projects(self) -> None:
+        extra = 'board_path = "/x"\naudience = "client"'
+        with self.assertRaisesRegex(mf.ManifestError, "board_path '/x' claimed by both alpha and beta"):
+            self.load(extra, extra)
+
+    def test_a_malformed_path_is_refused(self) -> None:
+        for value in ('""', '"alpha"', '"/"', '"/a/b"', '"/a/"', '"/Alpha"', '"/a b"',
+                      '"/a?x"', r'"/a\n"', "1"):
+            with self.subTest(value):
+                self.refuses(f'board_path = {value}\naudience = "client"', "board_path")
+
+    def test_an_unknown_audience_is_refused_with_or_without_a_path(self) -> None:
+        for extra in ('audience = "public"', 'board_path = "/x"\naudience = "public"',
+                      'audience = ["client"]'):
+            with self.subTest(extra):
+                self.refuses(extra, "audience")
+
+    def test_a_path_without_an_audience_is_refused(self) -> None:
+        self.refuses('board_path = "/x"', "board_path", "audience")
+
+    def test_the_live_manifest_declares_no_board(self) -> None:
+        self.assertEqual([p.name for p in mf.load(LIVE) if p.board_path or p.audience], [])
+
+
 class ActiveMilestonesTests(unittest.TestCase):
     """harmonic-forge#952: an optional, explicit list; absent means no filtering."""
 

@@ -45,7 +45,7 @@ SLOT = Path(".claude") / "gate-adapter.json"
 ENTRYPOINTS = ("CLAUDE.md", ".claude/CLAUDE.md", "AGENTS.md", ".claude/AGENTS.md")
 SLOT_SCHEMA = HERE.parents[1] / "schemas" / "gate-adapter.schema.json"
 #: What the overlay loader refuses in a `forge.toml`.
-NOT_MIGRATED = ("path", "worktree_dir", "token_exception")
+NOT_MIGRATED = ("path", "worktree_dir", "token_exception", "board_path", "audience")
 #: An entrypoint holding this text already points at the rules.
 POINTER = b"rules/universal-agent.md"
 SECTION = b"""## Harmonic Forge
