@@ -155,8 +155,8 @@ run = """
 set -e
 wroot=$(git rev-parse --show-toplevel); lock=$(python3 tools/worktree/busy_lock.py path --root "$wroot") || lock=; fd=; if [ -n "$lock" ] && mkdir -p "$(dirname "$lock")" && command exec 9>"$lock"; then fd=9; fi; begun=$(python3 tools/worktree/busy_lock.py begin --root "$wroot" --fd "$fd" --pid $$); eval "$begun"  # worktree-busy lock (harmonic-forge#1560)
 head=$(git rev-parse HEAD)
-python3 tools/refactor/move_only.py  # harmonic-forge#2286: the same script as `precheck`
 python3 tools/gate/touched_tests.py  # harmonic-forge#2147: a shared module needs `check`; else run the touched files' tests
+python3 tools/refactor/move_only.py  # harmonic-forge#2286: the same script as `precheck`
 python3 tools/lane/check_installed_lane_sources.py --bin-dir "$HOME/.local/bin" --skip-if-absent
 ! command -v claude > /dev/null || claude plugin test tools/routing/mod
 ! command -v claude > /dev/null || claude plugin test tools/approval/mod
