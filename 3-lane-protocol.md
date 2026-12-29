@@ -433,7 +433,7 @@ harmonic-forge#317's capability-tier work.*
   **The gate report carries that evidence as an artifact, inline or by
   reference** (`~/Harmonic_Projects/testplan/{issue}/` for anything too
   large to paste), not just prose asserting it happened — see
-  `rules/testing-gate.md` rule 3 for the full requirement.
+  `rules/testing-gate.md` rule 4 for the full requirement.
 <!-- /R-0176 -->
 <!-- R-0177 -->
 - **Fast-fail on external blockers.** If a live check is blocked by a
@@ -986,8 +986,9 @@ returning empty means wrong credentials, never absence.
 <!-- R-0205 -->
 **Universal, not just for triggers (extended 2026-07-19).** Every issue
 reference — a status update, a summary, a plain mention in a comment or
-in chat, not only the trigger phrases above — carries the `H`/`F`/`I`/`O`
-prefix, always, with no "obviously which repo from context" exception. HITL
+in chat, not only the trigger phrases above — carries its repo's prefix from
+the table in `rules/lane-shorthand.md` § Repo prefixes, always, with no
+"obviously which repo from context" exception. HITL
 often relays an agent's own issue references directly into commands sent
 to other lanes; an unprefixed number forces HITL to disambiguate it
 first, which defeats the convention's purpose. "Closed #313" is wrong;

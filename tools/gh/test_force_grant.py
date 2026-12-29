@@ -437,11 +437,9 @@ class RebaseModeTests(Store):
 
 class RuleTableTests(unittest.TestCase):
     """harmonic-forge#1756: rules/lane-shorthand.md's FORCE section counts the
-    modes force_grant authorizes and gives each a table row. `ci-outage`
-    (harmonic-forge#1565) is counted but has never had a row there."""
+    modes force_grant authorizes and gives each a table row."""
 
     COUNTS = {"five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9}
-    UNTABLED = {"ci-outage"}
 
     def test_the_force_table_names_every_grant_mode(self):
         import re  # noqa: PLC0415
@@ -454,8 +452,7 @@ class RuleTableTests(unittest.TestCase):
         self.assertEqual(self.COUNTS.get(count.group(1).lower()), len(G._AUTHORIZES))
         rows = re.findall(r"^\| `FORCE [^`]*` \| `([a-z-]+)`", section, re.MULTILINE)
         self.assertEqual(len(rows), len(set(rows)), rows)
-        self.assertEqual(set(rows) | self.UNTABLED, set(G._AUTHORIZES))
-        self.assertTrue(self.UNTABLED.isdisjoint(rows), "ci-outage gained a row: drop UNTABLED")
+        self.assertEqual(set(rows), set(G._AUTHORIZES))
 
 
 class StaleFindingsRefusal(unittest.TestCase):

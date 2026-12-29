@@ -281,6 +281,7 @@ prompt's first line, typed unindented and uppercase. Seven modes:
 | `FORCE F1244 route <sha>: <reason>` | `route`, bound to the full typed SHA | one merge past the route recheck |
 | `FORCE F1291 gate <refusal-id>: <reason>` | `gate`, bound to the refusal record with that id (printed by the refusal) | one call past the precheck gate whose tool, mode and argument fingerprint match that record |
 | `FORCE F1756 rebase <sha>: <reason>` | `rebase`, bound to the full typed SHA | one hostile-author `--rebase-verdict` at it |
+| `FORCE F1565 ci-outage <sha>: <reason>` | `ci-outage`, bound to the full typed SHA | one AE at it while CI is pending or absent |
 
 Direction: operator → Lane 1 (the grant is recorded only in a LANE=1 session).
 

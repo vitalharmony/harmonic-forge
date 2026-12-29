@@ -960,8 +960,8 @@ hooks = []
 id = "R-0109"
 file = "rules/universal-lane1.md"
 anchor = "advisory-triggers"
-statement = "Use pitch-inspection before a Lane 1 handoff when alternatives were considered, a load-bearing assumption remains asserted, the implementation mutates Git or live data, or the issue is labeled tooling-exception."
-text_sha = "9236297e9b75684a"
+statement = "Use pitch-inspection before a Lane 1 handoff when any condition in R-0238 holds, or when the operator explicitly requests it."
+text_sha = "f979def560d0aa83"
 hooks = []
 
 [[rule]]
@@ -1511,7 +1511,7 @@ id = "R-0176"
 file = "3-lane-protocol.md"
 anchor = "Lane 3 — Control Gate"
 statement = "Every pass/fail claim is backed by live execution and the gate report carries that evidence as an artifact; a source-code citation is not evidence."
-text_sha = "4673e5440dae4fbb"
+text_sha = "0791a57afdaa2bec"
 hooks = []
 
 [[rule]]
@@ -1753,8 +1753,8 @@ hooks = []
 id = "R-0205"
 file = "3-lane-protocol.md"
 anchor = "HITL Gate Language"
-statement = "Every issue reference carries the H/F/I/O prefix always — in a status update, summary, or plain mention, not only in trigger phrases, with no context exception."
-text_sha = "4cb2edfffd89eb2d"
+statement = "Every issue reference carries its repo's prefix from the table in rules/lane-shorthand.md § Repo prefixes, always — in a status update, summary, or plain mention, not only in trigger phrases, with no context exception."
+text_sha = "d35680b660b6f538"
 hooks = [
   { script = "expand_lane_shorthand.py", events = ["UserPromptSubmit"], wired_in = ["harmonic-forge/.claude/settings.json", "HRSE2/.claude/settings.json", "tools/lane/lane_hooks.json"] },
 ]
@@ -2864,8 +2864,8 @@ hooks = []
 id = "R-0418"
 file = "rules/lane-tooling-reference.md"
 anchor = "force"
-statement = "An operator-typed first-line FORCE <KEY> [reforge <sha> | route <sha> | rebase <sha> | cluster]: <reason> writes one 1h grant of that mode; each preclose override (--force, --force --reforge, --cluster-verdict --force, a hostile-author --rebase-verdict) requires and consumes a grant of its own mode bound to its head (a reforge grant to the typed SHA prefix, a route or rebase grant to the full SHA), a route grant releases one merge past the route recheck only and is spent before the merge runs, an unknown or malformed mode writes nothing, a cluster grant is reserved only after every validation, and a rebase grant is spent last, never on a refused or reviewed head (harmonic-forge#1174, #1244, #1756)."
-text_sha = "708492b7d4a3115d"
+statement = "An operator-typed first-line FORCE <KEY> [reforge <sha> | route <sha> | rebase <sha> | ci-outage <sha> | cluster]: <reason> writes one 1h grant of that mode; each preclose override (--force, --force --reforge, --cluster-verdict --force, a hostile-author --rebase-verdict) requires and consumes a grant of its own mode bound to its head (a reforge grant to the typed SHA prefix, a route, rebase or ci-outage grant to the full SHA), a route grant releases one merge past the route recheck only and is spent before the merge runs, an unknown or malformed mode writes nothing, a cluster grant is reserved only after every validation, and a rebase grant is spent last, never on a refused or reviewed head; a ci-outage grant releases one AE at its SHA, beside a check-full receipt, while CI is pending or absent, never a PASS or a merge (harmonic-forge#1174, #1244, #1565, #1756)."
+text_sha = "d66852ff9d8ae9cd"
 hooks = [
   { script = "expand_lane_shorthand.py", events = ["UserPromptSubmit"], wired_in = ["harmonic-forge/.claude/settings.json", "tools/lane/lane_hooks.json"] },
 ]

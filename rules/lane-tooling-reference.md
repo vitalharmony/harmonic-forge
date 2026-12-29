@@ -225,6 +225,9 @@ bound to another head refuses. A grant written before harmonic-forge#1174
 has no mode and is plain. `--cluster-verdict --force` reserves its grant
 only after every validation, so a mistyped comment URL never spends it.
 A rebase grant is spent last, never on a refused or reviewed head (#1756).
+A ci-outage grant needs all 40 hex too, and releases one AE at that SHA,
+beside its `check-full` receipt, while CI is pending or absent (#1565): never
+a PASS and never a merge.
 The grant file and the public comment are an audit trail, not proof
 against a session that can write the grant store.
 <!-- /R-0418 -->

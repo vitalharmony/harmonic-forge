@@ -390,3 +390,14 @@ Cumulative since the last baseline: 1391 (entry above) less harmonic-forge#2151 
 foundation line says "numbered release milestones" and no longer names `Later`. The new rule, R-0485,
 is in universal-agent.md, which is not always loaded.
 """
+
+[[increase]]
+date = "2026-12-29"
+files = [".claude/rules/lane-shorthand.md"]
+bytes = 1513
+why = """
+Cumulative since the last baseline: 1381 (entry above) plus harmonic-forge#2051 (132): the FORCE table's
+`ci-outage <sha>` row. The section already said "Seven modes" and listed six. The operator types the line
+as the prompt's first line, before any file is consulted; how the grant works is in R-0418's text in
+rules/lane-tooling-reference.md, which is not always loaded.
+"""
