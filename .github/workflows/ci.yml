@@ -27,11 +27,12 @@ jobs:
     name: verify
     runs-on: ubuntu-latest
     steps:
-      # Two commits: check_file_size.py compares with HEAD's first parent, which on
-      # a pull request's merge commit is `main` (harmonic-forge#2251).
+      # Full history: move_only.py checks each marked commit since the merge base
+      # with origin/main (harmonic-forge#2286), and check_file_size.py compares
+      # with that merge base (harmonic-forge#2251).
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 0
 
       # A push whose exact tree already passed goes green without repeating it.
       # New code, or any doubt, runs the full check. A fork's record never
