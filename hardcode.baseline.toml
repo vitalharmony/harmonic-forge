@@ -1955,7 +1955,7 @@ count = 1
 [[finding]]
 rule = "systemd"
 path = "tools/lane/lanes_pause.py"
-text = "run([\"systemctl\", \"--user\", \"freeze\", *sorted(lanes)], keep=keep)"
+text = "run([\"systemctl\", \"--user\", \"freeze\", scope], keep=keep)"
 count = 1
 
 [[finding]]
