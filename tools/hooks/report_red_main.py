@@ -55,6 +55,30 @@ already uses -- no second reading of "is CI green" is written here. This
 module is a second, later call site into the same primitives, not a second
 implementation of what they compute.
 
+## Which run is read (harmonic-forge#2059)
+
+The newest finished run on `main` of the workflow that produces the required
+checks (`gate_ci.newest_main_conclusion`): two calls. Reading the tip instead
+costs one call for every run on it (hrse's collects dozens), and says nothing
+for a repo whose CI does not run on a push: hrse's runs once a day, so its tip
+usually has no `verify` at all. A repo where that workflow does not exist, or
+has no finished run on `main` that started in the last 7 days, or whose newest
+one did not run the required checks, or skipped them, is read at its tip.
+
+The run may be on an older commit than the tip, and the report names that
+commit. So:
+
+- hrse's report waits for its next scheduled run to finish. That is usually
+  about a day; GitHub can start one late or skip one, so it can be longer.
+- For up to 7 days after a repo deletes that workflow, or moves the check out
+  of it, its last run there still answers. After that the tip is read.
+- While CI is still running on the tip, the previous finished commit is
+  judged. A push is reported at the first session start after its CI finishes.
+- A red run that a newer green one follows is not reported.
+- A tip whose only result is not on `main` (a release tag's run) is not seen.
+- While a run is being re-run it is not finished, so the one before it
+  answers, and a red already reported can be reported again.
+
 ## Dedup (AC3): one notification per distinct (repo, sha, state)
 
 A state file keyed by repo records the last (sha, state) reported. An
@@ -252,31 +276,36 @@ def _save_state(state: dict, path: Path | None = None) -> None:
 def check_repo(repo: str, run=None, sha=None) -> tuple[str, str] | None:
     """`(sha, detail)` if this repo's `main` is newly red, else None.
 
-    `sha`/`run` injected for tests -- no test may reach `gh api`.
+    `sha`/`run` injected for tests -- no test may reach `gh api`. An explicit
+    `sha` is the commit judged.
     """
-    run = run or _run_for(repo)
-    head = sha if sha is not None else _main_sha(repo, run=run)
-    if head is None:
+    reading = _reading(repo, run or _run_for(repo), sha)
+    if reading is None or reading[1] != "red":
         return None
+    return reading[0], reading[2]
+
+
+def _reading(repo: str, run, sha: str | None = None) -> tuple[str, str, str] | None:
+    """`(sha, state, detail)` for this repo's `main`, or None when its tip
+    cannot be read. See "Which run is read" in the module docstring."""
     required = gate_ci.required_checks(repo, run=run, at="main") or DEFAULT_REQUIRED_CHECKS
-    state, detail = gate_ci.ci_conclusion(repo, head, run=run, required=required)
-    if state != "red":
-        return None
-    return head, detail
+    if sha is None:
+        newest = gate_ci.newest_main_conclusion(repo, required, run=run)
+        if newest is not None:
+            return newest
+        sha = _main_sha(repo, run=run)
+        if sha is None:
+            return None
+    return sha, *gate_ci.ci_conclusion(repo, sha, run=run, required=required)
 
 
 def _read_repo(repo: str, run) -> tuple[str, str, str] | None:
-    """One repo's three reads, `(head, state, detail)`, or None. Runs on a
-    worker thread, so it reads and writes nothing shared (harmonic-forge#2039)."""
+    """`_reading`, or None when it raises. Runs on a worker thread, so it reads
+    and writes nothing shared (harmonic-forge#2039)."""
     try:
-        head = _main_sha(repo, run=run)
-        if head is None:
-            return None
-        required = gate_ci.required_checks(repo, run=run, at="main") or DEFAULT_REQUIRED_CHECKS
-        state, detail = gate_ci.ci_conclusion(repo, head, run=run, required=required)
+        return _reading(repo, run)
     except Exception:
         return None
-    return head, state, detail
 
 
 def check_all(repos: dict[str, str] | None = None, run=None,

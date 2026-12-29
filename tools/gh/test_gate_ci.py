@@ -15,6 +15,7 @@ import os
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from unittest import mock
 from pathlib import Path
 
@@ -1664,6 +1665,108 @@ class WhereACallerLooksTests(unittest.TestCase):
 
         self.assertEqual(gate_ci.ci_conclusion("o/r", self.SHA, run=run, required={"verify"})[0], "green")
         self.assertEqual({re.search(r"/runs/(\d+)/", c).group(1) for c in calls if "/jobs" in c}, {"1"})
+
+
+class NewestMainRunTests(unittest.TestCase):
+    """harmonic-forge#2059: the newest finished run on `main`, in two calls."""
+
+    OLD, NEW = "a" * 40, "b" * 40
+
+    def wf(self, run_id, sha, event="schedule", days=0, **more):
+        started = datetime.now(timezone.utc) - timedelta(days=days)
+        return {"id": run_id, "name": "ci", "status": "completed", "conclusion": "success", "event": event,
+                "path": ".github/workflows/ci.yml", "head_sha": sha,
+                "started_at": started.strftime("%Y-%m-%dT%H:%M:%SZ"), **more}
+
+    def read(self, listed, jobs, required=frozenset({"verify"})):
+        """`listed`: the runs, newest first, or raw text, or None for a 404.
+        `jobs`: {run id: jobs, or raw text, or None for a failed read}."""
+        self.calls = []
+
+        def answer(value):
+            if value is None:
+                return 1, "gh: Not Found (HTTP 404)"
+            return 0, value if isinstance(value, str) else "".join(json.dumps(v) + "\n" for v in value)
+
+        def run(cmd):
+            url = next(a for a in cmd if a.startswith("repos/"))
+            self.calls.append(url)
+            if "/actions/workflows/ci.yml/runs?" in url:
+                # The whole command: a fake that reads only the URL passes a broken --jq.
+                self.assertEqual(cmd, [
+                    "gh", "api",
+                    "repos/o/r/actions/workflows/ci.yml/runs?branch=main&status=completed&per_page=100", "--jq",
+                    ".workflow_runs[] | {id, name, status, conclusion, event, path, head_sha, "
+                    "started_at: .run_started_at}"])
+                return answer(listed)
+            run_id = int(url.split("/runs/")[1].split("/")[0])
+            self.assertEqual(cmd, ["gh", "api", "--paginate",
+                                   f"repos/o/r/actions/runs/{run_id}/jobs?per_page=100&filter=latest",
+                                   "--jq", ".jobs[]"])
+            return answer(jobs[run_id])
+
+        return gate_ci.newest_main_conclusion("o/r", set(required), run=run)
+
+    def verify(self, conclusion):
+        return [{"name": "verify", "status": "completed", "conclusion": conclusion},
+                {"name": "integration", "status": "completed", "conclusion": "failure"}]
+
+    def test_the_newest_run_answers_in_two_calls(self):
+        runs = [self.wf(2, self.NEW), self.wf(1, self.OLD)]
+        for conclusion, state in (("failure", "red"), ("success", "green"), ("cancelled", "red"),
+                                  ("timed_out", "red"), ("action_required", "red"), ("neutral", "green")):
+            with self.subTest(conclusion=conclusion):
+                sha, got, detail = self.read(runs, {2: self.verify(conclusion), 1: self.verify("success")})
+                self.assertEqual((sha, got, detail), (self.NEW, state, f"verify:{conclusion}"))
+                self.assertEqual(len(self.calls), 2)
+
+    def test_a_newer_green_run_answers_for_an_older_red_one(self):
+        runs = [self.wf(2, self.NEW), self.wf(1, self.OLD)]
+        self.assertEqual(self.read(runs, {2: self.verify("success"), 1: self.verify("failure")})[:2],
+                         (self.NEW, "green"))
+
+    def test_a_pull_request_run_is_skipped(self):
+        forks = [self.wf(n, self.NEW, event="pull_request") for n in range(10, 40)]
+        got = self.read([*forks, self.wf(1, self.OLD, event="push")], {1: self.verify("failure")})
+        self.assertEqual(got[:2], (self.OLD, "red"))
+
+    def test_no_answer_when_there_is_no_run_to_judge(self):
+        no_sha, no_id, no_event = self.wf(1, self.OLD), self.wf(1, self.OLD), self.wf(1, self.OLD)
+        del no_sha["head_sha"], no_id["id"], no_event["event"]
+        no_start = self.wf(1, self.OLD, started_at=None)
+        for listed in (None, [], "not json", "[1]", "7", [no_sha], [no_id], [no_event], [no_start], [self.wf(1, None)],
+                       [self.wf(1, "")], [self.wf(None, self.OLD)], [self.wf(1, self.OLD, event="pull_request")]):
+            with self.subTest(listed=listed):
+                self.assertIsNone(self.read(listed, {}))
+                self.assertEqual(len(self.calls), 1)
+
+    def test_a_run_older_than_a_week_gives_no_answer(self):
+        """GitHub still lists the runs of a deleted or unused workflow. hrse's
+        daily run has left a 48-hour gap, so a few days old still answers."""
+        for days, answers in ((3, True), (6, True), (8, False), (400, False)):
+            with self.subTest(days=days):
+                got = self.read([self.wf(1, self.OLD, days=days)], {1: self.verify("failure")})
+                self.assertEqual(got and got[:2], (self.OLD, "red") if answers else None)
+                self.assertEqual(len(self.calls), 2 if answers else 1)
+
+    def test_a_run_whose_jobs_cannot_be_read_is_unknown_never_no_answer(self):
+        for jobs in (None, "not json", "7"):
+            with self.subTest(jobs=jobs):
+                self.assertEqual(self.read([self.wf(1, self.OLD)], {1: jobs})[:2], (self.OLD, "unknown"))
+
+    def test_a_run_without_the_required_check_gives_no_answer(self):
+        broken = self.wf(1, self.OLD, conclusion="startup_failure")
+        other = [{"name": "lint", "status": "completed", "conclusion": "success"}]
+        # A skipped job is in the list and never ran; `stale` and None are no verdict either.
+        for jobs in ([], other, self.verify("skipped"), self.verify("stale"), self.verify(None)):
+            with self.subTest(jobs=jobs):
+                self.assertIsNone(self.read([broken], {1: jobs}))
+
+    def test_nothing_is_read_without_one_declared_workflow(self):
+        for required in (set(), {"other"}, {"verify", "other"}):
+            with self.subTest(required=required):
+                self.assertIsNone(self.read([self.wf(1, self.OLD)], {1: self.verify("success")}, required))
+                self.assertEqual(self.calls, [])
 
 
 if __name__ == "__main__":
