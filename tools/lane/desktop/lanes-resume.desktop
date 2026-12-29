@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Resume lanes
+Comment=Let every paused lane carry on where it was.
+Exec=bash -lc "python3 ~/harmonic-forge/tools/lane/lanes_pause.py resume --desktop"
+Icon=media-playback-start
+Terminal=false
+Categories=Development;
