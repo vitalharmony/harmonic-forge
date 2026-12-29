@@ -70,7 +70,6 @@ which "no fields present" alone would otherwise wrongly permit).
 """
 
 import json
-import os
 import re
 import sys
 from pathlib import Path

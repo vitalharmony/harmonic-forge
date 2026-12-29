@@ -1240,7 +1240,7 @@ class CrossFamilyReceiptTests(ScratchRepo):
         stored = json.loads(next(preclose.receipt_dir().glob("*.json")).read_text())
         self.assertEqual(stored["provenance"], CROSS + " [from envelope]")
         self.assertFalse(hasattr(preclose, "PROVENANCE_FLAG"))
-        import argparse, inspect
+        import inspect
         self.assertNotIn("--provenance", inspect.getsource(preclose.main))
 
     def test_an_envelope_that_classifies_as_in_family_only_cannot_satisfy_a_required_branch(self) -> None:

@@ -70,7 +70,6 @@ inferred from history (sticky-wicket reforge, F1034).
 from __future__ import annotations
 
 import fcntl
-import hashlib
 import json
 import os
 import re

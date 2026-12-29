@@ -97,7 +97,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 #: The store helpers and the #865 guard are imported too, so both stores share
 #: one definition of each (harmonic-forge#1574).
 from deferral_store import (  # noqa: E402
-    REAL_CANDIDATES_DIR, TESTING_ENV, _candidate_path, _refused,
+    REAL_CANDIDATES_DIR, TESTING_ENV as TESTING_ENV, _candidate_path, _refused,  # re-exported
     _refuses_real_store, _replace, _store_lock,
 )
 import candidate_store  # noqa: E402

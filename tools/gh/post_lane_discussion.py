@@ -29,9 +29,7 @@ import json
 import os
 import re
 import shlex
-import subprocess
 import sys
-import time
 from pathlib import Path
 
 # harmonic-forge#504's check is PLATFORM work — every repo's Lane 3 posts
@@ -51,7 +49,7 @@ import check_lane3_ready
 
 # harmonic-forge#947: auto-AE reads the spec's tier with this parser, so the
 # poster checks with the same one and the two cannot drift.
-from _auto_ae import _FENCE as _SPEC_FENCE, _P_TOKEN, declared_tier, p_vetoed
+from _auto_ae import _P_TOKEN, declared_tier, p_vetoed
 import _caller_path  # noqa: E402
 import _preflight  # noqa: E402  (harmonic-forge#1920)
 

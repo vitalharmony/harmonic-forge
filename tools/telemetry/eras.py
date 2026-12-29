@@ -168,7 +168,7 @@ def map_agrees(counts: dict[str, Any], verdict: Optional[str], body: str) -> boo
     agree with the report's own verdict? Stamped data only. The prose is never
     read for case ids (#893 e1 sticky-wicket #2: a prose count re-admitted the
     epoch-0 root category and flagged correct FAIL reports)."""
-    tc, fails, blocked = counts.get("tc_count", 0), counts.get("fail_count", 0), counts.get("blocked_count", 0)
+    fails, blocked = counts.get("fail_count", 0), counts.get("blocked_count", 0)
     if verdict == "PASS" and (fails or blocked):
         return False
     if verdict == "FAIL" and not fails:

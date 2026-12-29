@@ -1,0 +1,13 @@
+# harmonic-forge#332: a small rule set, approved by the operator on 2026-12-28.
+[lint]
+# The blocking-call rules of ASYNC only. ASYNC109 is out: it flags a `timeout`
+# parameter, which blocks nothing. No other ASYNC rule is turned on.
+select = [
+    "E9", "F63", "F7", "F82",   # syntax errors and undefined names
+    "F401", "F811", "F841",     # unused code
+    "ASYNC210", "ASYNC212", "ASYNC220", "ASYNC221", "ASYNC222", "ASYNC230", "ASYNC240", "ASYNC250", "ASYNC251",
+]
+
+[lint.per-file-ignores]
+# Re-exports on purpose.
+"tools/gh/watch_lane_posts.py" = ["F401"]

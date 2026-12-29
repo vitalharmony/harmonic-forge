@@ -20,8 +20,6 @@ sys.path.insert(0, str(HOOK_DIR))
 sys.path.insert(0, str(HOOK_DIR.parent / "gh"))
 import batch_auth  # noqa: E402
 import block_missing_preclose_inspection as preclose  # noqa: E402
-import block_undetermined_phase_close as phase  # noqa: E402
-import record_tasklist_post  # noqa: E402
 from shell_parse import command_segments, strip_invocation_prefix  # noqa: E402
 
 REPO = "vitalharmony/harmonic-forge"

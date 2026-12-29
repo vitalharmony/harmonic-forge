@@ -9,12 +9,10 @@ subprocess (broker, sudo, git) is stubbed; nothing here runs sudo.
 """
 from __future__ import annotations
 
-import fnmatch
 import hashlib
 import json
 import os
 import stat
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -176,7 +174,6 @@ class RefusalTests(_Case):
     def test_tools_are_absolute_and_run_with_a_scrubbed_path(self):
         """Item 1: a planted ~/.local/bin/sudo earlier on PATH is never called."""
         recorded = []
-        real = subprocess.run
         def spy(argv, **kw):
             recorded.append((argv, kw.get("env")))
             return mock.Mock(returncode=1, stdout="", stderr="")

@@ -2,7 +2,6 @@
 """harmonic-forge#2007 (Option A): Lane 3 declares each case's helper files in
 the spec, the spec post checks them, and the sweep must read each one."""
 import json
-import os
 import sys
 import tempfile
 import unittest

@@ -116,7 +116,6 @@ def find_retired_citations(body: str) -> list[tuple[str, str]]:
             if pattern.search(span):
                 add(pattern.pattern, note)
     return seen
-from item_list_cache import BOARD_ITEM_SCAN_LIMIT  # noqa: E402
 
 STATUS_OPTION_NAME = "Todo"
 

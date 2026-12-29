@@ -1,6 +1,5 @@
 """harmonic-forge#970: the dependency and re-run guards in l1_post."""
 import json
-import os
 import sys
 import tempfile
 import unittest

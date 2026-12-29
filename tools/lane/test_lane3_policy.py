@@ -51,7 +51,6 @@ class Helper(unittest.TestCase):
     def test_the_helper_and_the_fixture_name_the_same_path(self):
         """The fixture's own declaration, read the way the launcher reads it,
         names the path the helper checks."""
-        import os  # noqa: PLC0415
         import tempfile  # noqa: PLC0415
         import baseline_capture as bc  # noqa: PLC0415
         sys.path.insert(0, str(policy.REGISTRY.parents[1] / "settings"))

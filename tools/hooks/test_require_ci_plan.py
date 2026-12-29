@@ -16,7 +16,6 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "lane"))
 import ci_plan  # noqa: E402
 import require_ci_plan as guard  # noqa: E402
-import grant_ci_plan_override as grant  # noqa: E402
 
 GUARD, GRANT = HERE / "require_ci_plan.py", HERE / "grant_ci_plan_override.py"
 

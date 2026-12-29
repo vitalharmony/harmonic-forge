@@ -566,6 +566,7 @@ CHECK_STEPS: tuple[tuple[str, str], ...] = (
     ("check_doc_refs", 'test ! -f tools/docs/check_doc_refs.py || python3 tools/docs/check_doc_refs.py || { echo "[PRECHECK] FAILED: check_doc_refs.py; the full check did not run" >&2; exit 1; }'),
     ("check_file_size", 'test ! -f tools/rules/check_file_size.py || python3 tools/rules/check_file_size.py || { echo "[PRECHECK] FAILED: check_file_size.py; the full check did not run" >&2; exit 1; }'),
     ("move_only", 'test ! -f tools/refactor/move_only.py || python3 tools/refactor/move_only.py || { echo "[PRECHECK] FAILED: move_only.py; the full check did not run" >&2; exit 1; }'),
+    ("ruff_check", 'ruff check --no-cache . || { echo "[PRECHECK] FAILED: ruff check --no-cache .; the full check did not run" >&2; exit 1; }'),
     ("precheck_banner", 'echo "[PRECHECK] effects registry and rules scripts clean"'),
     ("py_compile_tools", "find tools -name '*.py' -print0 | xargs -0 -n1 python3 -m py_compile"),
     ("py_compile_sync_rules", "python3 -m py_compile sync_rules.py"),

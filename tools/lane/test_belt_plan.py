@@ -34,16 +34,6 @@ PROTOCOL = (
 _REAP_PATCH = unittest.mock.patch.object(belt_plan, "REAP_ENABLED", False)
 
 
-def setUpModule():
-    # harmonic-forge#1844: no in-process `main()` in this module reaps against the
-    # real /proc; the reap tests turn it on only around fixture fakes.
-    _REAP_PATCH.start()
-
-
-def tearDownModule():
-    _REAP_PATCH.stop()
-
-
 def _run(lane, cwd=REPO, env_extra=None, args=()):
     # harmonic-forge#1746: LANE_ROUTE_MOD is scrubbed too; a lane session exports it.
     env = {k: v for k, v in os.environ.items() if k not in ("LANE", "LANE_ROUTE_MOD")}
@@ -107,11 +97,15 @@ FIXTURE: "_Fixture | None" = None
 
 def setUpModule():
     global FIXTURE
+    # harmonic-forge#1844: no in-process `main()` in this module reaps against the
+    # real /proc; the reap tests turn it on only around fixture fakes.
+    _REAP_PATCH.start()
     FIXTURE = _Fixture()
 
 
 def tearDownModule():
     FIXTURE.cleanup()
+    _REAP_PATCH.stop()
 
 
 def _run_vh(lane):

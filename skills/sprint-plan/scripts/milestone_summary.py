@@ -19,7 +19,7 @@ from forge_pipeline_triage import (
     render_summary_failure, render_summary_section, run_triage,
 )
 from milestone_summary_analysis import dependencies, file_scope, tooling_marker
-from milestone_summary_render import _intersection, render
+from milestone_summary_render import render
 from milestone_summary_source import (
     FETCH_LIMIT, MILESTONE_REPOS, FORGE_REPO, REPO_PREFIX, board_fields,
     cache_dir, gh_json, known_milestones, milestone_counts, read_anchor,

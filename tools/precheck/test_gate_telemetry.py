@@ -10,7 +10,6 @@ import os
 import subprocess
 import sys
 import threading
-import time
 import unittest
 from pathlib import Path
 from unittest import mock

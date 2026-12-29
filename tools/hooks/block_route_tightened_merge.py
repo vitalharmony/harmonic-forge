@@ -428,7 +428,8 @@ def _main(watchdog: "hook_watchdog.Watchdog") -> None:
             if warning:
                 warnings.append(warning)
     except Refused as exc:
-        watchdog.emit(lambda: pre._deny(str(exc)))
+        refusal = str(exc)
+        watchdog.emit(lambda: pre._deny(refusal))
         return
     except Exception as exc:  # noqa: BLE001 -- a refusal hook fails closed
         message = (f"Blocked: the route recheck failed ({type(exc).__name__}: {exc}), so the "

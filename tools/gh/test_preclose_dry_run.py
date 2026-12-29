@@ -3,7 +3,6 @@ defect and records nothing, and a plain `--force-probe` names each finding that
 would keep the merge gate closed."""
 from __future__ import annotations
 
-import argparse
 import ast
 import contextlib
 import io

@@ -9,7 +9,6 @@ seekable or that pending input is discarded; every other test stubs the terminal
 """
 from __future__ import annotations
 
-import json
 import os
 import pty
 import select

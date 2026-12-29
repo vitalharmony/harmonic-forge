@@ -433,7 +433,6 @@ class CompactionCountTests(unittest.TestCase):
         existed — but its existence proves a prior compaction. Seeding at 0
         counted that session's SECOND compaction as its first, suppressing the
         restart `!` for exactly the long-lived sessions R-0339 targets."""
-        import compaction_marker as cm
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)
             (path / "s.json").write_text(json.dumps(

@@ -30,9 +30,7 @@ from __future__ import annotations
 
 import argparse
 import fcntl
-import json
 import os
-import re
 import sys
 import time
 from dataclasses import dataclass, field

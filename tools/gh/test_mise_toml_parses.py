@@ -55,6 +55,8 @@ class PrecheckWiringTests(unittest.TestCase):
         "test ! -f tools/rules/check_file_size.py || python3 tools/rules/check_file_size.py",
         # harmonic-forge#2286: the move-only commit gate.
         "test ! -f tools/refactor/move_only.py || python3 tools/refactor/move_only.py",
+        # harmonic-forge#332: the linter.
+        "ruff check --no-cache .",
     )
 
     def setUp(self):

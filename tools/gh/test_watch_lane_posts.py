@@ -2809,7 +2809,6 @@ class CanonicalBeltEnforcementTests(unittest.TestCase):
         """AC1: `allow_abbrev=False` on the parser -- a glued/abbreviated
         form of a canonical flag must not silently parse as if spelled out,
         which would let it slip past the exact-match comparison undetected."""
-        parser = argparse.ArgumentParser(allow_abbrev=False)
         # Build the real parser the way main() does, minus running main()
         # itself -- easiest done by asserting on the module-level behavior:
         # an abbreviated `--int` for `--interval` must be REJECTED by argparse
@@ -5716,7 +5715,7 @@ class TokenSinksT2Tests(unittest.TestCase):
     # retractions
     def retraction_output(self, lane):
         offers = watch_lane_posts.OfferState(Path(self.tmp.name) / "offers.json", now=1_800_000_000.0)
-        out, err = io.StringIO(), io.StringIO()
+        err = io.StringIO()
         with patch("watch_lane_posts._fetch_all_comments", return_value=[]), \
              patch("watch_lane_posts._issue_meta", return_value=("open", set(), None)), \
              contextlib.redirect_stderr(err):

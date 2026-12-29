@@ -1945,13 +1945,11 @@ def branch_ahead_without_completion(worktree: str, repo: str, issue: int) -> str
     if comments is None:
         return None
     last_l2: tuple[str, str] | None = None
-    last_l2_at: str | None = None
     last_l2_body = ""
     for comment in comments:
         classified = _classify(comment.get("body", ""))
         if classified is not None and not _is_l2_finding(*classified) and classified[0] == "l2":
             last_l2 = classified
-            last_l2_at = comment.get("created_at")
             last_l2_body = comment.get("body", "")
     branch = _worktree_branch(worktree) or "?"
     if last_l2 is not None and _is_l2_completion(*last_l2):
@@ -4280,7 +4278,6 @@ def _main() -> int:
     #: not the worktree-scan ambiguity `queue_cycle`'s carry-forward logic
     #: was written to protect against.
     recorded_only = not explicit_worktrees and not args.issues and repo_roots is None
-    since = _now()
     print(f"[watch_lane_posts] worktrees={args.worktrees or None} "
           f"static={sorted(static_pairs) or None} queue_for={args.queue_for or None} "
           f"lanes={sorted(watch) or None} every {args.interval}s", file=sys.stderr)
@@ -4518,7 +4515,6 @@ def _main() -> int:
         deliver_comment_lines(comment_lines, seen, watermarks, deferred_advances)
         if comment_lines:
             cycle_emitted = True
-        since = now
 
         #: harmonic-forge#583 AC4 preclose finding: this was gated on `"l2"
         #: in watch`, which reads as "surface *other* lanes' Lane 2 posts to

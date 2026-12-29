@@ -210,7 +210,6 @@ class Wire(unittest.TestCase):
         """Post-verdict survivor (D106): with no payload cwd, main never calls
         os.getcwd() for a command decide allows, so a deleted working directory
         cannot crash the hook into its onFailure block."""
-        import os  # noqa: PLC0415
         import tempfile  # noqa: PLC0415
         gone = tempfile.mkdtemp()
         script = (f"import os, sys, subprocess; os.chdir({gone!r}); os.rmdir({gone!r}); "

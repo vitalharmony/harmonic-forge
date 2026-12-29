@@ -17,7 +17,6 @@ later run on a different machine or a resumed clone.
 """
 
 import argparse
-import hashlib
 import json
 import os
 import re

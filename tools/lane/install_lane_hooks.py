@@ -39,7 +39,6 @@ import argparse
 import shutil
 import stat
 import subprocess
-import sys
 from pathlib import Path
 
 WRAPPER_DIR_NAME = "lane-hooks"

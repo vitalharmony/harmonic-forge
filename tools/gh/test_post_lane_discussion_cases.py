@@ -223,7 +223,6 @@ class ASpecDeclaresItsWriteTier(Case):
 
     def test_a_long_whitespace_run_is_decided_quickly(self):
         # Pass 2 survivor: the widened pattern backtracked in O(n^4).
-        import time
         start = time.monotonic()
         self.refused(SPEC_TC.replace("Write tier: W\n", "") + "Write tier" + " " * 5000 + "x\n")
         self.assertLess(time.monotonic() - start, 2)

@@ -78,15 +78,11 @@ import _preflight  # noqa: E402  (harmonic-forge#1880)
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "hooks"))
 # harmonic-forge#939: the Claude verify reviewer is accepted by the model-tier
 # gate's reviewed family allowlist, not a second pin of its own.
-from model_tier_gate import claude_model_is_high  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lane"))
 # harmonic-forge#1736 AC3: the envelope validators live in one shared module,
 # read back here under their old names, so preclose's behavior is unchanged.
 from xf_envelope import (  # noqa: E402
-    claude_blocks as _claude_blocks,
-    claude_verify_trace as _claude_verify_trace,
-    codex_verify_trace as _codex_verify_trace,
     digest as envelope_digest,
     normalized_issue as _normalized_issue,
     records as _envelope_records,

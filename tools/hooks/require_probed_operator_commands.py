@@ -152,6 +152,7 @@ import re
 import shlex
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -159,6 +160,9 @@ import operator_queue  # noqa: E402
 import tier_model_stop_backstop as backstop  # noqa: E402
 from tier_model_stop_backstop import scan_turn  # noqa: E402
 from turn_question import asks_a_question  # noqa: E402
+
+if TYPE_CHECKING:
+    from expand_lane_shorthand import DryRun
 
 PROBE_SUFFIXES = (" --help", " --dry-run")
 _ACTIONS_RE = re.compile(r"YOUR NEXT ACTIONS", re.I)

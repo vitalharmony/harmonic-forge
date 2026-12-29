@@ -22,7 +22,7 @@ sys.path.insert(0, str(HERE))
 
 import query_rules  # noqa: E402
 import registry_sources as rs  # noqa: E402
-from test_registry_sources import Fixture, entry, registry  # noqa: E402
+from test_registry_sources import Fixture, entry  # noqa: E402
 
 ABSOLUTE = "No lane closes or merges on its own.\n"
 

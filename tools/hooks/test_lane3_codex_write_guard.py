@@ -266,7 +266,7 @@ class LaneGateTests(unittest.TestCase):
         marker = 'if os.environ.get("LANE") != "3":'
         self.assertIn(marker, source)
         start = source.index(marker)
-        end = source.index("\n\n", start)
+        source.index("\n\n", start)
         mutated = source[:start] + "if False:" + source[start + len(marker):]
         # Written alongside the real guard (not an arbitrary tempdir) so its
         # `sys.path.insert(..., parent)` + `from block_lane1_status_claims

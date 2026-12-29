@@ -246,7 +246,6 @@ class ForceHeadRebasedTwinTests(unittest.TestCase):
         self.assertEqual(out["post_verdict_check"]["pass_sha"], "a" * 40)
 
     def test_the_grant_binds_the_post_verdict_head_and_refuses_a_later_one(self):
-        import preclose_passes  # noqa: PLC0415
         receipt = self._receipt({"base_sha": "b" * 40, "head_sha": "c" * 40, "pass_sha": "a" * 40})
         with mock.patch("preclose_check.find_receipt", return_value=receipt):
             covered = G.covered_head("o/r", 1)

@@ -3,7 +3,6 @@
 No test reads the real /proc for a decision or sends a real signal."""
 import json
 import os
-import signal
 import sys
 import tempfile
 import unittest

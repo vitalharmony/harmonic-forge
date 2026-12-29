@@ -22,7 +22,6 @@ import tempfile
 import threading
 import time
 import io
-import sys
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path

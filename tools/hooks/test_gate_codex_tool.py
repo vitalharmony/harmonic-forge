@@ -494,7 +494,7 @@ class CanonicalWorktreeGuardTests(unittest.TestCase):
             root = Path(tmp)
             main = root / "project"
             _init_repo(main)
-            never_registered = root / "project-lane3"  # deliberately not `worktree add`ed
+            # `project-lane3` is deliberately not `worktree add`ed
             self.assertIsNone(MODULE._canonical_lane3_worktree(main))
 
     def test_resolver_none_for_a_repo_with_no_registered_lane3_worktree(self) -> None:

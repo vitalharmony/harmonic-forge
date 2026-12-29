@@ -3839,7 +3839,6 @@ class RebaseVerdictTests(ScratchRepo):
                  call_id: str | None = None, called_at: str | None = None,
                  note: str | None = None, brief_sha256: str | None = None) -> str:
         import hashlib
-        import uuid
         self._envelopes = getattr(self, "_envelopes", 0) + 1
         path = Path(tempfile.mkdtemp()) / f"rebase-envelope-{self._envelopes}.json"
         self.addCleanup(lambda: path.unlink(missing_ok=True))

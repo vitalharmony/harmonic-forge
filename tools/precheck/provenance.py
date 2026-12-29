@@ -1580,7 +1580,6 @@ def claims(body: str, kind: str | None, tool: str) -> list[tuple[str, str]]:
     """(label, item text) for each DJC 8 claim in the body, read after
     `strip_ansi`, as l2_post strips its narrative before posting (survivor 11)."""
     text = strip_ansi(strip_footer(body))
-    lines = text.splitlines()
     out: list[tuple[str, str]] = []
     name = Path(tool).name
     tc = (name == "l1_post.py" and kind in ("sweep", "ready-for-l3", "ae-and-sweep"))
