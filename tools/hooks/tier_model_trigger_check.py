@@ -6,7 +6,9 @@ issue's Tier before a lane starts work (harmonic-forge#656).
 handoff, review or L2D produced on Sonnet was never checked -- and on
 2026-09-14 every lane ran on Sonnet. Pinning the lanes to Opus was rejected
 (it burns high-tier tokens on the `fast`/`standard` majority), so this checks
-at the moment work is assigned instead, when a block costs nothing.
+at the moment work is assigned instead, when a block costs nothing. Lane 1
+alone is now launched on Opus by default (operator ruling 2026-11-09,
+harmonic-forge#1325); Lanes 2 and 3 stay on Sonnet.
 
 Active only when `LANE` is `1` or `2`. Lane 3 is exempt (AC7) for the same
 reason the edit gate exempts it, and a session with no `LANE` is not a lane.

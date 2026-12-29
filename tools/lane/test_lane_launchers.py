@@ -589,7 +589,7 @@ class RegistryIntegrity(unittest.TestCase):
                     text = path.read_text()
                     block = re.search(rf"declare -A {attr}=\(\n(.*?)\n\)", text, re.S)
                     self.assertIsNotNone(block, attr)
-                    body = re.sub(r"^  \[claude\]=.*\n?", "", block.group(1), count=1, flags=re.M)
+                    body = re.sub(r"^  \[claude(:1)?\]=.*\n?", "", block.group(1), count=1, flags=re.M)
                     self.assertNotEqual(body, block.group(1), attr)
                     path.write_text(text[:block.start(1)] + body + text[block.end(1):])
 
@@ -1000,10 +1000,15 @@ class SafetyFlagsUnremovable(unittest.TestCase):
                 ('declare -A AGENT_POLICY_FLAG=(\n  [claude]="--settings"\n  [codex]=""',
                  'declare -A AGENT_POLICY_FLAG=(\n  [claude]="--settings"\n  [codex]="--test-policy"'),
                 ('declare -A AGENT_POLICY_CHECK=(\n  [claude]="json-immutable"\n  [codex]="none"',
-                 'declare -A AGENT_POLICY_CHECK=(\n  [claude]="json-immutable"\n  [codex]="toml"'),
-                (f'[codex:{lane}]=""', f'[codex:{lane}]="codex-lane{lane}.toml"')):
+                 'declare -A AGENT_POLICY_CHECK=(\n  [claude]="json-immutable"\n  [codex]="toml"')):
             assert old in registry, old
             registry = registry.replace(old, new, 1)
+        # The policy table's own slot: other tables use the same keys.
+        head, table = registry.split("declare -A AGENT_LANE_POLICY=(", 1)
+        slot = f'[codex:{lane}]=""'
+        assert slot in table.split("\n)", 1)[0], slot
+        registry = head + "declare -A AGENT_LANE_POLICY=(" + table.replace(
+            slot, f'[codex:{lane}]="codex-lane{lane}.toml"', 1)
         (lane_dir / "_agent_registry.sh").write_text(registry)
         (lane_dir / "policies").mkdir()
         # A Codex launch verifies its hook registration via ../hooks.
@@ -1599,9 +1604,11 @@ def _flag_values(args: list[str], flag: str) -> list[str]:
 
 
 class LaunchDefaultModelAndEffort(unittest.TestCase):
+    #: Operator ruling 2026-11-09 (harmonic-forge#1325).
+    DEFAULTS = {"1": ("opus", "medium"), "2": ("sonnet", "medium"), "3": ("sonnet", "medium")}
 
     @needs_trusted_lane3_policy
-    def test_clean_env_injects_sonnet_and_no_effort_at_every_lane(self):
+    def test_clean_env_injects_each_lanes_own_defaults(self):
         """TC1 / AC1."""
         with _FixtureTree() as tree:
             for lane in ("1", "2", "3"):
@@ -1609,8 +1616,24 @@ class LaunchDefaultModelAndEffort(unittest.TestCase):
                     cell = tree.run(lane, [], LANE_CLI="claude")
                     self.assertTrue(cell["launched"], cell.get("stderr"))
                     args = _agent_args(cell)
-                    self.assertEqual(_flag_values(args, "--model"), ["sonnet"])
-                    self.assertEqual(_flag_values(args, "--effort"), [])
+                    model, effort = self.DEFAULTS[lane]
+                    self.assertEqual(_flag_values(args, "--model"), [model])
+                    self.assertEqual(_flag_values(args, "--effort"), [effort])
+
+    @needs_trusted_lane3_policy
+    def test_env_wins_over_the_default_and_a_flag_wins_over_both(self):
+        """harmonic-forge#1325 AC2, at each lane."""
+        env = {"LANE_DEFAULT_MODEL": "haiku", "LANE_DEFAULT_EFFORT": "low"}
+        with _FixtureTree() as tree:
+            for lane in self.DEFAULTS:
+                for argv, model, effort in (([], "haiku", "low"),
+                                            (["--model", "fable", "--effort=max"], "fable", "max")):
+                    with self.subTest(lane=lane, argv=argv):
+                        cell = tree.run(lane, argv, LANE_CLI="claude", **env)
+                        self.assertTrue(cell["launched"], cell.get("stderr"))
+                        args = _agent_args(cell)
+                        self.assertEqual(_flag_values(args, "--model"), [model])
+                        self.assertEqual(_flag_values(args, "--effort"), [effort])
 
     def test_env_sets_model_and_effort(self):
         """TC2 / AC2."""
@@ -1646,8 +1669,8 @@ class LaunchDefaultModelAndEffort(unittest.TestCase):
                                      expected)
 
     def test_empty_passthrough_value_falls_back_to_the_default(self):
-        """Operator ruling 2026-09-15: an empty value means "not given" --
-        sonnet, and no --effort."""
+        """Operator ruling 2026-09-15: an empty value means "not given",
+        so the lane's defaults apply."""
         cases = [["--model="], ["--model", ""], ["--effort="],
                  ["--effort", ""], ["--model=", "--effort", ""]]
         with _FixtureTree() as tree:
@@ -1657,7 +1680,7 @@ class LaunchDefaultModelAndEffort(unittest.TestCase):
                     self.assertTrue(cell["launched"], cell.get("stderr"))
                     args = _agent_args(cell)
                     self.assertEqual(_flag_values(args, "--model"), ["sonnet"])
-                    self.assertEqual(_flag_values(args, "--effort"), [])
+                    self.assertEqual(_flag_values(args, "--effort"), ["medium"])
                     self.assertNotIn("", args)
 
     def test_empty_env_values_fall_back_to_the_default(self):
@@ -1667,7 +1690,7 @@ class LaunchDefaultModelAndEffort(unittest.TestCase):
             self.assertTrue(cell["launched"], cell.get("stderr"))
             args = _agent_args(cell)
             self.assertEqual(_flag_values(args, "--model"), ["sonnet"])
-            self.assertEqual(_flag_values(args, "--effort"), [])
+            self.assertEqual(_flag_values(args, "--effort"), ["medium"])
 
     def test_lane_model_is_never_converted_into_a_launch_flag(self):
         """TC5 / AC3: LANE_MODEL is the tier hooks' bypass, not a model choice."""

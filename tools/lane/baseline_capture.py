@@ -506,6 +506,8 @@ def capture_all(lane_dir: Path) -> dict:
 #   lane hook set, at step 4's argv position) was written INTO the fixture's
 #   twelve Claude cells, each checked against a capture, and its JSON value is
 #   normalized by `_normalize`. The Codex cells did not change.
+#   harmonic-forge#1325's per-lane model and `--effort medium` were written
+#   into the same twelve cells the same way.
 # ---------------------------------------------------------------------------
 DECLARED_DELTAS = ("AC2:LANE_AGENT-exported", "AC7:agent-aware-why",
                    "F1014:session-name", "F1250:route-floor-mod", "F1396:lane-slot")

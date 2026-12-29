@@ -86,7 +86,7 @@
 
 # AMENDMENT 3 -- harmonic-forge#665, 2026-09-15.  Claude gains `--model` at
 # every lane, Lane 3 included, and `--effort` when LANE_DEFAULT_EFFORT is set
-# (see `_agent_registry.sh`'s AGENT_MODEL_FLAG / AGENT_EFFORT_FLAG and
+# (at every lane by default since harmonic-forge#1325; see `_agent_registry.sh`'s AGENT_MODEL_FLAG / AGENT_EFFORT_FLAG and
 # `_cli_launch.sh` step 3).
 #
 # Same kind as `--append-system-prompt` above, not `--admin-policy`: a launch

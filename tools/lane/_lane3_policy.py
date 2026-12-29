@@ -18,7 +18,7 @@ import unittest
 from pathlib import Path
 
 REGISTRY = Path(__file__).resolve().parent / "_agent_registry.sh"
-_PATH_RE = re.compile(r'\[claude:3\]="([^"]*)"')
+_PATH_RE = re.compile(r'^declare -A AGENT_LANE_POLICY=\((?:(?!^\)).)*?\[claude:3\]="([^"]*)"', re.S | re.M)
 _OWNER_RE = re.compile(r'AGENT_POLICY_REQUIRED_OWNER=\(\s*\[claude\]="([^"]*)"', re.S)
 
 
