@@ -93,7 +93,9 @@ class Faults(unittest.TestCase):
         self.source = self.tmp / "source"
         self.source.mkdir()
         self.readme(README)
-        for args in (("init", "-q", "-b", "main"), ("add", "."),
+        # No background maintenance: its lock file comes and goes while a test compares the folder.
+        for args in (("init", "-q", "-b", "main"), ("config", "gc.auto", "0"), ("config", "maintenance.auto", "false"),
+                     ("add", "."),
                      ("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "seed")):
             subprocess.run(["git", *args], cwd=self.source, check=True, capture_output=True)
 

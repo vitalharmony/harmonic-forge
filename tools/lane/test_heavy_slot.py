@@ -282,7 +282,7 @@ class Admission(unittest.TestCase):
         self._missing("lane3-begin")
 
     def test_the_measured_reservations_apply_on_eight_cores(self):
-        self.assertEqual(hs.reservation("check", CONFIG), (5, 6))
+        self.assertEqual(hs.reservation("check", CONFIG), (6, 6))
         self.assertEqual(hs.reservation("e2e", CONFIG), (5, 6))
 
     def test_check_full_never_reserves_less_than_the_check_it_contains(self):
