@@ -369,12 +369,12 @@ def _grant_from_ae(args) -> int:
         # `-I` drops the script's own directory from sys.path, so it is added
         # back; the install puts both files root-owned in /usr/local/libexec.
         sys.path.insert(0, str(Path(__file__).resolve().parent))
-        import hrse_gate_ae  # noqa: PLC0415
+        import hrse_gate_ae
         nonce = hrse_gate_ae.grant_from_ae(sys.modules[__name__], args.issue, args.mode,
                                            args.ttl_minutes, minted)
         print(nonce)
         return EXIT_OK
-    except BaseException as exc:  # noqa: BLE001 -- Ctrl-C included
+    except BaseException as exc:  # Ctrl-C included
         why = str(exc) if isinstance(exc, Refused) else f"{type(exc).__name__}: {exc}"
         if minted:
             message = (f"hrse-gate: grant-from-ae failed ({why}) after creating grant "
@@ -387,7 +387,7 @@ def _grant_from_ae(args) -> int:
             code = EXIT_REFUSED
         try:
             print(message, file=sys.stderr)
-        except BaseException:  # noqa: BLE001 -- the exit code still carries it
+        except BaseException:  # the exit code still carries it
             pass
         return code
 

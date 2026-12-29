@@ -46,11 +46,11 @@ sys.path.insert(0, str(TOOLS.parent))
 for sub in ("hooks", "worktree", "onboard"):
     sys.path.insert(0, str(TOOLS / sub))
 
-import sync_rules  # noqa: E402
-import worktree_issue  # noqa: E402
-from check_worktree_busy import ancestor_pids, busy_pids  # noqa: E402
-from manifest import ManifestError, load  # noqa: E402
-from manifest_identity import slot_env  # noqa: E402
+import sync_rules
+import worktree_issue
+from check_worktree_busy import ancestor_pids, busy_pids
+from manifest import ManifestError, load
+from manifest_identity import slot_env
 
 CACHE_DIRS = frozenset({"node_modules", "__pycache__", ".vite", ".pytest_cache", ".buildcache",
                         "logs", "dist", "test-results"})
@@ -283,7 +283,7 @@ def sweep(roots: list[Path], execute: bool) -> list[str]:
                 result = sweep_registered(path, execute)
             else:
                 result = sweep_leftover(path, execute)
-        except Exception as exc:  # noqa: BLE001 -- AC2: one bad candidate never ends the sweep
+        except Exception as exc:  # AC2: one bad candidate never ends the sweep
             result = f"skipped: {type(exc).__name__}: {exc}"
         lines.append(f"{path}: {result}")
     return lines

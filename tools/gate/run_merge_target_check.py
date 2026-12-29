@@ -35,7 +35,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from adapter import BLOCKED, FAIL, PASS, declared, finding  # noqa: E402
+from adapter import BLOCKED, FAIL, PASS, declared, finding
 
 _OPS = {
     "eq": lambda a, b: a == b,
@@ -69,7 +69,7 @@ def run(cwd: Path | None = None, params: dict[str, Any] | None = None,
         return finding(BLOCKED, f"merge_target_check: {entry['connection_env']} is unset")
 
     if driver_factory is None:
-        def driver_factory(uri: str) -> Any:  # noqa: ANN401 -- injected in tests
+        def driver_factory(uri: str) -> Any:  # injected in tests
             from neo4j import GraphDatabase
 
             auth = (os.environ.get("NEO4J_USER", "neo4j"), os.environ.get("NEO4J_PASSWORD", ""))
@@ -77,13 +77,13 @@ def run(cwd: Path | None = None, params: dict[str, Any] | None = None,
 
     try:
         driver = driver_factory(uri)
-    except Exception as exc:  # noqa: BLE001 -- cannot connect is BLOCKED, never a pass
+    except Exception as exc:  # cannot connect is BLOCKED, never a pass
         return finding(BLOCKED, f"merge_target_check: cannot connect to {uri}: "
                                 f"{type(exc).__name__}: {exc}")
     try:
         with driver.session() as session:
             rows = [dict(record) for record in session.run(entry["query"], **(params or {}))]
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return finding(BLOCKED, f"merge_target_check: query failed: {type(exc).__name__}: {exc}")
     finally:
         close = getattr(driver, "close", None)

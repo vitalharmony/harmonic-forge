@@ -29,7 +29,7 @@ DIGESTS = ROOT / "rules" / "digests"
 REGISTRY = ROOT / "tools" / "rules" / "registry.toml"
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "tools" / "rules"))
-import role_digest as rd  # noqa: E402
+import role_digest as rd
 
 CONTEXT_LIMIT = 10_000
 CARD_LIMIT = 1_000

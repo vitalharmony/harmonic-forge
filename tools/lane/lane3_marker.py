@@ -60,7 +60,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gate"))
 
-import adapter  # noqa: E402
+import adapter
 
 #: Matches `block_lane1_status_claims.LANE3_MARKER_MAX_AGE_SECONDS` (12h).
 #: An older marker is not evidence of anything — `lane3-end` clears it, and
@@ -310,7 +310,7 @@ def main(argv: list[str] | None = None) -> int:
     # Best-effort by construction: `record()` swallows everything, because a
     # logging failure must not be able to refuse (or permit) a gate.
     try:
-        import lane3_audit  # noqa: PLC0415
+        import lane3_audit
 
         lane3_audit.record(
             "marker-check",

@@ -26,16 +26,16 @@ for _sub in ("onboard", "gh"):
 def comments(repo: str, issue: int) -> list[dict] | None:
     """Every comment on `issue`, once each, or None when the thread cannot be read whole."""
     try:
-        import gh_read  # noqa: PLC0415
+        import gh_read
         return gh_read.comments(repo, issue)
-    except Exception:  # noqa: BLE001 -- ManifestError, both sides failed: unreadable
+    except Exception:  # ManifestError, both sides failed: unreadable
         return None
 
 
 def labels(repo: str, issue: int) -> set[str] | None:
     """The issue's label names, or None when the issue cannot be read."""
     try:
-        import gh_read  # noqa: PLC0415
+        import gh_read
         return {label["name"] for label in gh_read.issue(repo, issue)["labels"]}
-    except Exception:  # noqa: BLE001 -- as in comments
+    except Exception:  # as in comments
         return None

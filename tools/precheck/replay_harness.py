@@ -57,9 +57,9 @@ TOOLS = HERE.parent
 sys.path.insert(0, str(TOOLS / "memory"))
 sys.path.insert(0, str(HERE))
 
-import failure_store  # noqa: E402
-import never_refuse_posts  # noqa: E402
-import never_refuse_sample  # noqa: E402
+import failure_store
+import never_refuse_posts
+import never_refuse_sample
 
 #: harmonic-forge#1292 (operator ruling Q12): the env names every layer
 #: receives. Claude Code or the login shell sets each of these in every
@@ -521,7 +521,7 @@ def _tally(rows: list[dict], call, number) -> dict:
             reason = call(row)
         # SystemExit too: a layer calling sys.exit is an error, never the
         # harness's exit (harmonic-forge#1289 epoch 4). KeyboardInterrupt propagates.
-        except (Exception, SystemExit):  # noqa: BLE001 - a layer that raises is counted, never trusted
+        except (Exception, SystemExit):  # a layer that raises is counted, never trusted
             errors += 1
             continue  # fail-direction: counted as an error, and errors fail the bar
         if reason is None:
@@ -695,7 +695,7 @@ def main(argv: list[str] | None = None) -> int:
         return EXIT_REFUSED
     # SystemExit too: a layer module calling sys.exit at load is exit 3, never
     # its own code (harmonic-forge#1289 epoch 4). KeyboardInterrupt propagates.
-    except (Exception, SystemExit) as exc:  # noqa: BLE001 - every other error is exit 3, never 1
+    except (Exception, SystemExit) as exc:  # every other error is exit 3, never 1
         print(f"replay-harness: error: {type(exc).__name__}", file=sys.stderr)
         with contextlib.suppress(OSError, ValueError):
             sys.stdout.flush()

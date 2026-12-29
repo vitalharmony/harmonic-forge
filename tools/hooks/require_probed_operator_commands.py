@@ -156,10 +156,10 @@ from typing import TYPE_CHECKING
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import operator_queue  # noqa: E402
-import tier_model_stop_backstop as backstop  # noqa: E402
-from tier_model_stop_backstop import scan_turn  # noqa: E402
-from turn_question import asks_a_question  # noqa: E402
+import operator_queue
+import tier_model_stop_backstop as backstop
+from tier_model_stop_backstop import scan_turn
+from turn_question import asks_a_question
 
 if TYPE_CHECKING:
     from expand_lane_shorthand import DryRun
@@ -313,8 +313,8 @@ def trigger_problem(line: str) -> str | None:
     follows the key, else the refusal. `Blueprint` matches the regex but is not
     in rules/lane-shorthand.md's vocabulary, so it is refused by name."""
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import repos  # noqa: PLC0415
-    from expand_lane_shorthand import _ATTRIB_TRIGGER_RE  # noqa: PLC0415
+    import repos
+    from expand_lane_shorthand import _ATTRIB_TRIGGER_RE
 
     first = line.split(None, 1)[0] if line.split() else ""
     if first.lower() == "blueprint":
@@ -385,7 +385,7 @@ def _batch_line(body: str, session_id: str | None, lane: str | None) -> "DryRun 
     refusal from either is relayed, BATCH first. IMC's `ok` means "any key
     would record"; its `refused` holds the per-key refusals of a partial line,
     relayed verbatim, since every IMC key must record."""
-    from expand_lane_shorthand import (  # noqa: PLC0415
+    from expand_lane_shorthand import (
         DryRun, authorize_batch, authorize_imc)
     batch = authorize_batch(body, session_id=session_id, dry_run=True)
     imc = authorize_imc(body, session_id, lane, dry_run=True) \
@@ -405,7 +405,7 @@ def _authorizers():
     """The prompt hook's authorizers, as dry runs: FORCE, PARK, SCAN, UI and
     the BATCH line (harmonic-forge#1651). Import errors raise; the caller
     refuses every directive block (fail closed)."""
-    from expand_lane_shorthand import (  # noqa: PLC0415
+    from expand_lane_shorthand import (
         authorize_force, authorize_park, authorize_scan, authorize_ui)
     return (lambda b, sid, lane: authorize_force(b, sid, lane, dry_run=True),
             lambda b, sid, lane: authorize_park(b, sid, lane, dry_run=True),
@@ -423,7 +423,7 @@ def directive_problem(body: str, session_id: str | None, lane: str | None,
 
     A rehearsal: no prompt is in flight at Stop, so the authorizers are not asked
     for the proof that a person sent the line (harmonic-forge#2133)."""
-    import batch_provenance  # noqa: PLC0415
+    import batch_provenance
     before, batch_provenance.REHEARSAL = batch_provenance.REHEARSAL, True
     try:
         answers = [run(body, session_id, lane) for run in authorizers]
@@ -455,7 +455,7 @@ def directive_problems(texts: list[str], session_id: str | None,
         authorizers = _authorizers()
     except KeyboardInterrupt:
         raise  # the operator's interrupt, never a verdict
-    except BaseException as exc:  # noqa: BLE001 - fail closed, SystemExit included
+    except BaseException as exc:  # fail closed, SystemExit included
         return problems + [f"  - `{b}`: the prompt hook's authorizers could not load "
                            f"({type(exc).__name__})" for b in bodies]
     for body in bodies:
@@ -463,7 +463,7 @@ def directive_problems(texts: list[str], session_id: str | None,
             why = directive_problem(body, session_id, lane, authorizers)
         except KeyboardInterrupt:
             raise
-        except BaseException as exc:  # noqa: BLE001 - SystemExit must not end the hook as an allow
+        except BaseException as exc:  # SystemExit must not end the hook as an allow
             why = f"the directive check failed ({type(exc).__name__})"
         if why:
             problems.append(f"  - `{body}`: the prompt hook would refuse it: {why}")
@@ -484,7 +484,7 @@ def force_line(body: str) -> tuple[str | None, int, str] | None:
     check owns). `repo` is None when the key's letter resolves to no repo. The
     parse is the prompt hook's own: `_FORCE_RE`, `_force_mode`,
     `parse_repo_prefixes` (harmonic-forge#1974); nothing is re-implemented."""
-    import expand_lane_shorthand as shorthand  # noqa: PLC0415
+    import expand_lane_shorthand as shorthand
 
     match = shorthand._FORCE_RE.match(body)
     if match is None:
@@ -505,7 +505,7 @@ def force_probe_problem(body: str, calls: list[tuple[str, str]]) -> str | None:
         parsed = force_line(body)
     except KeyboardInterrupt:
         raise
-    except BaseException as exc:  # noqa: BLE001 - fail closed, SystemExit included
+    except BaseException as exc:  # fail closed, SystemExit included
         return f"the FORCE parse could not load ({type(exc).__name__}) (harmonic-forge#1974)"
     if parsed is None:
         return None
@@ -536,7 +536,7 @@ class _ForceProbes:
             needs = force_line(body) is not None
         except KeyboardInterrupt:
             raise
-        except BaseException:  # noqa: BLE001 - force_probe_problem fails closed below
+        except BaseException:  # force_probe_problem fails closed below
             needs = True
         if not needs:
             return None
@@ -654,11 +654,11 @@ def batch_repeat_problems(text: str) -> list[str]:
     `imc_keys` deduplicate. A parse that cannot load refuses every line
     naming `BATCH` (fail closed)."""
     try:
-        from expand_lane_shorthand import (  # noqa: PLC0415
+        from expand_lane_shorthand import (
             _BATCH_KEY_RE, _BATCH_RE, _FENCE_RE, _IMC_RE, _valid_prefixes)
     except KeyboardInterrupt:
         raise
-    except BaseException as exc:  # noqa: BLE001 - fail closed
+    except BaseException as exc:  # fail closed
         return [f"  - `{ln.strip()}`: the BATCH key parse could not load "
                 f"({type(exc).__name__}) (harmonic-forge#1904)"
                 for ln in (text or "").splitlines() if re.search(r"\bBATCH\b", ln)]
@@ -771,7 +771,7 @@ def turn_texts(transcript: str) -> list[str]:
                              and isinstance(b.get("text"), str)]
                     if any(parts):
                         texts.append("\n".join(parts))
-            except Exception:  # noqa: BLE001 - one bad record never ends the scan
+            except Exception:  # one bad record never ends the scan
                 continue
     except OSError:
         return []
@@ -827,7 +827,7 @@ class _Directives:
                 self._loaded = _authorizers()
             except KeyboardInterrupt:
                 raise
-            except BaseException:  # noqa: BLE001 - no exemption, never an allow
+            except BaseException:  # no exemption, never an allow
                 self._loaded = False
         if self._loaded is False:
             return False
@@ -835,7 +835,7 @@ class _Directives:
             return directive_problem(raw, self.session_id, self.lane, self._loaded)
         except KeyboardInterrupt:
             raise
-        except BaseException as exc:  # noqa: BLE001 - SystemExit must not exempt a line
+        except BaseException as exc:  # SystemExit must not exempt a line
             return f"the directive check failed ({type(exc).__name__})"
 
 
@@ -948,7 +948,7 @@ def _log_error(exc: BaseException, payload: object) -> None:
         finally:
             logger.removeHandler(handler)
             handler.close()
-    except Exception:  # noqa: BLE001 - the log is best-effort; the stop still allows
+    except Exception:  # the log is best-effort; the stop still allows
         pass
 
 
@@ -966,7 +966,7 @@ def main() -> int:
             verdict, reason = ("block", _repeats_reason(repeats)) if repeats else ("allow", "")
         else:
             verdict, reason = decide(payload)
-    except Exception as exc:  # noqa: BLE001 - allow, but leave a trace (AC3)
+    except Exception as exc:  # allow, but leave a trace (AC3)
         _log_error(exc, payload)
         return 0
     # harmonic-forge#2140: waiting operator input lets a lane's turn end.

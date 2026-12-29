@@ -26,7 +26,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import session_model  # noqa: E402
+import session_model
 
 #: Sources that continue the same process's work in a new session id.
 CONTINUING_SOURCES = frozenset({"clear", "compact"})
@@ -41,7 +41,7 @@ def record(payload: dict, record_dir: Path | None = None,
             pid = session_model.claude_pid(proc_root)
             model = session_model.predecessor_model(pid, record_dir=record_dir,
                                                     proc_root=proc_root)
-        except Exception:  # noqa: BLE001 -- the pointer is best-effort; the record is not
+        except Exception:  # the pointer is best-effort; the record is not
             model = None
     model = model or payload.get("model") or session_model.launch_model()
     path = _write_record(payload, model, record_dir)
@@ -53,7 +53,7 @@ def record(payload: dict, record_dir: Path | None = None,
         if pid is not None and isinstance(transcript, str):
             session_model.write_pointer(pid, transcript, model.strip() if isinstance(model, str) else None,
                                         record_dir=record_dir, proc_root=proc_root)
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
     return path
 
@@ -74,7 +74,7 @@ def main() -> None:
         payload = json.load(sys.stdin)
         if isinstance(payload, dict):
             record(payload)
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
 
 

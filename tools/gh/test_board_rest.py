@@ -19,11 +19,11 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import board_fields  # noqa: E402
-import board_rest  # noqa: E402
-import gh_issue  # noqa: E402
-import item_list_cache  # noqa: E402
-import l1_post  # noqa: E402
+import board_fields
+import board_rest
+import gh_issue
+import item_list_cache
+import l1_post
 
 VH, REPO, ISSUE = "vitalharmony", "vitalharmony/harmonic-forge", 7
 BOARD = f"users/{VH}/projectsV2/3"

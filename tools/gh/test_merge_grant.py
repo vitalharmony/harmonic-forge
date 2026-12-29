@@ -21,7 +21,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import merge_grant as g  # noqa: E402
+import merge_grant as g
 
 ba, rg = g.batch_auth, g.release_grant
 NOW = datetime(2026, 12, 27, 12, tzinfo=timezone.utc)

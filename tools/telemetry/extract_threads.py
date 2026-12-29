@@ -50,12 +50,12 @@ for _p in (str(HERE), str(HERE.parent / "onboard"), str(HERE.parent / "gh"), str
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-import emit  # noqa: E402
-import eras  # noqa: E402
-import gh_budget  # noqa: E402
-import gh_scan_patterns  # noqa: E402
-import instance  # noqa: E402
-import sticky_events  # noqa: E402  (harmonic-forge#1735)
+import emit
+import eras
+import gh_budget
+import gh_scan_patterns
+import instance
+import sticky_events  # (harmonic-forge#1735)
 
 #: path -> list of decoded JSON pages. Injected in tests.
 RestGet = Callable[[str], list[Any]]
@@ -341,8 +341,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
 
-    import manifest  # noqa: PLC0415
-    from manifest_identity import apply_project_identity  # noqa: PLC0415
+    import manifest
+    from manifest_identity import apply_project_identity
 
     summaries = run(manifest.load(args.manifest), rest_get, apply_project_identity, core_remaining,
                     repo=args.repo, since=args.since, only=args.only, dry_run=args.dry_run)

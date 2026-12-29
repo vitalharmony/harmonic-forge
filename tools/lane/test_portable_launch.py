@@ -25,7 +25,7 @@ LANE = Path(__file__).resolve().parent
 TOOLS = LANE.parent
 sys.path.insert(0, str(LANE))
 # Through the module, never by name: a TestCase bound here would run twice.
-import test_lane_launchers as tll  # noqa: E402
+import test_lane_launchers as tll
 
 
 def stub(bin_dir: Path, name: str, body: str) -> None:
@@ -150,7 +150,7 @@ class NoProc(unittest.TestCase):
         /proc at all both raise FileNotFoundError; (c) a /proc that is not a
         directory raises NotADirectoryError. Each reads as cannot tell (3)."""
         sys.path.insert(0, str(TOOLS / "worktree"))
-        import check_worktree_busy as cwb  # noqa: PLC0415
+        import check_worktree_busy as cwb
         for case, error in (("/proc present without /proc/self", FileNotFoundError),
                             ("no /proc", FileNotFoundError),
                             ("/proc not a directory", NotADirectoryError)):
@@ -171,7 +171,7 @@ class NoProc(unittest.TestCase):
         after the probe; ahead of it, a regular-file /proc raised
         NotADirectoryError out of main."""
         sys.path.insert(0, str(TOOLS / "worktree"))
-        import check_worktree_busy as cwb  # noqa: PLC0415
+        import check_worktree_busy as cwb
         for case in ("a regular file", "an empty directory"):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
                 proc = Path(tmp) / "proc"
@@ -190,7 +190,7 @@ class NoProc(unittest.TestCase):
         1 (busy), fail closed, and busy_pids lets the PermissionError out (so
         worktree_gc skips the candidate)."""
         sys.path.insert(0, str(TOOLS / "worktree"))
-        import check_worktree_busy as cwb  # noqa: PLC0415
+        import check_worktree_busy as cwb
         with tempfile.TemporaryDirectory() as tmp, \
                 self._probe_raises(cwb, PermissionError) as probed, \
                 mock.patch.object(sys, "argv", ["check_worktree_busy.py", tmp]), \
@@ -206,7 +206,7 @@ class NoProc(unittest.TestCase):
         """Patch os.stat as check_worktree_busy sees it: the "/proc/self" probe
         raises `error`, every other path is stat'd for real. Yields the list of
         probe calls so a test can prove the branch ran."""
-        import contextlib  # noqa: PLC0415
+        import contextlib
         real_stat = os.stat
 
         @contextlib.contextmanager
@@ -254,7 +254,7 @@ class NoProc(unittest.TestCase):
 
     def test_tc3_lane1_rebase_refuses_on_3(self) -> None:
         sys.path.insert(0, str(LANE))
-        import lane1_rebase as lr  # noqa: PLC0415
+        import lane1_rebase as lr
         with tempfile.TemporaryDirectory() as tmp:
             prep = Path(tmp) / "x-1-prep"
             prep.mkdir()
@@ -314,7 +314,7 @@ class InstanceSet(unittest.TestCase):
 
     def set_in(self, text: str | None) -> tuple[subprocess.CompletedProcess[str], str | None, str]:
         """(the set run, the file afterwards or None, `get` afterwards)."""
-        import tomllib  # noqa: PLC0415
+        import tomllib
         with tempfile.TemporaryDirectory() as xdg:
             toml = Path(xdg) / "harmonic-forge" / "instance.toml"
             if text is not None:
@@ -328,7 +328,7 @@ class InstanceSet(unittest.TestCase):
             return proc, after, got.stdout
 
     def test_tc5_set_keeps_the_file_valid_and_the_key_top_level(self) -> None:
-        import tomllib  # noqa: PLC0415
+        import tomllib
         for case, text in (("no file", None),
                            ("no final newline", 'lane_hook_overlay = "operator"'),
                            ("ends in a [table]", 'lane_hook_overlay = "operator"\n\n[extra]\nx = 1\n'),

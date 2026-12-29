@@ -25,8 +25,8 @@ for _dir in (_GH_DIR, _TOOLS_DIR):
     if str(_dir) not in sys.path:
         sys.path.insert(0, str(_dir))
 
-import candidate_store  # noqa: E402  (harmonic-forge#1593: the writer the guard redirects)
-import run_tests  # noqa: E402
+import candidate_store  # (harmonic-forge#1593: the writer the guard redirects)
+import run_tests
 
 
 class RedirectedBeltCandidatesDirTests(unittest.TestCase):

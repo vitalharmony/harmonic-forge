@@ -35,11 +35,11 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
-from deny_shapes import has_script  # noqa: E402
-from outcomes import (Outcome, background_outcome, capture_outcome,  # noqa: E402
+from deny_shapes import has_script
+from outcomes import (Outcome, background_outcome, capture_outcome,
                       error_outcome, guard_outcome, receipts_note, refusal_outcome,
                       repl_ask_outcome)
-from segments import load_jsonl, segment  # noqa: E402
+from segments import load_jsonl, segment
 
 ROWS_PATH = HERE / "rows.toml"
 MODES = ("code", "plain")

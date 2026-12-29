@@ -16,8 +16,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import _lane3_env  # noqa: E402
-import l1_post  # noqa: E402
+import _lane3_env
+import l1_post
 
 
 def _done(rc: int, out: str = "") -> subprocess.CompletedProcess:
@@ -463,7 +463,7 @@ class FenceTest(Lane3EnvCase):
         hooks = str(_lane3_env._HERE.parents[1] / "hooks")
         if hooks not in sys.path:
             sys.path.insert(0, hooks)
-        import block_lane1_status_claims as fence  # noqa: PLC0415
+        import block_lane1_status_claims as fence
         plan_dir = tempfile.TemporaryDirectory()
         self.addCleanup(plan_dir.cleanup)
         testplan = Path(plan_dir.name).resolve() / "testplan"

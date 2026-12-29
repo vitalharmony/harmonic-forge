@@ -26,8 +26,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import preclose_enrollment  # noqa: E402
-import preclose_passes  # noqa: E402
+import preclose_enrollment
+import preclose_passes
 
 
 ARCHIVE = Path.home() / ".local/share/harmonic-forge/telemetry/archive"

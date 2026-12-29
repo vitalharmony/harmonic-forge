@@ -38,8 +38,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parents[1] / "tools" / "registry"))
 
-import decision_row  # noqa: E402
-import gate_receipt  # noqa: E402
+import decision_row
+import gate_receipt
 
 MASK = "<unregistered>"
 CAPTURE = "python3 ~/harmonic-forge/tools/memory/capture_failure.py"
@@ -320,7 +320,7 @@ def print_budget(all_rows: list[dict], cutoff: float, mask: Masker) -> None:
     Never a session, fp, tuid or argv field. Runs are counted over the whole
     log and reported when they end inside the window (harmonic-forge#1770
     pass 1); shadow rows are counted when they were written inside it."""
-    import budget  # noqa: PLC0415
+    import budget
 
     recent = [r for r in all_rows if r["ts"] >= cutoff]
     found = budget.runs(all_rows, since=cutoff)
@@ -363,7 +363,7 @@ def main(argv: list[str] | None = None) -> int:
             seen = read_seen()
         except SeenUnreadable:
             raise
-        except Exception as exc:  # noqa: BLE001 -- a belt tick never crashes on seen-state
+        except Exception as exc:  # a belt tick never crashes on seen-state
             raise SeenUnreadable(str(exc)) from exc
     except SeenUnreadable:
         # Never re-seed from a corrupt file: treat no pair as seen.

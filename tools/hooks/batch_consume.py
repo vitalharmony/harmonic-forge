@@ -49,7 +49,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import batch_auth  # noqa: E402
+import batch_auth
 
 
 def main() -> None:
@@ -86,7 +86,7 @@ def _warn_stale_worktrees(command: str, cwd: str | None) -> None:
     """Name the lane worktrees a landed merge left behind `main`, as one
     `additionalContext` object. Any failure is one stderr line and no stdout."""
     try:
-        import stale_worktrees  # noqa: PLC0415
+        import stale_worktrees
         text = stale_worktrees.warn(command, cwd)
     except BaseException as exc:  # SystemExit too: the hook never fails
         print(f"[batch-consume] stale-worktree scan failed (non-fatal): {exc}", file=sys.stderr)
@@ -109,7 +109,7 @@ def _retire_closed_imc(command: str, cwd: str | None = None) -> None:
         gh_dir = str(Path(__file__).resolve().parent.parent / "gh")
         if gh_dir not in sys.path:
             sys.path.insert(0, gh_dir)
-        import imc_waiver  # noqa: PLC0415
+        import imc_waiver
     except Exception as exc:
         print(f"[batch-consume] imc retire failed (non-fatal): {exc}", file=sys.stderr)
         return

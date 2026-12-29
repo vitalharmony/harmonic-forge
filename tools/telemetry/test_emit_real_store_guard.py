@@ -16,7 +16,7 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import emit  # noqa: E402
+import emit
 
 GH_DIR = HERE.parent / "gh"
 

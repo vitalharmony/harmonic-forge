@@ -85,8 +85,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "settings"))
 
-import batch_provenance  # noqa: E402
-import enforce_belt_arming  # noqa: E402
+import batch_provenance
+import enforce_belt_arming
 
 STORE_RELDIR = Path(".claude") / "state" / "start-gate"
 #: The store `main` uses; a test points it elsewhere.
@@ -529,7 +529,7 @@ def handle_prompt(payload: dict, *, now: datetime, zone, store: Path,
     if kind == "timed":
         try:
             entry_id = store_entry(store, prompt, start, cwd, owner, now, proc_root)
-        except Exception:  # noqa: BLE001 - an unwritable store holds, never runs
+        except Exception:  # an unwritable store holds, never runs
             kind, reading = "held", f"{show(hm)} (the store could not be written)"
     if kind == "held":
         if reading is None:
@@ -624,7 +624,7 @@ def current_owner(proc_root: str = "/proc") -> tuple[int, float] | None:
 
 
 def _zone() -> tzinfo | None:
-    import instance  # noqa: PLC0415
+    import instance
     try:
         zone, _defaulted = instance.timezone()
     except (ValueError, KeyError):
@@ -664,7 +664,7 @@ def main() -> int:
                                  owner=current_owner(), entrypoint=entrypoint)
         if out:
             print(json.dumps(out))
-    except Exception:  # noqa: BLE001 - fail closed for an AT prompt, else print nothing
+    except Exception:  # fail closed for an AT prompt, else print nothing
         # An error on a prompt whose first line is timed or held in shape
         # holds it: printing nothing would run it now (pass-1 survivors S5, S6).
         prompt = payload.get("prompt") if mode == "prompt" else None

@@ -182,7 +182,7 @@ def _write_check_full(slug: str, sha: str, forge: str | None, data: str) -> None
     target = check_full_path(slug, sha, forge)
     handle = tempfile.NamedTemporaryFile("w", dir=target.parent, suffix=".tmp", delete=False, encoding="utf-8")
     try:
-        with handle: handle.write(data)  # noqa: E701
+        with handle: handle.write(data)
         os.replace(handle.name, target)
     except BaseException:
         Path(handle.name).unlink(missing_ok=True)

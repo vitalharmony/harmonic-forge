@@ -17,8 +17,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import deferral_store  # noqa: E402
-from deferral_store import (  # noqa: E402
+import deferral_store
+from deferral_store import (
     _candidate_path, _refused, _refuses_real_store, _replace, _store_lock,
 )
 

@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import orphan_report as orp  # noqa: E402
+import orphan_report as orp
 
 
 def _repo(declared: bool) -> Path:

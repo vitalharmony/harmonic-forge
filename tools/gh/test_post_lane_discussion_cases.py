@@ -21,8 +21,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "telemetry"))
 
-import post_lane_discussion as P  # noqa: E402
-import verification_report as VR  # noqa: E402
+import post_lane_discussion as P
+import verification_report as VR
 
 SPEC_TC = ("## Lane 3 Test Spec — H1\n\n**Cases:** 2.\nWrite tier: W\n**Next:** submit for HITL approval.\n"
            "\n### TC1 — a thing.\n\n### TC2 — another.\n"
@@ -47,7 +47,7 @@ GATE_FAIL = GATE_PASS.replace("PASS — both ran", "FAIL — TC2 failed")
 # harmonic-forge#1920: a real lane-comment post now needs a precheck receipt
 # (`_preflight.require`, the tool-side backstop). These tests exercise what runs
 # after it, so it is stubbed here; test_post_lane_discussion_dry_run.py tests it.
-import _preflight  # noqa: E402
+import _preflight
 _BACKSTOP = unittest.mock.patch.object(_preflight, "require", return_value=None)
 
 
@@ -98,7 +98,7 @@ class Case(unittest.TestCase):
             P.main()
         return posted["text"]
 
-    def post_with_stderr(self, kind: str, body: str, **kw) -> tuple[str, str]:  # noqa: D401
+    def post_with_stderr(self, kind: str, body: str, **kw) -> tuple[str, str]:
         err = io.StringIO()
         with unittest.mock.patch.object(sys, "stderr", new=err):
             text = self.post(kind, body, **kw)
@@ -171,7 +171,7 @@ class ASpecDeclaresItsWriteTier(Case):
         self.assertIn("kind=spec", last_line(self.post("spec", body)))
 
     def test_the_posted_body_with_its_footer_carries_no_standalone_p(self):
-        import _auto_ae  # noqa: PLC0415
+        import _auto_ae
         self.assertFalse(_auto_ae.p_vetoed(self.post("spec", SPEC_TC, classes={"1": "W", "2": "W"})))
 
     def test_a_case_map_id_p_in_the_footer_is_refused(self):
@@ -193,7 +193,7 @@ class ASpecDeclaresItsWriteTier(Case):
         self.assertIn("the footer", err.getvalue())
 
     def test_the_posted_comment_with_classes_and_an_ack_is_not_vetoed(self):
-        import _auto_ae  # noqa: PLC0415
+        import _auto_ae
         posted = self.post("spec", SPEC_TC, classes={"1": "W", "2": "W"}, ack="ci not configured")
         self.assertIn("ci not configured", posted)
         self.assertFalse(_auto_ae.p_vetoed(posted))
@@ -319,13 +319,13 @@ class OneRecognizer(Case):
     def test_an_explicit_kind_is_the_artifact_whatever_comes_first(self):
         # The posting side's validate_lead already refuses such a body; the
         # extractor still meets it in history, and must agree on the kind.
-        import gate_ci  # noqa: PLC0415
+        import gate_ci
         body = "# H1 — Lane 3 verification\n\n" + GATE_FAIL
         self.assertEqual(gate_ci.lane3_artifact(body, "gate-result", "LANE3"), "gate")
         self.assertIsNone(gate_ci.lane3_artifact(body, None, "LANE3"))
 
     def test_a_fenced_hash_line_is_not_a_heading_on_either_side(self):
-        import eras  # noqa: PLC0415
+        import eras
         body = "```\n# all green\n```\n" + GATE_FAIL
         footer = last_line(self.post("discussion", body, results={"1": "pass", "2": "fail"}))
         self.assertIn("results=1:pass,2:fail -->", footer)
@@ -343,14 +343,14 @@ class FooterFieldOrder(unittest.TestCase):
     free-text ack field, so the reader's last-match rule finds the real map."""
 
     def test_case_fields_follow_the_ack_reason(self):
-        import eras  # noqa: PLC0415
+        import eras
         footer = P.footer("gate-result", GATE_PASS, "LANE3", ack_no_pr_required="see results=1:fail",
                           case_fields="results=1:pass,2:pass")
         self.assertLess(footer.index("ack-no-pr-required="), footer.index("results=1:pass"))
         self.assertEqual(eras.parse_case_map(footer, "results"), {"1": "pass", "2": "pass"})
 
     def test_a_free_text_field_cannot_shadow_the_case_map(self):
-        import eras  # noqa: PLC0415
+        import eras
         footer = ("<!-- l1-post v1; kind=gate-result; posted-by=LANE3; body-sha256=ab; "
                   "ack-no-pr-required=see results=1:pass; results=1:fail -->")
         self.assertEqual(eras.parse_case_map(footer, "results"), {"1": "fail"})
@@ -366,7 +366,7 @@ class ExtractorStampsOneMeasurement(unittest.TestCase):
     stamped `measurement`; pairing adds per-class fails; Lane 3 writes none."""
 
     def events(self, comments: list[dict]) -> list[dict]:
-        import extract_threads  # noqa: PLC0415
+        import extract_threads
         get = lambda path: [comments] if "comments" in path else [[]]
         return extract_threads.issue_events("vitalharmony/harmonic-forge", 1, get,
                                             account="vitalharmony", org="vitalharmony")
@@ -383,7 +383,7 @@ class ExtractorStampsOneMeasurement(unittest.TestCase):
         return next(e for e in events if e["event_type"] in ("gate.pass", "gate.fail", "blocked.lane", "unknown"))
 
     def test_a_new_format_spec_and_gate_are_accepted_by_emit(self):
-        import emit  # noqa: PLC0415
+        import emit
         events = self.events([self.spec("classes=1:ac,2:existing"), self.gate("results=1:pass,2:fail")])
         gate = self.the_gate(events)
         self.assertEqual((gate["attrs"]["measurement"], gate["attrs"]["fail_existing"], gate["attrs"]["fail_ac"]),
@@ -465,28 +465,28 @@ class ExistingConsumersStillParse(unittest.TestCase):
     SPEC_NEW = _footered(SPEC_TC, "spec", "classes=1:ac,2:live")
 
     def test_eras_finds_the_footer(self):
-        import eras  # noqa: PLC0415
+        import eras
         self.assertIn("kind=gate-result", eras.own_footer(eras.clean(self.NEW)))
 
     def test_check_lane3_ready_reads_kind_and_verifies_the_digest(self):
-        import check_lane3_ready as clr  # noqa: PLC0415
+        import check_lane3_ready as clr
         self.assertEqual(clr.FOOTER_KIND.search(self.NEW).group(1), "gate-result")
         self.assertTrue(clr.verify_body_sha256({"body": self.NEW}))
         self.assertTrue(clr.verify_body_sha256({"body": self.SPEC_NEW}))
 
     def test_gate_ci_still_reads_the_verdict(self):
-        import gate_ci  # noqa: PLC0415
+        import gate_ci
         self.assertEqual(gate_ci.verdict_of(self.NEW), "PASS")
 
     def test_lane_state_reads_a_validated_transition(self):
-        import eras  # noqa: PLC0415
+        import eras
         timeline = eras.lane_state.parse_timeline([{"id": 1, "created_at": "2026-10-04T10:00:00Z",
                                                     "body": self.SPEC_NEW}])
         self.assertTrue(any(t.key == eras.lane_state.KEY_SPEC_POSTED and t.validated for t in timeline))
 
     def test_watch_and_fetch_footer_readers_match(self):
-        import fetch_lane1_context  # noqa: PLC0415
-        import watch_lane_posts  # noqa: PLC0415
+        import fetch_lane1_context
+        import watch_lane_posts
         for module in (fetch_lane1_context, watch_lane_posts):
             patterns = [v for v in vars(module).values()
                         if isinstance(v, __import__("re").Pattern) and "l1-post" in v.pattern]
@@ -502,13 +502,13 @@ class ProducerOutputStillParses(unittest.TestCase):
         return body.rstrip("\n") + P.footer(kind, body, "LANE3", case_fields=fields)
 
     def test_every_consumer_reads_a_real_new_format_post(self):
-        import re  # noqa: PLC0415
-        import check_lane3_ready as clr  # noqa: PLC0415
-        import eras  # noqa: PLC0415
-        import fetch_lane1_context  # noqa: PLC0415
-        import gate_ci  # noqa: PLC0415
-        import watch_lane_posts  # noqa: PLC0415
-        import _standing_grant  # noqa: PLC0415
+        import re
+        import check_lane3_ready as clr
+        import eras
+        import fetch_lane1_context
+        import gate_ci
+        import watch_lane_posts
+        import _standing_grant
         gate = self.posted("gate-result", GATE_PASS, "results=1:pass,2:pass")
         spec = self.posted("spec", SPEC_TC, "classes=1:ac,2:live")
         self.assertEqual(gate.rstrip().count("\n<!--"), 1, "the footer stays one physical line")
@@ -572,7 +572,7 @@ class ReportReadsTheStamp(unittest.TestCase):
 
     def test_a_lane_1_relay_never_reaches_the_report(self):
         # Epoch-1 finding 2: a relay by any --kind adds no gate.
-        import extract_threads  # noqa: PLC0415
+        import extract_threads
         gate = _footered(GATE_PASS, "gate-result", "results=1:pass,2:pass")
         relays = [_footered(GATE_PASS, kind, "results=1:pass,2:pass").replace(
             "posted-by=LANE3", "posted-by=LANE1") for kind in ("gate-result", "discussion")]
@@ -663,7 +663,7 @@ class StickyWicketE1Patch(Case):
     survivor, each at mechanism width."""
 
     def extract(self, comments):
-        import extract_threads  # noqa: PLC0415
+        import extract_threads
         get = lambda path: [comments] if "comments" in path else [[]]
         return extract_threads.issue_events("o/r", 5, get, account="a", org="o")
 
@@ -702,7 +702,7 @@ class StickyWicketE1Patch(Case):
         self.assertEqual(len(self.gates(events)), 1)
 
     def test_6_only_lane_3_posts_an_artifact(self):
-        import gate_ci  # noqa: PLC0415
+        import gate_ci
         for poster, expected in (("LANE1", None), ("LANE-unset", None), ("LANE3", "gate")):
             with self.subTest(poster):
                 self.assertEqual(gate_ci.lane3_artifact(GATE_FAIL, None, poster), expected)
@@ -712,7 +712,7 @@ class StickyWicketE1Patch(Case):
                                                    "body": relay}])), [])
 
     def test_8_a_deleted_spec_unpairs_its_gate_on_re_extraction(self):
-        import emit  # noqa: PLC0415
+        import emit
         spec = {"id": 10, "created_at": "2026-10-04T10:00:00Z", "body": _footered(SPEC_TC, "spec", "classes=1:ac,2:ac")}
         gate = {"id": 11, "created_at": "2026-10-04T11:00:00Z",
                 "body": _footered(GATE_FAIL, "gate-result", "results=1:pass,2:fail")}
@@ -726,7 +726,7 @@ class StickyWicketE1Patch(Case):
         self.assertEqual((report["buckets"]["measured"], report["buckets"]["unpaired"]), (0, 1))
 
     def test_post_verdict_an_edited_spec_and_a_same_second_re_extraction_both_take(self):
-        import eras  # noqa: PLC0415
+        import eras
         self.assertRegex(eras._now(), r"\.\d{6}Z$")
         gate = {"id": 11, "created_at": "2026-10-04T11:00:00Z",
                 "body": _footered(GATE_FAIL, "gate-result", "results=1:pass,2:fail")}

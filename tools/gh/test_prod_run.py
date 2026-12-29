@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import _prod_run as p  # noqa: E402
+import _prod_run as p
 
 SHA = "a" * 40
 FIELD = f"prod-run=issue:1867,sha:{SHA},script:scripts/1-1891-x.py,apply:false"

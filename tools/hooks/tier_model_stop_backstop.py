@@ -63,9 +63,9 @@ from pathlib import Path
 
 HOOKS_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(HOOKS_DIR))
-import model_tier_gate  # noqa: E402
-import session_model  # noqa: E402
-from shell_parse import command_segments, strict_segments, strip_invocation_prefix  # noqa: E402
+import model_tier_gate
+import session_model
+from shell_parse import command_segments, strict_segments, strip_invocation_prefix
 
 _MAX_TIER_READS = 6
 _READ_TIMEOUT_SECONDS = 3
@@ -608,7 +608,7 @@ def scan_turn(transcript_path: str, with_receipts: bool = False, drop_background
                                 call_records.setdefault(tool_use_id, entry)
                                 pending.append((len(calls), entry))
                                 calls.append((command, model, tool_use_id))
-            except Exception:  # noqa: BLE001 -- skip only this record
+            except Exception:  # skip only this record
                 continue
     except OSError:
         return ([], False, []) if with_receipts else ([], False)
@@ -626,7 +626,7 @@ def scan_turn(transcript_path: str, with_receipts: bool = False, drop_background
             if repl_model is not None:
                 command, _model, tool_use_id = calls[index]
                 calls[index] = (command, repl_model, tool_use_id)
-        except Exception:  # noqa: BLE001 -- skip only this record
+        except Exception:  # skip only this record
             continue
     for tool_use_id, records in script_results.items():
         # Script pairs only: every other id reads all its duplicate results'
@@ -644,7 +644,7 @@ def scan_turn(transcript_path: str, with_receipts: bool = False, drop_background
                 continue
             results[tool_use_id] = "\n".join(
                 _record_result_text(entry, block, call) for entry, block in reversed(records))
-        except Exception:  # noqa: BLE001 -- skip only this record
+        except Exception:  # skip only this record
             continue
     calls.reverse()
     kept = [call for call in calls if call[2] not in errored
@@ -688,7 +688,7 @@ def run(payload: dict, env: dict | None = None, lookup=None, fallback_model=None
         return _report(messages)
 
     if lookup is None:
-        from tier_model_trigger_check import NO_BOARD, _boards, lookup_tier  # noqa: PLC0415
+        from tier_model_trigger_check import NO_BOARD, _boards, lookup_tier
 
         boards = _boards()
 
@@ -730,7 +730,7 @@ def run(payload: dict, env: dict | None = None, lookup=None, fallback_model=None
                 continue
             try:
                 high = model_tier_gate.claude_model_is_high(model)
-            except Exception:  # noqa: BLE001 -- a failure reports, never hides
+            except Exception:  # a failure reports, never hides
                 high = False
             if not high:
                 low.append(model)
@@ -773,7 +773,7 @@ def main() -> None:
         if not isinstance(payload, dict):
             return
         result = run(payload)
-    except Exception as exc:  # noqa: BLE001 -- a report must never break a turn
+    except Exception as exc:  # a report must never break a turn
         print(f"tier_model_stop_backstop: internal error: {exc!r}", file=sys.stderr)
         return
     if result:

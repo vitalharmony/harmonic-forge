@@ -19,14 +19,14 @@ from tempfile import TemporaryDirectory
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import check_receipt as C  # noqa: E402
+import check_receipt as C
 
 SLUG = "vitalharmony__hrse"
 
 
 def git_repo(root: Path, origin: str | None = None) -> str:
     """A one-commit repo at `root`; its HEAD."""
-    run = lambda *a: subprocess.run(["git", *a], cwd=root, check=True, capture_output=True)  # noqa: E731
+    run = lambda *a: subprocess.run(["git", *a], cwd=root, check=True, capture_output=True)
     run("init", "-q")
     if origin:
         run("remote", "add", "origin", origin)

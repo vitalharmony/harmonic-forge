@@ -27,7 +27,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 
-from migration_main_table import main_outputs  # noqa: E402
+from migration_main_table import main_outputs
 
 OUT = HERE / "batch_main_178ba5f.json"
 
@@ -54,8 +54,8 @@ def _write(table: dict) -> None:
 
 
 def commands() -> list[str]:
-    import batch_auth  # noqa: PLC0415
-    import test_gh_argv_adapters_differential as differential  # noqa: PLC0415
+    import batch_auth
+    import test_gh_argv_adapters_differential as differential
     recorded = differential.recorded("test_batch_auth", [
         (batch_auth, "classify_issue_close"), (batch_auth, "classify_pr_merge")])
     found = [shlex.join(entry) for entry in recorded if isinstance(entry, list)]

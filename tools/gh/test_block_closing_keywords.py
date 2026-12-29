@@ -18,7 +18,7 @@ from unittest import mock
 
 HOOK_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(HOOK_DIR))
-import block_closing_keywords as bck  # noqa: E402
+import block_closing_keywords as bck
 
 
 def _run_hook(command: str) -> dict:

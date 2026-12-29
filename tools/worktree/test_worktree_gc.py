@@ -15,7 +15,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import worktree_gc as gc  # noqa: E402
+import worktree_gc as gc
 
 
 def git(cwd: Path, *args: str) -> None:

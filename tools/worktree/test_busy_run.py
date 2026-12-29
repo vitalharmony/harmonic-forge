@@ -24,7 +24,7 @@ HERE = Path(__file__).resolve().parent
 CHECKOUT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 
-import busy_lock  # noqa: E402
+import busy_lock
 
 TASKS = ("check", "local-check")
 REAL = ("tools/worktree/busy_lock.py", "tools/worktree/busy_stamp.py", "tools/hooks/check_receipt.py")

@@ -142,7 +142,7 @@ def state(path: Path | None = None, now: datetime | None = None) -> dict:
 def _batch_auth():
     if str(_HOOKS) not in sys.path:
         sys.path.insert(0, str(_HOOKS))
-    import batch_auth  # noqa: PLC0415
+    import batch_auth
     return batch_auth
 
 
@@ -154,7 +154,7 @@ def live_leases(now: datetime | None = None, batch_state: Path | None = None) ->
     try:
         batch_auth = _batch_auth()
         data = batch_auth._load(batch_state or batch_auth.STATE_PATH)
-    except Exception:  # noqa: BLE001
+    except Exception:
         return {}
     if not isinstance(data, dict):
         return {}
@@ -182,7 +182,7 @@ def live_lease_keys(now: datetime | None = None, batch_state: Path | None = None
 def issue_key(repo: str, issue: int) -> str | None:
     try:
         return _batch_auth().issue_key(repo, issue)
-    except Exception:  # noqa: BLE001
+    except Exception:
         return None
 
 

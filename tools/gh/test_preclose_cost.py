@@ -14,10 +14,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import test_preclose_check as base  # noqa: E402
+import test_preclose_check as base
 
 preclose = base.preclose
-import preclose_pass_report as report  # noqa: E402
+import preclose_pass_report as report
 
 
 class CostCase(base.ScratchRepo):
@@ -324,7 +324,7 @@ class StickyWicketPatch(CostCase):
 
 class ReportReadsOneMergedPassList(unittest.TestCase):
     def archive(self, root: Path, records: list[dict]) -> None:
-        import gzip  # noqa: PLC0415
+        import gzip
         folder = root / "o" / "preclose-receipts"
         folder.mkdir(parents=True)
         with gzip.open(folder / "2026-10.jsonl.gz", "wt", encoding="utf-8") as handle:

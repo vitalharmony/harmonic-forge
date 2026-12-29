@@ -25,7 +25,7 @@ from pathlib import Path
 
 _FORGE = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(_FORGE / "tools" / "registry"))
-import contracts  # noqa: E402
+import contracts
 
 
 #: A list bullet or number, surrounding whitespace and Markdown emphasis, stripped

@@ -27,10 +27,10 @@ from pathlib import Path
 
 HOOKS = Path(__file__).resolve().parent
 sys.path[:0] = [str(HOOKS), str(HOOKS.parent / "gh")]
-import batch_auth  # noqa: E402
-import batch_provenance  # noqa: E402
+import batch_auth
+import batch_provenance
 #: The one repo whose release this approves.
-from _lane3_env import FORGE_REPO as REPO  # noqa: E402
+from _lane3_env import FORGE_REPO as REPO
 
 FILE_NAME = "release-merge-grant.json"
 TTL_HOURS = 12

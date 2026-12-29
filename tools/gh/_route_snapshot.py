@@ -16,8 +16,8 @@ from pathlib import Path
 from typing import Iterable, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "routing"))
-import gates  # noqa: E402
-import route_store  # noqa: E402
+import gates
+import route_store
 
 _HEADING = re.compile(r"(?m)^###[ \t]+Affected Files[ \t]*$")
 _NEXT_HEADING = re.compile(r"(?m)^###?[ \t]")

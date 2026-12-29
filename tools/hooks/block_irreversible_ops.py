@@ -66,7 +66,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from shell_parse import strict_segments, strip_invocation_prefix  # noqa: E402
+from shell_parse import strict_segments, strip_invocation_prefix
 
 
 def _allow() -> None:

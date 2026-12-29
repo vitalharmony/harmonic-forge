@@ -33,7 +33,7 @@ from pathlib import Path
 
 HOOK = Path(__file__).resolve().parent / "block_irreversible_ops.py"
 sys.path.insert(0, str(HOOK.parent))
-import block_irreversible_ops as hook  # noqa: E402
+import block_irreversible_ops as hook
 
 
 def concerns(command: str) -> list[str]:

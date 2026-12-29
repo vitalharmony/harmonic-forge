@@ -10,8 +10,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import check_cgroup_delegation as delegation  # noqa: E402
-import orphan_reap as reap  # noqa: E402
+import check_cgroup_delegation as delegation
+import orphan_reap as reap
 
 UID = 1000
 HZ = 100

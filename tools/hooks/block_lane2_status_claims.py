@@ -36,7 +36,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from block_lane1_status_claims import command_segments, is_direct_transport  # noqa: E402
+from block_lane1_status_claims import command_segments, is_direct_transport
 
 
 def _is_issue_filing_command(segment: list[str]) -> bool:

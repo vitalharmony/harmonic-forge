@@ -68,7 +68,7 @@ def report(cwd: Optional[Path] = None, runner: Runner = subprocess.run) -> bool:
     except subprocess.TimeoutExpired:
         _say(f"timed out after {TIMEOUT_S}s; skipped")
         return False
-    except Exception as exc:  # noqa: BLE001 -- a report must never change a post's outcome
+    except Exception as exc:  # a report must never change a post's outcome
         _say(f"could not run ({type(exc).__name__}); skipped")
         return False
     output = ((result.stdout or "") + (result.stderr or "")).strip()

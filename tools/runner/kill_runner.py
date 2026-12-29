@@ -38,10 +38,10 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gh"))
-import _scratch  # noqa: E402
-from kill_check import run_command  # noqa: E402
+import _scratch
+from kill_check import run_command
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import sandbox  # noqa: E402
+import sandbox
 
 TIMEOUT_RC = 124
 

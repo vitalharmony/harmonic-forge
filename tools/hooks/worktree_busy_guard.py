@@ -30,7 +30,7 @@ _PATH_KEYS = ("file_path", "notebook_path")
 
 def _busy_lock():
     sys.path.insert(0, str(HERE.parent / "worktree"))
-    import busy_lock  # noqa: E402
+    import busy_lock
     return busy_lock
 
 
@@ -74,7 +74,7 @@ def main() -> int:
     try:
         payload = json.loads(sys.stdin.buffer.read().decode("utf-8"))
         reason = guard(payload) if isinstance(payload, dict) else None
-    except Exception as exc:  # noqa: BLE001 - fail OPEN: only the deny path may block
+    except Exception as exc:  # fail OPEN: only the deny path may block
         print(f"worktree busy guard: allowed, could not inspect this call "
               f"({type(exc).__name__}: {exc})", file=sys.stderr)
         return 0

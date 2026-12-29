@@ -52,9 +52,9 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "settings"))
 
-import instance  # noqa: E402
-import operator_queue  # noqa: E402
-from require_probed_operator_commands import turn_texts  # noqa: E402
+import instance
+import operator_queue
+from require_probed_operator_commands import turn_texts
 
 ISSUE = "harmonic-forge#1951"
 

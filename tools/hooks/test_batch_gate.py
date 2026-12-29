@@ -24,7 +24,7 @@ HOOK_DIR = Path(__file__).resolve().parent
 GATE = HOOK_DIR / "batch_gate.py"
 IRREVERSIBLE = HOOK_DIR / "block_irreversible_ops.py"
 sys.path.insert(0, str(HOOK_DIR))
-import batch_auth as ba  # noqa: E402
+import batch_auth as ba
 
 # F611/harmonic-forge#612: link_pr() requires a real TTY. This suite's own
 # process (a test runner) has none either, and every direct `ba.link_pr(...)`

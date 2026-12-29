@@ -20,7 +20,7 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import hook_forge_root  # noqa: E402
+import hook_forge_root
 
 LITERAL = 'Path.home() / "harmonic-forge"'
 
@@ -58,7 +58,7 @@ class Fixture(unittest.TestCase):
 
 class TC1AdvisoryHooks(Fixture):
     def test_compaction_marker_names_the_configured_root(self) -> None:
-        import compaction_marker  # noqa: PLC0415
+        import compaction_marker
         self.declare(str(self.forge))
         with mock.patch.dict(os.environ, self.env, clear=True):
             self.assertEqual(compaction_marker.forge_root(), str(self.forge))

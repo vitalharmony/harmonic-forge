@@ -122,9 +122,9 @@ def _belt_off() -> bool:
     reads as on, so a broken setting never switches this hook off."""
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "settings"))
-        import instance  # noqa: PLC0415
+        import instance
         return not instance.side_on("belt")
-    except Exception:  # noqa: BLE001
+    except Exception:
         return False
 
 

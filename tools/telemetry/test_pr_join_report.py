@@ -15,7 +15,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import pr_join_report as pjr  # noqa: E402
+import pr_join_report as pjr
 
 try:
     import duckdb  # noqa: F401
@@ -101,7 +101,7 @@ class JoinTests(Fixture):
         self.assertEqual(self.states()[6][0], "unresolved")
 
     def test_cross_reference_joins_only_within_24_hours_of_close(self) -> None:
-        xref = lambda pr, issue: ev("pr.link.observed", "2026-10-01T00:00:00Z", pr=pr, provenance="timeline",  # noqa: E731
+        xref = lambda pr, issue: ev("pr.link.observed", "2026-10-01T00:00:00Z", pr=pr, provenance="timeline",
                                     link_kind="cross-referenced", target_repo=REPO, target_issue=issue)
         self.write(merged(8, "2026-10-01T10:00:00Z") + [xref(8, 20), ev("issue.closed", "2026-10-02T09:00:00Z", issue=20)]
                    + merged(9, "2026-10-01T10:00:00Z") + [xref(9, 21), ev("issue.closed", "2026-10-03T11:00:00Z", issue=21)])

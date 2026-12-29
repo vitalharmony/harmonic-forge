@@ -175,7 +175,7 @@ def is_busy(root: str | os.PathLike) -> bool:
             return False
         record = read_sidecar(root)
         return record is not None and _shell_alive(record)
-    except Exception:  # noqa: BLE001 - anything unexpected reads not busy
+    except Exception:  # anything unexpected reads not busy
         return False
 
 
@@ -234,12 +234,12 @@ def begin(root: str, fd: str, pid: int) -> int:
         print(f"worktree-busy: {message}", file=sys.stderr)
     try:
         taken = _take(int(fd)) if fd else None
-    except Exception:  # noqa: BLE001 - an unusable fd is the fail-open path
+    except Exception:  # an unusable fd is the fail-open path
         taken = None
     if taken is False:
         try:
             message = held_message(root, pid)
-        except Exception as exc:  # noqa: BLE001 - still refuse
+        except Exception as exc:  # still refuse
             message = f"worktree-busy: the lock for {root} is held ({exc}). Refusing (R-0376)."
         print(message, file=sys.stderr)
         return 1
@@ -249,14 +249,14 @@ def begin(root: str, fd: str, pid: int) -> int:
         try:
             record_sidecar(root, subprocess.run(["git", "-C", root, "rev-parse", "HEAD"],
                                                 capture_output=True, text=True).stdout.strip(), pid)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             warn(f"sidecar not recorded: {exc}")
     nonce = ""
     try:
         import busy_stamp
         nonce = secrets.token_hex(8)
         busy_stamp.write_stamp(stamp_path(root), root, nonce)
-    except Exception as exc:  # noqa: BLE001 - unverifiable: no receipt, never a failure
+    except Exception as exc:  # unverifiable: no receipt, never a failure
         nonce = ""
         warn(f"no receipt: integrity stamp unavailable ({type(exc).__name__}: {exc})")
     print(f"nonce={shlex.quote(nonce)}")

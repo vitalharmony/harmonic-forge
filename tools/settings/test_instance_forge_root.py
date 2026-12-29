@@ -16,7 +16,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import instance  # noqa: E402
+import instance
 
 
 class _Config(unittest.TestCase):

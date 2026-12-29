@@ -32,7 +32,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "gh"))
-import imc_waiver  # noqa: E402  (time and atomic-write helpers, one copy)
+import imc_waiver  # (time and atomic-write helpers, one copy)
 
 #: `None` means `~/.claude/state/scan`, resolved at call time, so a test that
 #: patches this global or `HOME` never reaches the live store.
@@ -167,7 +167,7 @@ def live(repo: str, scope: str, session: str, now: datetime | None = None) -> di
                                                                   now or imc_waiver._now()):
             return grant
         return None
-    except Exception:  # noqa: BLE001 - a grant that cannot be read unlocks nothing
+    except Exception:  # a grant that cannot be read unlocks nothing
         return None
 
 
@@ -186,7 +186,7 @@ def live_for_repo(repo: str, session: str, now: datetime | None = None) -> bool:
                     and _live_grant(grant, session, moment):
                 return True
         return False
-    except Exception:  # noqa: BLE001
+    except Exception:
         return False
 
 
@@ -209,7 +209,7 @@ def live_scopes(repo: str, session: str, now: datetime | None = None) -> list[st
                     and path == grant_path(session, letter, grant["scope"]):
                 scopes.append(grant["scope"])
         return scopes
-    except Exception:  # noqa: BLE001
+    except Exception:
         return []
 
 

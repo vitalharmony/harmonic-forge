@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import block_gate_and_write_same_command as hook  # noqa: E402
+import block_gate_and_write_same_command as hook
 
 HOOK = Path(__file__).resolve().parent / "block_gate_and_write_same_command.py"
 
@@ -210,7 +210,7 @@ class Wire(unittest.TestCase):
         """Post-verdict survivor (D106): with no payload cwd, main never calls
         os.getcwd() for a command decide allows, so a deleted working directory
         cannot crash the hook into its onFailure block."""
-        import tempfile  # noqa: PLC0415
+        import tempfile
         gone = tempfile.mkdtemp()
         script = (f"import os, sys, subprocess; os.chdir({gone!r}); os.rmdir({gone!r}); "
                   f"sys.exit(subprocess.run([sys.executable, {str(HOOK)!r}], "
@@ -437,9 +437,9 @@ class MaskedGate1368(unittest.TestCase):
         """Pass-2 sticky-wicket PATCH: following the advice literally, for a denied
         command that cds first, runs the gate, keeps its exit code, writes the log
         named in the deny, and the named rm removes it."""
-        import os  # noqa: PLC0415
-        import re  # noqa: PLC0415
-        import tempfile  # noqa: PLC0415
+        import os
+        import re
+        import tempfile
         with tempfile.TemporaryDirectory() as root:
             os.mkdir(os.path.join(root, "sub"))
             reason = hook.decide("cd sub && pytest -q | tail -5", cwd=root)
@@ -1039,7 +1039,7 @@ class OneShotBudgetCalls1797(unittest.TestCase):
     def test_budget_detection_needs_no_script_arg_or_shell_unwrap(self):
         """No budget-detection path depends on `_script_arg` or a shell-unwrapping
         `strip_invocation_prefix`: with both disabled, every budget deny still holds."""
-        from unittest import mock  # noqa: PLC0415
+        from unittest import mock
         real = hook.shell_parse.strip_invocation_prefix
         cases = [f"bash -c -- '{self.XF}' | head",
                  f"bash -c '{self.XF}' | head",
@@ -1208,7 +1208,7 @@ class MergeKindThroughAdapters1622(unittest.TestCase):
     def test_an_unloadable_flag_table_holds_a_merge_after_a_gate(self):
         """Fail-closed (preclose pass 1, S1): a corrupt gh_flag_table.json raises a
         ValueError, which decide()'s parse-error catch must not turn into an allow."""
-        from unittest import mock  # noqa: PLC0415
+        from unittest import mock
 
         def corrupt():
             raise json.JSONDecodeError("conflict markers", "<<<<<<<", 0)

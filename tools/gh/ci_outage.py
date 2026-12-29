@@ -27,9 +27,9 @@ HERE = Path(__file__).resolve().parent
 for _path in (HERE, HERE.parent / "hooks"):
     if str(_path) not in sys.path:
         sys.path.insert(0, str(_path))
-import check_receipt  # noqa: E402
-import force_grant  # noqa: E402
-import imc_waiver  # noqa: E402
+import check_receipt
+import force_grant
+import imc_waiver
 
 MODE = "ci-outage"
 CHECK_NAME = "ci-outage-grant"
@@ -117,7 +117,7 @@ def reserve(repo: str, issue: int, sha: str, checks: list[str], fail) -> dict | 
     grant = release["grant"]
     try:
         spent = force_grant.consume(grant["key"], grant["granted_at"], sha, mode=MODE)
-    except Exception as exc:  # noqa: BLE001 - a GrantRefused or a store error
+    except Exception as exc:  # a GrantRefused or a store error
         fail(f"the ci-outage grant for {grant['key']} could not be consumed ({exc}); nothing was "
              f"posted. The operator types {force_line(grant['key'], sha)}")
     return {**release, "grant": spent, "repo": repo, "issue": issue, "sha": sha}

@@ -22,7 +22,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import emit  # noqa: E402
+import emit
 
 INSTALL_HINT = "pip install --user duckdb==1.5.6"
 VIEW = HERE / "views" / "t2_pr_issue_join.sql"

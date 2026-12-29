@@ -19,9 +19,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import watch_lane_posts as wlp  # noqa: E402
+import watch_lane_posts as wlp
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lane"))
-import belt_heartbeat  # noqa: E402,F401
+import belt_heartbeat
 
 REPO = "vitalharmony/harmonic-forge"
 LEFT = f"{REPO}#12 left-queue-for-l2"

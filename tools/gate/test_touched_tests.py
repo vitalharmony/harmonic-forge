@@ -19,8 +19,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "hooks"))
-import check_receipt  # noqa: E402
-import touched_tests as T  # noqa: E402
+import check_receipt
+import touched_tests as T
 
 #: Stands in for tools/run_tests.py: the names the script replaces, and a main() that uses them.
 RUNNER = '''

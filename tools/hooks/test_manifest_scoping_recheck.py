@@ -17,9 +17,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "onboard")]
 
-import manifest  # noqa: E402
-from manifest_protocol import ManifestError  # noqa: E402
-from test_manifest_scoping import ADOPTER, probe  # noqa: E402
+import manifest
+from manifest_protocol import ManifestError
+from test_manifest_scoping import ADOPTER, probe
 
 #: Makes Z (acme/app) registered but no longer home: owner `acme`, account `bob`.
 DEMOTE = ("mpath = Path(os.environ['FORGE_PROJECTS_MANIFEST'])\n"

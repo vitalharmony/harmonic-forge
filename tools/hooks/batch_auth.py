@@ -169,11 +169,11 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from hook_identity import slot_env as _slot_env  # noqa: E402
+from hook_identity import slot_env as _slot_env
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from shell_parse import PLAIN, command_segments, strict_segments, strip_invocation_prefix  # noqa: E402
-import gh_argv_adapters as A  # noqa: E402
+from shell_parse import PLAIN, command_segments, strict_segments, strip_invocation_prefix
+import gh_argv_adapters as A
 
 STATE_PATH = Path.home() / ".claude" / "state" / "batch-authorized.json"
 #: BATCH exists for UNATTENDED batches, and the default was 2.0 -- a
@@ -285,13 +285,13 @@ REPO_PREFIXES_ERROR: str | None = None
 
 
 def _repo_prefixes(account: str | None = None) -> dict[str, str]:
-    global REPO_PREFIXES_ERROR  # noqa: PLW0603 — the reason a BATCH refusal names
+    global REPO_PREFIXES_ERROR  # the reason a BATCH refusal names
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "onboard"))
-        import manifest as _manifest  # noqa: PLC0415 — optional, see below
+        import manifest as _manifest  # optional, see below
         return {p.repo: p.prefix for p in _manifest.load()
                 if p.repo and (account is None or (p.account or account) == account)}
-    except Exception as exc:  # noqa: BLE001 — fail closed: no repo is a BATCH key
+    except Exception as exc:  # fail closed: no repo is a BATCH key
         REPO_PREFIXES_ERROR = f"{type(exc).__name__}: {exc}"
         return {}
 
@@ -462,7 +462,7 @@ def _archive_pruned(entries: list[dict]) -> int:
         telemetry = str(Path(__file__).resolve().parent.parent / "telemetry")
         if telemetry not in sys.path:
             sys.path.insert(0, telemetry)
-        import archive  # noqa: PLC0415
+        import archive
     except Exception:
         return 0
     return archive.archive_by_origin(
@@ -674,7 +674,7 @@ def closed_keys(command: str, cwd: str | None = None,
             if not resolved:
                 resolved.append(cwd_repo(cwd, runner))
             repo = resolved[0]
-        import manifest_scope  # noqa: PLC0415 — tools/onboard, on the path _repo_prefixes set
+        import manifest_scope  # tools/onboard, on the path _repo_prefixes set
         if not repo or not number or manifest_scope.home_project(repo) is None:
             continue
         key = issue_key(repo, number)
@@ -970,7 +970,7 @@ def _gh_reading(tokens: list[str], raw: str | None = None) -> tuple[list[str], "
         return None
     try:
         return tokens, A.classify_argv(tokens[1:], {}, raw)
-    except Exception as exc:  # noqa: BLE001 - any parser fault is undecided
+    except Exception as exc:  # any parser fault is undecided
         return tokens, A.Result(A.UNPARSEABLE, reason=f"unparseable gh call: {type(exc).__name__}")
 
 
@@ -1283,7 +1283,7 @@ def merge_ci_state(repo: str, number: int, run=None) -> tuple[str, str, str | No
     gh_tools = str(Path(__file__).resolve().parent.parent / "gh")
     if gh_tools not in sys.path:
         sys.path.insert(0, gh_tools)
-    import gate_ci  # noqa: PLC0415
+    import gate_ci
     run = run or _ci_runner(repo, _HOOK_T0 + CI_READ_BUDGET_S)
     code, out = run(["gh", "api", f"repos/{repo}/pulls/{number}", "--jq", ".head.sha"])
     sha = (out or "").strip()
@@ -1307,9 +1307,9 @@ def _local_time(value: object) -> str:
         settings = str(Path(__file__).resolve().parent.parent / "settings")
         if settings not in sys.path:
             sys.path.insert(0, settings)
-        import instance  # noqa: PLC0415
+        import instance
         return instance.local_time(value)
-    except Exception:  # noqa: BLE001
+    except Exception:
         return str(value)
 
 
@@ -1324,8 +1324,8 @@ def _deploy_target() -> tuple[str, Path] | None:
         for sub in ("settings", "onboard"):
             if str(tools / sub) not in sys.path:
                 sys.path.insert(0, str(tools / sub))
-        import instance  # noqa: PLC0415
-        import manifest as _manifest  # noqa: PLC0415
+        import instance
+        import manifest as _manifest
         root = instance.forge_root()
         if root is None:
             return None
@@ -1333,7 +1333,7 @@ def _deploy_target() -> tuple[str, Path] | None:
             if project.repo and project.checkout \
                     and project.checkout.resolve() == root.resolve():
                 return project.repo.lower(), root
-    except Exception:  # noqa: BLE001 - unreadable config asks
+    except Exception:  # unreadable config asks
         return None
     return None
 
@@ -1401,8 +1401,8 @@ def _imc_close_verified(repo: str, number: int, state: dict) -> bool:
         gh_tools = str(Path(__file__).resolve().parent.parent / "gh")
         if gh_tools not in sys.path:
             sys.path.insert(0, gh_tools)
-        import gate_ci  # noqa: PLC0415
-        import imc_waiver  # noqa: PLC0415
+        import gate_ci
+        import imc_waiver
         # a
         if not imc_waiver.waiver_satisfied(imc_waiver.waiver_receipt(repo, number)):
             return False
@@ -1467,7 +1467,7 @@ def _imc_close_verified(repo: str, number: int, state: dict) -> bool:
         if code != 0:
             return False
         # A merge-grant record that a belt tick posts after the close comment is not news.
-        import merge_grant  # noqa: PLC0415
+        import merge_grant
         trusted = [c for c in (json.loads(line) for line in out.splitlines() if line.strip())
                    if c.get("association") in _TRUSTED_ASSOCIATIONS
                    and not merge_grant.is_record(c.get("body"))]
@@ -1666,11 +1666,11 @@ def _release_cover(tokens: list[str], state_path: Path | None):
     """harmonic-forge#2150: the operator's `/release X.Y` approval, when it covers this
     merge, else None. Any failure is None, so today's BATCH path decides."""
     try:
-        import release_grant  # noqa: PLC0415 - it imports this module
+        import release_grant  # it imports this module
         found = release_grant.match(*classify_pr_merge(tokens), _HOOK_T0 + CI_READ_BUDGET_S,
                                     state_path)
         return found if found.state == release_grant.COVERED else None
-    except Exception:  # noqa: BLE001
+    except Exception:
         return None
 
 

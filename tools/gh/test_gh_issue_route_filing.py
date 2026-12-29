@@ -17,11 +17,11 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "routing"))
 sys.path.insert(0, str(HERE.parent / "telemetry"))
-import create_path_field  # noqa: E402
-import emit  # noqa: E402
-import gh_issue  # noqa: E402
-import route_store  # noqa: E402
-import scope  # noqa: E402
+import create_path_field
+import emit
+import gh_issue
+import route_store
+import scope
 
 FORGE = "vitalharmony/harmonic-forge"
 HRSE = "vitalharmony/hrse"

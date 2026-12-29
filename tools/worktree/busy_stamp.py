@@ -104,7 +104,7 @@ def end(path: Path, root: str, head: str, nonce: str) -> int:
         return 3
     try:
         why = changed(path, root, head, nonce)
-    except Exception as exc:  # noqa: BLE001 - a nonce means a stamp was written
+    except Exception as exc:  # a nonce means a stamp was written
         why = f"the integrity step could not run ({type(exc).__name__}: {exc})"
     if why:
         print(f"worktree-busy: {os.path.realpath(root)} changed during check (R-0376); "

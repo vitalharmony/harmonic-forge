@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import session_model  # noqa: E402
+import session_model
 
 
 def eligible(env) -> bool:

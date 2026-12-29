@@ -29,28 +29,28 @@ HOOK_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(HOOK_DIR))
 sys.path.insert(0, str(HOOK_DIR.parent / "gh"))
 
-import shell_parse  # noqa: E402
-import afk_defer  # noqa: E402
-import afk_toggle  # noqa: E402
-import batch_auth  # noqa: E402
-import block_data_migration_close  # noqa: E402
-import block_inline_prose  # noqa: E402
-import block_irreversible_ops  # noqa: E402
-import block_lane1_status_claims  # noqa: E402
-import block_missing_preclose_inspection as preclose  # noqa: E402
-import block_raw_board_scan  # noqa: E402
-import block_route_tightened_merge as route  # noqa: E402
-import block_undetermined_phase_close  # noqa: E402
-import block_unbounded_poll  # noqa: E402
-import deny_advisory_subagent_gh_writes  # noqa: E402
-import deny_lane3_ae_self_post  # noqa: E402
-import enforce_belt_arming  # noqa: E402
-import gate_codex_tool  # noqa: E402
-import guard_gh_rest_budget  # noqa: E402
-import lane3_cloud_cli_policy  # noqa: E402
-import require_ci_plan  # noqa: E402
-import tier_model_stop_backstop  # noqa: E402
-from test_shell_parse import STRICT_TABLE  # noqa: E402
+import shell_parse
+import afk_defer
+import afk_toggle
+import batch_auth
+import block_data_migration_close
+import block_inline_prose
+import block_irreversible_ops
+import block_lane1_status_claims
+import block_missing_preclose_inspection as preclose
+import block_raw_board_scan
+import block_route_tightened_merge as route
+import block_undetermined_phase_close
+import block_unbounded_poll
+import deny_advisory_subagent_gh_writes
+import deny_lane3_ae_self_post
+import enforce_belt_arming
+import gate_codex_tool
+import guard_gh_rest_budget
+import lane3_cloud_cli_policy
+import require_ci_plan
+import tier_model_stop_backstop
+from test_shell_parse import STRICT_TABLE
 
 RANK = {"allow": 0, "ask": 1, "deny": 2}
 HEAD = "f" * 40
@@ -409,7 +409,7 @@ class Differential(unittest.TestCase):
 
     def test_hidden_bound_merge_head_is_read(self):
         """S2: merge_head_commits' own strict reading, alone, binds the head."""
-        site = lambda c: preclose.merge_head_commits(c, "6")  # noqa: E731
+        site = lambda c: preclose.merge_head_commits(c, "6")
         self.assertEqual(self.both(site, HIDDEN_BOUND_MERGE), ([HEAD], [None]))
 
     def test_unreadable_nested_payload_keeps_the_gated_target(self):

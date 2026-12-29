@@ -14,9 +14,9 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import blind_repeat as R  # noqa: E402
-import block_blind_repeat  # noqa: E402
-import record_failed_command  # noqa: E402
+import blind_repeat as R
+import block_blind_repeat
+import record_failed_command
 
 SESSION = "test-session-1216"
 

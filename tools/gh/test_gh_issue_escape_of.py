@@ -17,8 +17,8 @@ from unittest.mock import patch
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "telemetry"))
-import emit  # noqa: E402
-import gh_issue  # noqa: E402
+import emit
+import gh_issue
 
 FORGE = "vitalharmony/harmonic-forge"
 URL = f"https://github.com/{FORGE}/issues/77"

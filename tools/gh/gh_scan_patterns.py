@@ -357,7 +357,7 @@ def _probe_env() -> dict[str, str] | None:
     the budget probe."""
     env = dict(os.environ)
     try:
-        from projects_token import NoLaneToken, withhold_projects_token  # noqa: PLC0415
+        from projects_token import NoLaneToken, withhold_projects_token
     except ImportError:
         # Fail closed (preclose pass 1; harmonic-forge#1466): without the
         # helper the probe cannot pin a lane token, so in a lane it does not

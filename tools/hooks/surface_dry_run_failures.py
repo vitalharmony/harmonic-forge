@@ -57,12 +57,12 @@ def main(stdin=sys.stdin) -> int:
             "hookEventName": "UserPromptSubmit",
             "additionalContext": "\n".join(_line(data) for _, data in entries)}}))
         sys.stdout.flush()
-    except Exception:  # noqa: BLE001 - fail open, never block a prompt
+    except Exception:  # fail open, never block a prompt
         return 0
     for path, _ in entries:
         try:
             drf.consume(path)
-        except Exception:  # noqa: BLE001 - an unconsumed entry shows again next prompt
+        except Exception:  # an unconsumed entry shows again next prompt
             pass
     return 0
 

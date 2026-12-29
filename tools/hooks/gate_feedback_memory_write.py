@@ -44,9 +44,9 @@ from pathlib import Path
 _HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(_HERE.parent / "memory"))
 
-import memory_lint  # noqa: E402
-import memory_promotion  # noqa: E402
-from capture_failure import PRECHECK_RULES  # noqa: E402
+import memory_lint
+import memory_promotion
+from capture_failure import PRECHECK_RULES
 
 TOOLS = {"Write", "Edit", "MultiEdit"}
 _RULE_ID = re.compile(r"\bR-\d{4}\b")
@@ -218,9 +218,9 @@ def _learning_off() -> bool:
     reads as on, so a broken setting never switches this hook off."""
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "settings"))
-        import instance  # noqa: PLC0415
+        import instance
         return not instance.side_on("learning")
-    except Exception:  # noqa: BLE001
+    except Exception:
         return False
 
 
@@ -235,7 +235,7 @@ def main() -> int:
             return 0
         message = decide(tool, payload.get("tool_input") or {},
                          memory_lint.resolve_store(), rule_ids())
-    except Exception:  # noqa: BLE001 -- never block an unrelated write on a hook fault
+    except Exception:  # never block an unrelated write on a hook fault
         return 0
     if message:
         print(json.dumps({"hookSpecificOutput": {

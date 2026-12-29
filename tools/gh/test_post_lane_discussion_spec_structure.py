@@ -11,7 +11,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import post_lane_discussion as m  # noqa: E402
+import post_lane_discussion as m
 
 FIXTURES = HERE / "fixtures" / "spec_structure"
 REAL_SPECS = sorted(FIXTURES.glob("hrse_spec_*.md"))

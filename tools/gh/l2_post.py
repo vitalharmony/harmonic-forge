@@ -28,17 +28,17 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "onboard"))
-from manifest_identity import apply_project_identity  # noqa: E402
+from manifest_identity import apply_project_identity
 
 sys.path.insert(0, str(Path(__file__).parent))
-from receipt_runner import clear_lock, is_locked, lock_path, strip_ansi, write_receipt  # noqa: E402
-import candidate_store  # noqa: E402
-import gh_copy  # noqa: E402  (harmonic-forge#2167: never raises)
-import orphan_report  # noqa: E402  (hrse#2218: report-only, never changes a post)
-import _caller_path  # noqa: E402
+from receipt_runner import clear_lock, is_locked, lock_path, strip_ansi, write_receipt
+import candidate_store
+import gh_copy  # (harmonic-forge#2167: never raises)
+import orphan_report  # (hrse#2218: report-only, never changes a post)
+import _caller_path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "hooks"))
-import tasklist_owed  # noqa: E402  (harmonic-forge#1126: never raises)
-import afk_toggle  # noqa: E402  (harmonic-forge#1398: record_lane_action never raises)
+import tasklist_owed  # (harmonic-forge#1126: never raises)
+import afk_toggle  # (harmonic-forge#1398: record_lane_action never raises)
 
 
 def _sha(text: str) -> str:
@@ -93,7 +93,7 @@ def _labeled_tooling_exception(repo: str, issue: int) -> bool:
             return False
         labels = json.loads(result.stdout or "{}").get("labels") or []
         return any(str(label.get("name")) == "tooling-exception" for label in labels)
-    except Exception:  # noqa: BLE001 — fail toward the hold
+    except Exception:  # fail toward the hold
         return False
 
 
@@ -278,7 +278,7 @@ def posting_head(worktree: str | None, repo: str) -> str | None:
     a missing head only means the footer omits the field, and the post still goes."""
     where = worktree or os.getcwd()
     try:
-        import lane_comment_grammar  # noqa: PLC0415  (only a completion needs it)
+        import lane_comment_grammar  # (only a completion needs it)
         origin = lane_comment_grammar._worktree_repo(where)
         if origin is None or origin.lower() != repo.lower():
             print(f"l2-post: worktree {where} is not a checkout of {repo} (origin "
@@ -286,7 +286,7 @@ def posting_head(worktree: str | None, repo: str) -> str | None:
                   file=sys.stderr)
             return None
         head = lane_comment_grammar._run_git(where, "rev-parse", "--verify", "HEAD^{commit}")
-    except Exception as exc:  # noqa: BLE001 - the post must never fail on this
+    except Exception as exc:  # the post must never fail on this
         print(f"l2-post: could not read HEAD in {where} ({type(exc).__name__}); "
               "the completion carries no head= field", file=sys.stderr)
         return None
@@ -408,10 +408,10 @@ def _record_attrib(repo: str, issue: int, kind: str, lane: str, comment_url=None
     evidence (AC10). Never fails the post."""
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "telemetry"))
-        import attrib  # noqa: E402
+        import attrib
         attrib.append(os.environ.get("CLAUDE_CODE_SESSION_ID"), f"{repo}#{issue}", lane, None,
                       f"post:{kind}", comment_url=comment_url)
-    except BaseException:  # noqa: BLE001
+    except BaseException:
         pass
 
 

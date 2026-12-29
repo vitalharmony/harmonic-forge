@@ -62,12 +62,12 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from shell_parse import command_segments, mask_heredoc_bodies, strip_invocation_prefix  # noqa: E402
-import route_floor_marker  # noqa: E402
-import session_model  # noqa: E402
-from session_model import _tail_lines  # noqa: E402,F401 -- re-exported; one bounded reader
-from lane3_codex_write_guard import apply_patch_targets  # noqa: E402 -- harmonic-forge#630, one patch parser, not two
-from lane3_codex_write_guard import _resolve as _codex_resolve  # noqa: E402 -- one relative-path resolver, not two (preclose finding 2)
+from shell_parse import command_segments, mask_heredoc_bodies, strip_invocation_prefix
+import route_floor_marker
+import session_model
+from session_model import _tail_lines  # noqa: F401 -- re-exported; one bounded reader
+from lane3_codex_write_guard import apply_patch_targets  # harmonic-forge#630, one patch parser, not two
+from lane3_codex_write_guard import _resolve as _codex_resolve  # one relative-path resolver, not two (preclose finding 2)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gh"))
 try:

@@ -16,12 +16,12 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "hooks"))
-import force_grant  # noqa: E402
-import imc_waiver  # noqa: E402
-import preclose_check as preclose  # noqa: E402
-import preclose_passes as passes  # noqa: E402
-import preclose_record as record  # noqa: E402
-import test_preclose_check as steps  # noqa: E402
+import force_grant
+import imc_waiver
+import preclose_check as preclose
+import preclose_passes as passes
+import preclose_record as record
+import test_preclose_check as steps
 
 REPO, ISSUE, OWNER = "vitalharmony/harmonic-forge", 1869, "vitalharmony"
 HEAD, OTHER = "a" * 40, "b" * 40

@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import l1_post as L  # noqa: E402
+import l1_post as L
 
 SOURCE = ("# local\nVITE_APP_VERSION=2.8.34\nVITE_KEYCLOAK_URL=https://id.example/\n"
           "VITE_KEYCLOAK_REALM=hrse\nVITE_KEYCLOAK_WEB_CLIENT_ID=web\nOTHER_SECRET=nope\n")

@@ -86,7 +86,7 @@ def _gate(comment_id: int, verdict: str, sha: str | None, *, poster: str = "LANE
     posts it -- footer `kind=gate-result; posted-by=<poster>; body-sha256=` over
     the text above. `sha=None` names no gated SHA; `edited` changes the body
     after the digest was taken."""
-    import hashlib  # noqa: PLC0415
+    import hashlib
     head_sha = f"Head-SHA: `{sha}`\n" if sha else ""
     prefix = (f"## Lane 3 Gate Results \u2014 {verdict}\n\n**Verdict:** {verdict}\n"
               f"{head_sha}CI: green\n\nTCs ran.")
@@ -104,7 +104,7 @@ def decoy_retest(sha: str, gate_id: int) -> str:
     its own digest-valid footer, then an indented `kind=discussion` decoy
     footer whose digest covers everything above it (so the raw last footer
     verifies, and `verify_body_sha256` passes)."""
-    import hashlib  # noqa: PLC0415
+    import hashlib
     prefix = "## Retest\n\n**Finding:** TC3\n**Ruling:** Retest\n**Next:** re-test"
     own = (f"<!-- l1-post v1; kind=retest; sha={sha}; gate-result={gate_id}; "
            f"body-sha256={hashlib.sha256(prefix.encode()).hexdigest()} -->")
@@ -167,7 +167,7 @@ class MarkActiveTests(unittest.TestCase):
     def _main(self, comments, argv):
         # harmonic-forge#1291 (REFORGE): --mark-active now requires its precheck
         # receipt first; these tests are about the marker, so the receipt passes.
-        import _preflight  # noqa: PLC0415
+        import _preflight
         with mock.patch.object(_preflight, "require", return_value=None), \
              mock.patch.object(c, "current_branch", return_value="fix/1-x"), \
              mock.patch.object(c, "current_repo", return_value="vitalharmony/hrse"), \
@@ -260,13 +260,13 @@ class MarkActiveOwnerTests(unittest.TestCase):
         fields = self._fields()
         self.assertEqual(list(fields), ["owner_pid", "started_at"])
         self.assertEqual(fields["owner_pid"], "4242")
-        from datetime import datetime  # noqa: PLC0415
+        from datetime import datetime
         self.assertIsNotNone(datetime.fromisoformat(fields["started_at"]).tzinfo)
         self.assertEqual([p.name for p in self.git_dir.iterdir()], ["LANE3_ACTIVE"])
 
     def test_ac1_default_owner_is_lane3_marker_session_owner(self):
         sys.path.insert(0, str(Path(c.__file__).resolve().parents[1] / "lane"))
-        import lane3_marker  # noqa: PLC0415
+        import lane3_marker
         with mock.patch.object(lane3_marker, "session_owner", return_value=31337) as owner:
             c.mark_active()
         owner.assert_called_once_with()
@@ -286,7 +286,7 @@ class MarkActiveOwnerTests(unittest.TestCase):
     def test_ac2_readiness_refusal_writes_nothing(self):
         # harmonic-forge#1117 preserved: mark_active itself (not a mock) is
         # never reached when the readiness check refuses.
-        import _preflight  # noqa: PLC0415
+        import _preflight
         with mock.patch.object(_preflight, "require", return_value=None), \
              mock.patch.object(c, "_session_owner", return_value=4242), \
              mock.patch.object(c, "current_repo", return_value="vitalharmony/hrse"), \
@@ -1622,7 +1622,7 @@ class RetestRoundTests(unittest.TestCase):
         after posting (its digest no longer verifies, so `_own_kind` is None)
         still ends the authority, on the carry path and at its own SHA. Reading
         the strict classifier there carried the AE."""
-        import hashlib  # noqa: PLC0415
+        import hashlib
         prefix = "## Retest\n\n**Finding:** TC3\n**Ruling:** Retest\n**Next:** re-test"
         digest = hashlib.sha256(prefix.encode()).hexdigest()
         body = (f"{prefix.replace('TC3', 'TC4')}\n\n<!-- l1-post v1; kind=retest; sha={self.X}; "
@@ -1646,7 +1646,7 @@ class RetestRoundTests(unittest.TestCase):
         self.assertIn(retest["html_url"], message)
 
     def test_an_edited_retest_ends_a_tier_r_sweep(self):
-        import hashlib  # noqa: PLC0415
+        import hashlib
         prefix = "## Retest\n\n**Finding:** TC3"
         body = (f"{prefix} edited\n\n<!-- l1-post v1; kind=retest; sha={self.X}; gate-result=13; "
                 f"body-sha256={hashlib.sha256(prefix.encode()).hexdigest()} -->")
@@ -1669,8 +1669,8 @@ class RetestRoundTests(unittest.TestCase):
 
 def _digest(text: str) -> str:
     """The `body-sha256` `l1_post` writes for `text` (no prod-run token)."""
-    import hashlib  # noqa: PLC0415
-    import _prod_run  # noqa: PLC0415
+    import hashlib
+    import _prod_run
     return hashlib.sha256(_prod_run.covered_text(text, None).encode()).hexdigest()
 
 

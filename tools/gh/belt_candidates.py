@@ -96,11 +96,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 #: real store" is one literal for both stores.
 #: The store helpers and the #865 guard are imported too, so both stores share
 #: one definition of each (harmonic-forge#1574).
-from deferral_store import (  # noqa: E402
+from deferral_store import (
     REAL_CANDIDATES_DIR, TESTING_ENV as TESTING_ENV, _candidate_path, _refused,  # re-exported
     _refuses_real_store, _replace, _store_lock,
 )
-import candidate_store  # noqa: E402
+import candidate_store
 #: Kept while importable: HRSE2's conftest patches it (`raising=True`). The
 #: readers read `candidate_store.DEFAULT_CANDIDATES_DIR` at call time instead.
 DEFAULT_CANDIDATES_DIR = REAL_CANDIDATES_DIR
@@ -277,7 +277,7 @@ def _archive_candidate(path: Path, entry: dict) -> int:
         telemetry = str(Path(__file__).resolve().parent.parent / "telemetry")
         if telemetry not in sys.path:
             sys.path.insert(0, telemetry)
-        import archive  # noqa: PLC0415
+        import archive
         return archive.archive("belt-candidates", [{"path": path.name, **entry}],
                                origin=archive.origin_for_repo(entry.get("repo")))
     except Exception:

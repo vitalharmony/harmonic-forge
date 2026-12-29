@@ -15,8 +15,8 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import l1_post as L  # noqa: E402
-import check_lane3_ready as _lane3  # noqa: E402
+import l1_post as L
+import check_lane3_ready as _lane3
 
 REPO, ISSUE = "vitalharmony/harmonic-forge", 1115
 SHA_A, SHA_B = "a" * 40, "b" * 40
@@ -458,7 +458,7 @@ class ReceiptDigestFieldTests(Harness):
 
     def test_a_non_rework_digest_has_no_rework_field(self):
         """harmonic-forge#1247 AC4: every other kind's digest is unchanged."""
-        import argparse  # noqa: PLC0415
+        import argparse
         seen: dict = {}
         with mock.patch.object(L.json, "dumps", side_effect=lambda fields, **k: seen.update(fields) or "{}"):
             L._post_digest(argparse.Namespace(kind="ready-for-l3", **{k: None for k in (
@@ -469,7 +469,7 @@ class ReceiptDigestFieldTests(Harness):
 
     def test_the_rows_cover_every_digest_input(self):
         """A field added to `_post_digest` needs a row here."""
-        import argparse  # noqa: PLC0415
+        import argparse
         seen: dict = {}
         with mock.patch.object(L.json, "dumps", side_effect=lambda fields, **k: seen.update(fields) or "{}"):
             # kind=rework, so the rework-only field (harmonic-forge#1247) is seen too.

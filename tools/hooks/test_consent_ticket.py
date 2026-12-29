@@ -13,7 +13,7 @@ from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import consent_ticket as ct  # noqa: E402
+import consent_ticket as ct
 
 SESSION = "11111111-2222-3333-4444-555555555555"
 REPO = "vitalharmony/hrse"
@@ -29,7 +29,7 @@ def _home_project(repo, manifest=None):
 def _hermetic(case):
     """Patch manifest_scope.home_project for one test case's duration."""
     sys.path.insert(0, str(HERE.parent / "onboard"))
-    import manifest_scope  # noqa: PLC0415
+    import manifest_scope
     patcher = mock.patch.object(manifest_scope, "home_project", _home_project)
     patcher.start()
     case.addCleanup(patcher.stop)

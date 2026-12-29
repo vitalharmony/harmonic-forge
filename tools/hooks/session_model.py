@@ -184,7 +184,7 @@ def subagent_model(transcript_path: str | None, session_id: str | None,
             if (isinstance(model, str) and model and model != "<synthetic>"
                     and message.get("role") == "assistant"):
                 return model
-    except Exception:  # noqa: BLE001 -- a model read must never crash a hook
+    except Exception:  # a model read must never crash a hook
         return None
     return None
 
@@ -370,7 +370,7 @@ def current_model(transcript_path: str | None, cwd: str | None,
                 or recorded_model(session_id, record_dir)
                 or launch_model()
                 or settings_model(cwd or "", home))
-    except Exception:  # noqa: BLE001 -- a model read must never crash a hook
+    except Exception:  # a model read must never crash a hook
         return None
 
 

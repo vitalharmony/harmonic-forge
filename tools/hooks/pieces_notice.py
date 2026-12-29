@@ -92,7 +92,7 @@ def main() -> int:
         if line:
             print(json.dumps({"systemMessage": line, "hookSpecificOutput": {
                 "hookEventName": "SessionStart", "additionalContext": line}}))
-    except Exception as exc:  # noqa: BLE001 - a notice never fails a session start
+    except Exception as exc:  # a notice never fails a session start
         print(f"pieces_notice: {type(exc).__name__}: {exc}: nothing checked", file=sys.stderr)
     return 0
 

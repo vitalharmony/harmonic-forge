@@ -9,7 +9,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import hardcode_scan as hc  # noqa: E402
+import hardcode_scan as hc
 
 MANIFEST = '''[[project]]
 name = "widgetco"

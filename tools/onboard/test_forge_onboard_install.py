@@ -26,13 +26,13 @@ from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import forge_onboard_install as foi  # noqa: E402
-import worktree_table as wt  # noqa: E402
+import forge_onboard_install as foi
+import worktree_table as wt
 
 FO = HERE / "forge_onboard.py"
 LANE_DIR = HERE.parent / "lane"
 sys.path.insert(0, str(LANE_DIR))
-import check_installed_lane_sources as checker  # noqa: E402
+import check_installed_lane_sources as checker
 
 
 def by_path(records) -> dict:
@@ -281,7 +281,7 @@ _LAUNCHER_TARGET = ('root="$(git -C "$1" rev-parse --show-toplevel)"; parent="$(
 
 
 class _Unauthorized(http.server.BaseHTTPRequestHandler):
-    def do_GET(self):  # noqa: N802
+    def do_GET(self):
         self.send_response(401)
         self.send_header("WWW-Authenticate", 'Basic realm="t"')
         self.send_header("Content-Length", "0")

@@ -43,7 +43,7 @@ ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "tools" / "rules"))
 sys.path.insert(0, str(HERE))
-import hardcode_scan  # noqa: E402
+import hardcode_scan
 
 #: Core modules that must import with every operator path blocked.
 MODULES: tuple[str, ...] = (

@@ -14,7 +14,7 @@ from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import adopter_test as at  # noqa: E402
+import adopter_test as at
 
 ROOT = HERE.parents[1]
 DENIER = "block_lane2_status_claims.py"

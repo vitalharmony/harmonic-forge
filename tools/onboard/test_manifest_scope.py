@@ -17,10 +17,10 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import manifest  # noqa: E402
-import manifest_scope as ms  # noqa: E402
-from manifest_protocol import ManifestError  # noqa: E402
-from test_manifest_overlay import PROTOCOL  # noqa: E402
+import manifest
+import manifest_scope as ms
+from manifest_protocol import ManifestError
+from test_manifest_overlay import PROTOCOL
 
 
 def entry(prefix: str, repo: str, account: str | None, name: str | None = None) -> str:

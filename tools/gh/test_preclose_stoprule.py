@@ -13,9 +13,9 @@ from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import preclose_passes as passes  # noqa: E402
-import preclose_pass_report as report  # noqa: E402
-from test_preclose_check import CROSS, ScratchRepo, _Args, bound, preclose  # noqa: E402
+import preclose_passes as passes
+import preclose_pass_report as report
+from test_preclose_check import CROSS, ScratchRepo, _Args, bound, preclose
 
 FINDING = {"anchor": "tools/x.py:1", "scenario": "s", "mechanism": "m"}
 
@@ -338,7 +338,7 @@ class RecordedTests(ScratchRepo):  # AC2, AC3, AC4, AC6
     # ---- harmonic-forge#1767: the shadow's inputs are required at --complete
 
     def head(self) -> str:
-        import subprocess  # noqa: PLC0415
+        import subprocess
         return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.repo, text=True).strip()
 
     def test_tc1_survivor_without_repro_refuses_and_records_nothing(self):
@@ -824,7 +824,7 @@ class PassTwoOneShotReverify(ScratchRepo):
                     "threat": "good-faith"}
         self.assertEqual(self.complete_with([survivor])[0], 0)
         self.commit("tools/y.py")
-        import subprocess  # noqa: PLC0415
+        import subprocess
         head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.repo, capture_output=True,
                               text=True, check=True).stdout.strip()
         path = Path(tempfile.mkdtemp()) / "reverify.json"

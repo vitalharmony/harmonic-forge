@@ -19,8 +19,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "hooks"))
 
-import force_grant as G  # noqa: E402
-import preclose_check as P  # noqa: E402
+import force_grant as G
+import preclose_check as P
 
 REPO, ISSUE, KEY = "vitalharmony/harmonic-forge", 1166, "F1166"
 SHA, MOVED = "a" * 40, "b" * 40
@@ -69,9 +69,9 @@ class RecordTests(Store):
 
     def test_the_record_receipt_shows_local_time_and_the_store_keeps_utc(self):
         """harmonic-forge#1951: what the operator reads is local; the grant stays UTC."""
-        import functools  # noqa: PLC0415
-        from zoneinfo import ZoneInfo  # noqa: PLC0415
-        import instance  # noqa: PLC0415
+        import functools
+        from zoneinfo import ZoneInfo
+        import instance
         grant = self.recorded()
         out = io.StringIO()
         # Reforge pass 2 #1: the zone and the clock are pinned, so the receipt is
@@ -197,7 +197,7 @@ class ForceHeadEpochTests(unittest.TestCase):
     """F1169 pass 2: a post-verdict check carried across a reforge never binds."""
 
     def test_a_carried_post_verdict_check_yields_to_the_current_pass(self):
-        import preclose_passes  # noqa: PLC0415
+        import preclose_passes
         receipt = {"reviewed_sha": "b" * 40, "status": "complete",
                    "pass_history": [{"sha": "a" * 40, "surviving": 2, "epoch": 0},
                                     {"sha": "a" * 40, "surviving": 2, "epoch": 0},
@@ -220,27 +220,27 @@ class ForceHeadRebasedTwinTests(unittest.TestCase):
                 "post_verdict_check": check}
 
     def test_pass_sha_binds_the_post_verdict_head_with_no_git(self):
-        import preclose_passes  # noqa: PLC0415
+        import preclose_passes
         receipt = self._receipt({"base_sha": "b" * 40, "head_sha": "c" * 40, "pass_sha": "a" * 40})
         with mock.patch.object(preclose_passes, "accepts_entry",
                                side_effect=AssertionError("no git with pass_sha")):
             self.assertEqual(preclose_passes.force_head(receipt), "c" * 40)
 
     def test_a_pass_sha_naming_another_pass_falls_back_to_the_pass_head(self):
-        import preclose_passes  # noqa: PLC0415
+        import preclose_passes
         receipt = self._receipt({"base_sha": "b" * 40, "head_sha": "c" * 40, "pass_sha": "9" * 40})
         with mock.patch.object(preclose_passes, "accepts_entry", return_value=True):
             self.assertEqual(preclose_passes.force_head(receipt), "a" * 40)
 
     def test_a_legacy_twin_check_fails_closed_without_running_git(self):
-        import preclose_passes  # noqa: PLC0415
+        import preclose_passes
         receipt = self._receipt({"base_sha": "b" * 40, "head_sha": "c" * 40})
         with mock.patch.object(preclose_passes, "accepts_entry",
                                side_effect=AssertionError("force_head runs no git")):
             self.assertEqual(preclose_passes.force_head(receipt), "a" * 40)
 
     def test_post_verdict_fields_records_the_pass_sha(self):
-        import preclose_passes  # noqa: PLC0415
+        import preclose_passes
         out = preclose_passes.post_verdict_fields(self._receipt({}), "b" * 40, "c" * 40, None,
                                                   "prov", 0, pass_sha="a" * 40)
         self.assertEqual(out["post_verdict_check"]["pass_sha"], "a" * 40)
@@ -443,7 +443,7 @@ class RuleTableTests(unittest.TestCase):
     UNTABLED = {"ci-outage"}
 
     def test_the_force_table_names_every_grant_mode(self):
-        import re  # noqa: PLC0415
+        import re
         text = (HERE.parent.parent / "rules" / "lane-shorthand.md").read_text(encoding="utf-8")
         # harmonic-forge#1775: R-0418 moved to lane-tooling-reference.md; the
         # table stays here as grammar and ends where the Meaning paragraph starts.
@@ -462,9 +462,9 @@ class StaleFindingsRefusal(unittest.TestCase):
     local times, never a bare `+00:00` value."""
 
     def test_the_refusal_shows_both_times_local(self):
-        import argparse  # noqa: PLC0415
-        from zoneinfo import ZoneInfo  # noqa: PLC0415
-        import instance  # noqa: PLC0415
+        import argparse
+        from zoneinfo import ZoneInfo
+        import instance
         with tempfile.TemporaryDirectory() as tmp:
             findings = Path(tmp) / "f.json"
             findings.write_text("[]")

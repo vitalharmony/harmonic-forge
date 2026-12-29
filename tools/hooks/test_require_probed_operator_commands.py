@@ -13,8 +13,8 @@ from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import require_probed_operator_commands as hook  # noqa: E402
-import tier_model_stop_backstop as backstop  # noqa: E402
+import require_probed_operator_commands as hook
+import tier_model_stop_backstop as backstop
 
 FENCE = "````"
 
@@ -311,13 +311,13 @@ class Main(unittest.TestCase):
 # harmonic-forge#1639 (sticky-wicket REFORGE, operator D71): directive blocks.
 
 sys.path.insert(0, str(HERE.parent / "gh"))
-import batch_auth  # noqa: E402
-import expand_lane_shorthand as shorthand  # noqa: E402
-import force_grant  # noqa: E402
-import imc_waiver  # noqa: E402
-import park_grant  # noqa: E402
-import scan_grant  # noqa: E402
-import ui_grant  # noqa: E402
+import batch_auth
+import expand_lane_shorthand as shorthand
+import force_grant
+import imc_waiver
+import park_grant
+import scan_grant
+import ui_grant
 
 SESSION = "sess-7"
 HEAD = "c" * 40
@@ -344,7 +344,7 @@ class DirectiveStores(unittest.TestCase):
         self.tmp = Path(self._tmp.name)
         self.addCleanup(self._tmp.cleanup)
         self.stores()
-        import preclose_check  # noqa: PLC0415
+        import preclose_check
         receipt = {"reviewed_sha": HEAD, "status": "complete",
                    "pass_history": [{"sha": HEAD, "surviving": 0}]}
         for target, attr, value in (
@@ -746,7 +746,7 @@ class DirectiveParity(DirectiveStores):
 
     def test_the_rehearsal_ends_with_the_check(self):
         """harmonic-forge#2133: a flag left on would let every later line through."""
-        import batch_provenance  # noqa: PLC0415
+        import batch_provenance
         seen = []
 
         def boom(*_args):

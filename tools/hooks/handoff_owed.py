@@ -250,7 +250,7 @@ def _archive_raw(entry: Path) -> int:
         telemetry = str(Path(__file__).resolve().parent.parent / "telemetry")
         if telemetry not in sys.path:
             sys.path.insert(0, telemetry)
-        import archive  # noqa: PLC0415
+        import archive
         return archive.archive_file("handoff-owed", entry, reason="unparseable-prune")
     except Exception:
         return 0
@@ -262,7 +262,7 @@ def _archive_owed(owed: list[dict], session: str) -> int:
         telemetry = str(Path(__file__).resolve().parent.parent / "telemetry")
         if telemetry not in sys.path:
             sys.path.insert(0, telemetry)
-        import archive  # noqa: PLC0415
+        import archive
     except Exception:
         return 0
     records = [{"session": session, **e} for e in owed]
@@ -350,7 +350,7 @@ def discharge_command(repo: str, issue: int, route: dict | None = None) -> str:
     parked-with-handoff filing (harmonic-forge#1749), and naming the filled
     handoff file of a --handoff-file filing (harmonic-forge#1751)."""
     if isinstance(route, dict) and route.get("kind") == "deferral":
-        import shlex  # noqa: PLC0415
+        import shlex
         # The forge script directly: mise's gh-new-issue pins --repo to its
         # own checkout's GH_REPO, and the issue may be another repo's.
         return (f"python3 \"${{HARMONIC_FORGE_ROOT:-$HOME/harmonic-forge}}/tools/gh/gh_issue.py\" "
@@ -358,7 +358,7 @@ def discharge_command(repo: str, issue: int, route: dict | None = None) -> str:
                 f"--deferral-trigger {shlex.quote(str(route.get('trigger') or '<trigger>'))} "
                 f"--deferral-owner {shlex.quote(str(route.get('owner') or '<owner>'))}")
     if isinstance(route, dict) and route.get("kind") == "handoff":
-        import shlex  # noqa: PLC0415
+        import shlex
         # harmonic-forge#1751 AC8: a --handoff-file filing names its filled
         # handoff and every flag, run from the directory it was filed from;
         # `origin/main` resolves there, as the filing's own post did. A route
@@ -373,7 +373,7 @@ def discharge_command(repo: str, issue: int, route: dict | None = None) -> str:
     command = (f"mise run l1-post -- --repo {repo} --issue {issue} "
                f"--kind handoff --file <handoff.md> --sha <sha> --branch main")
     if isinstance(route, dict) and route.get("kind") == "parked-handoff":
-        import shlex  # noqa: PLC0415
+        import shlex
         # harmonic-forge#1749: the filing's one reason is the handoff's R-0404 ack.
         # One `--opt=value` token: a reason that starts with "-" must not be
         # read by l1-post's argparse as an option (F1749 preclose pass 1).
@@ -385,7 +385,7 @@ def discharge_command(repo: str, issue: int, route: dict | None = None) -> str:
 
 def _script() -> str:
     """This file, resolved: the Stop hook runs from the checkout that holds it."""
-    import shlex  # noqa: PLC0415
+    import shlex
     return shlex.quote(str(Path(__file__).resolve()))
 
 
@@ -404,9 +404,9 @@ def clear_unreadable_command(key: str = "<owner/repo#N>") -> str:
 
 def _gh_env(repo: str) -> dict:
     try:
-        import hook_identity  # noqa: PLC0415
+        import hook_identity
         env = hook_identity.slot_env(repo)  # harmonic-forge#804
-    except Exception:  # noqa: BLE001 - inherit, as a failed slot lookup does elsewhere
+    except Exception:  # inherit, as a failed slot lookup does elsewhere
         env = None
     return dict(os.environ if env is None else env)
 
@@ -518,9 +518,9 @@ def _is_posted_handoff(body: str) -> bool:
         gh_dir = str(Path(__file__).resolve().parent.parent / "gh")
         if gh_dir not in sys.path:
             sys.path.insert(0, gh_dir)
-        import l1_post  # noqa: PLC0415
+        import l1_post
         return all(l1_post.section_content(above, h) for h in l1_post.HANDOFF_HEADINGS)
-    except Exception:  # noqa: BLE001 - an unloadable check never discharges
+    except Exception:  # an unloadable check never discharges
         return False
 
 
@@ -554,7 +554,7 @@ def read_and_judge(repo: str, issue: int, recorded_at, read=None,
             data, why = read_issue(repo, issue, timeout, recorded_at=recorded_at)
         else:
             data, why = read(repo, issue, timeout)
-    except Exception as exc:  # noqa: BLE001 - a broken reader keeps the record
+    except Exception as exc:  # a broken reader keeps the record
         return "unreadable", f"the read raised {type(exc).__name__}", None
     if not _valid_metadata(data):
         return "unreadable", why or "the read was empty", None
@@ -622,9 +622,9 @@ def _full_repo(repo: str) -> str:
     if "/" in repo:
         return repo
     try:
-        import batch_auth  # noqa: PLC0415
+        import batch_auth
         known = {r.split("/")[-1]: r for r in batch_auth.REPO_PREFIXES}
-    except Exception:  # noqa: BLE001 - unresolvable: the bare name matches nothing stored
+    except Exception:  # unresolvable: the bare name matches nothing stored
         return repo
     return known.get(repo, repo)
 
@@ -743,7 +743,7 @@ class _LoggingParser(argparse.ArgumentParser):
 
     raw_argv: list[str] = []
 
-    def error(self, message):  # noqa: D401 -- argparse's own hook
+    def error(self, message):  # argparse's own hook
         _log({"time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
               "session": session_id(), "verdict": "refused",
               "key": _argv_value(self.raw_argv, "--key"),

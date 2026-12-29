@@ -22,7 +22,7 @@ from pathlib import Path
 import gate_ci
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "onboard"))
-from manifest_identity import apply_project_identity  # noqa: E402
+from manifest_identity import apply_project_identity
 
 L1 = re.compile(r"<!-- l1-post v1; kind=([^; ]+)")
 L2 = re.compile(r"(?im)^#{1,4}\s+L2D\b")

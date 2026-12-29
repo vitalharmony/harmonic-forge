@@ -14,8 +14,8 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _lane3_policy import needs_trusted_lane3_policy  # noqa: E402
-import test_lane_launchers as tll  # noqa: E402
+from _lane3_policy import needs_trusted_lane3_policy
+import test_lane_launchers as tll
 
 # Referenced through the module, not imported by name: a TestCase class bound
 # in this namespace would be collected and run a second time here.

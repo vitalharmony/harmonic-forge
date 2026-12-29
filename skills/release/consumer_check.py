@@ -64,7 +64,7 @@ def run_check(argv: list[str]) -> tuple[int, str]:
 def _projects(manifest: Path | None) -> list:
     sys.path.insert(0, str(ROOT / "tools" / "onboard"))
     try:
-        import manifest as projects_manifest  # noqa: PLC0415
+        import manifest as projects_manifest
     finally:
         sys.path.pop(0)
     return [p for p in projects_manifest.load(manifest) if p.onboarded]
@@ -257,7 +257,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         projects = _projects(args.manifest)
-    except Exception as exc:  # noqa: BLE001 -- a manifest error stops the step
+    except Exception as exc:  # a manifest error stops the step
         print(f"consumer-check: cannot read the manifest: {exc}", file=sys.stderr)
         return 2
     if args.command == "table":

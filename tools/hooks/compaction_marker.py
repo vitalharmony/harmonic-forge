@@ -141,7 +141,7 @@ def forge_root() -> str:
     here = str(Path(__file__).resolve().parent)
     if here not in sys.path:
         sys.path.insert(0, here)
-    import hook_forge_root  # noqa: PLC0415
+    import hook_forge_root
     return str(hook_forge_root.resolve(__file__))
 
 
@@ -625,7 +625,7 @@ def _archive_marker(entry: Path) -> int:
         telemetry = str(Path(__file__).resolve().parent.parent / "telemetry")
         if telemetry not in sys.path:
             sys.path.insert(0, telemetry)
-        import archive  # noqa: PLC0415
+        import archive
         return archive.archive_file("compaction-marker", entry, reason="ttl-prune")
     except Exception:
         return 0

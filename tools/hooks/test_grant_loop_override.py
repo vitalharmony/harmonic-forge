@@ -14,9 +14,9 @@ HERE = Path(__file__).resolve().parent
 HOOK = HERE / "grant_loop_override.py"
 GUARD = HERE / "enforce_belt_arming.py"
 sys.path.insert(0, str(HERE))
-import enforce_belt_arming as guard  # noqa: E402
-import grant_loop_override as ups  # noqa: E402
-from batch_provenance import proof_folder  # noqa: E402
+import enforce_belt_arming as guard
+import grant_loop_override as ups
+from batch_provenance import proof_folder
 
 
 def _env(arming, lane="3"):

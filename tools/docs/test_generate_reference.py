@@ -21,9 +21,9 @@ HERE = Path(__file__).resolve().parent
 FORGE_ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(FORGE_ROOT / "tools" / "onboard"))
-import generate_reference as gen  # noqa: E402
-import manifest  # noqa: E402
-import sync_rules  # noqa: E402
+import generate_reference as gen
+import manifest
+import sync_rules
 
 GENERATOR = HERE / "generate_reference.py"
 BLOCK = re.compile(r"<!-- generated:([a-z-]+) -->\n.*?<!-- /generated -->", re.S)

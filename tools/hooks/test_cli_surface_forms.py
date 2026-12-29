@@ -48,10 +48,10 @@ from unittest.mock import patch
 
 HOOKS = Path(__file__).resolve().parent
 sys.path.insert(0, str(HOOKS))
-import block_irreversible_ops  # noqa: E402
-import block_lane1_status_claims  # noqa: E402
-import block_lane2_status_claims  # noqa: E402
-import deny_lane3_ae_self_post  # noqa: E402
+import block_irreversible_ops
+import block_lane1_status_claims
+import block_lane2_status_claims
+import deny_lane3_ae_self_post
 
 _CODEX_SPEC = importlib.util.spec_from_file_location("gate_codex_tool", HOOKS / "gate_codex_tool.py")
 assert _CODEX_SPEC and _CODEX_SPEC.loader

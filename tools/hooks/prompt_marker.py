@@ -39,7 +39,7 @@ FORGE_ROOT = HERE.parents[1]
 
 def classify(prompt: str) -> str:
     sys.path.insert(0, str(HERE))
-    import batch_provenance  # noqa: PLC0415
+    import batch_provenance
 
     envelope = batch_provenance.injected_envelope(prompt)
     if envelope is not None:
@@ -56,8 +56,8 @@ def mark(payload: dict) -> None:
     if not sid or not isinstance(prompt, str):
         return
     sys.path.insert(0, str(FORGE_ROOT / "tools" / "precheck"))
-    import decision_row  # noqa: PLC0415
-    import gate_receipt  # noqa: PLC0415
+    import decision_row
+    import gate_receipt
 
     if gate_receipt._test_targets_real_store():  # harmonic-forge#1555: a test never writes the real store
         return

@@ -28,8 +28,8 @@ TOOLS = Path(__file__).resolve().parents[1]
 if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
-import run_signals  # noqa: E402
-import run_tests  # noqa: E402
+import run_signals
+import run_tests
 
 PROBE = '''
 import json, os, subprocess, sys, tempfile, unittest
@@ -428,7 +428,7 @@ class SignalHandlerRestoreTests(unittest.TestCase):
             try:
                 with run_tests.contained_tempdir():
                     pass
-            except Exception as exc:  # noqa: BLE001 - reported below
+            except Exception as exc:  # reported below
                 errors.append(exc)
 
         thread = threading.Thread(target=body)

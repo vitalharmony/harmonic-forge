@@ -16,7 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import l1_post as L  # noqa: E402
+import l1_post as L
 
 SCRIPT = Path(__file__).resolve().parent / "l1_post.py"
 #: harmonic-forge#1555: the spawned l1_post is a test writer, so it never

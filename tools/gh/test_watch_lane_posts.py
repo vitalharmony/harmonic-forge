@@ -4351,7 +4351,7 @@ def setUpModule():
     _ISSUE_META_PATCHER.start()
     # harmonic-forge#1920: the tool-side receipt backstop; these tests exercise
     # what runs after it (test_post_lane_discussion_dry_run.py tests it).
-    import _preflight  # noqa: PLC0415
+    import _preflight
     backstop = patch.object(_preflight, "require", return_value=None)
     backstop.start()
     unittest.addModuleCleanup(backstop.stop)
@@ -6326,7 +6326,7 @@ class DeferralTriggerPureTests(unittest.TestCase):
         self.assertEqual(watch_lane_posts.RELEASE_RE.pattern, r"(?i)^go(\s+(?:[a-z]\d*|#?\d+))?[.!]?$")
 
     def test_the_heading_text_is_the_one_gh_issue_posts(self):
-        import gh_issue  # noqa: PLC0415
+        import gh_issue
         self.assertIs(gh_issue.deferral_store, deferral_store)
         self.assertTrue(watch_lane_posts._DEFERRAL_ANCHOR_RE.fullmatch(
             f"{deferral_store.DEFERRAL_HEADING} `deferred-design-record`"))

@@ -9,7 +9,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import l1_post  # noqa: E402
+import l1_post
 
 REPO, ISSUE = "vitalharmony/harmonic-forge", 35
 NO_LEAD = "## Rework — F35\n\nbody with no summary block\n"
@@ -262,8 +262,8 @@ class ValidatorOrderTests(unittest.TestCase):
 # not apply, so the outcome cannot depend on the caller's
 # CLAUDE_CODE_SESSION_ID (set in any Claude session and in kill_check runs).
 # Child processes inherit the stripped environment.
-import os as _os  # noqa: E402
-from unittest import mock as _session_mock  # noqa: E402
+import os as _os
+from unittest import mock as _session_mock
 
 _NO_SESSION_PATCH = _session_mock.patch.dict(_os.environ)
 # harmonic-forge#1291 (operator ruling 2026-11-19): a blank session is the
@@ -272,13 +272,13 @@ _NO_SESSION_PATCH = _session_mock.patch.dict(_os.environ)
 _PREFLIGHT_PATCH = _session_mock.patch("_preflight.require", return_value=None)
 
 
-def setUpModule():  # noqa: N802
+def setUpModule():
     _NO_SESSION_PATCH.start()
     _os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
     _PREFLIGHT_PATCH.start()
 
 
-def tearDownModule():  # noqa: N802
+def tearDownModule():
     _PREFLIGHT_PATCH.stop()
     _NO_SESSION_PATCH.stop()
 

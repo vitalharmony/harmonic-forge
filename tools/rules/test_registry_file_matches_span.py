@@ -49,7 +49,7 @@ class ShorthandKeepsItsUnconsultedRules(unittest.TestCase):
         # The gate measures this checkout's own rules/ files (not the link's
         # target), so growth past the committed baseline without an
         # [[increase]] entry fails here, not on the next commit to main.
-        import subprocess, sys  # noqa: E401, PLC0415
+        import subprocess, sys
         result = subprocess.run([sys.executable, str(ROOT / "tools" / "memory" / "context_budget_ratchet.py"),
                                  "--repo", str(ROOT), "--gate"], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

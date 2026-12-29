@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent))
-import enforce_gate_ci_on_raw_post as m  # noqa: E402
+import enforce_gate_ci_on_raw_post as m
 
 
 def _is_denied(result: dict) -> bool:

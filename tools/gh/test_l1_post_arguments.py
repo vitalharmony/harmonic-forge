@@ -15,10 +15,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "hooks"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "onboard"))
 
-import _dry_run_failures as drf  # noqa: E402
-import l1_post  # noqa: E402
-import manifest  # noqa: E402
-import surface_dry_run_failures  # noqa: E402
+import _dry_run_failures as drf
+import l1_post
+import manifest
+import surface_dry_run_failures
 
 REPO = "vitalharmony/harmonic-forge"
 SHA = "a" * 40

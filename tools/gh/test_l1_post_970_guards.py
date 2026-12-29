@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import l1_post  # noqa: E402
+import l1_post
 
 
 class RequirementLinesTests(unittest.TestCase):

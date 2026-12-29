@@ -18,10 +18,10 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import board_fields  # noqa: E402
-import gh_issue  # noqa: E402
-import item_list_cache  # noqa: E402
-import repo_hygiene  # noqa: E402
+import board_fields
+import gh_issue
+import item_list_cache
+import repo_hygiene
 
 PROJECTS = "projtok-routing"
 LANE_TOKEN = "lanetok"
@@ -146,7 +146,7 @@ class BoardFieldsCallers(_Lane):
         with self.patch_subprocess():
             try:
                 board_fields.find_item("otherorg/r", 1, "vitalharmony", "1")
-            except Exception:  # noqa: BLE001 - the stub answer's parse is not under test
+            except Exception:  # the stub answer's parse is not under test
                 pass
         self.assert_all_projects()
 
@@ -271,7 +271,7 @@ class OwnerIsRequired(unittest.TestCase):
     cannot silently omit it and fall back to the projects token."""
 
     def test_signature_pin(self):
-        import inspect  # noqa: PLC0415
+        import inspect
         for fn in (gh_issue._set_single_select, gh_issue._set_tier, board_fields._set_number):
             param = inspect.signature(fn).parameters.get("owner")
             self.assertIsNotNone(param, fn.__name__)
@@ -286,7 +286,7 @@ class ItemListCacheCallers(_Lane):
             try:
                 item_list_cache.fetch_full_board("1", owner="vitalharmony", cache_dir=Path(cache),
                                                  force=True)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
         self.assert_all_projects()
 
@@ -295,7 +295,7 @@ class ItemListCacheCallers(_Lane):
         with self.patch_subprocess():
             try:
                 item_list_cache._fetch_issue_field_live("otherorg/r", 1, "1", board_owner="vitalharmony")
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
         self.assert_all_projects()
 

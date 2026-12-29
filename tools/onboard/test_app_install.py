@@ -17,11 +17,11 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
-import app_install  # noqa: E402
-import manifest  # noqa: E402
-import manifest_overlay  # noqa: E402
-from _scratch_doctor import DoctorCase  # noqa: E402
-from test_quickstart_text import SETTINGS  # noqa: E402
+import app_install
+import manifest
+import manifest_overlay
+from _scratch_doctor import DoctorCase
+from test_quickstart_text import SETTINGS
 
 SCHEMA = ROOT / "schemas" / "gate-adapter.schema.json"
 POINTER = "rules/universal-agent.md"

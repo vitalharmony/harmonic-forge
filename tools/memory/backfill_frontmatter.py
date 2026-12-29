@@ -75,7 +75,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from memory_lint import _parse_frontmatter, memory_files, resolve_store  # noqa: E402
+from memory_lint import _parse_frontmatter, memory_files, resolve_store
 
 #: Ordinal words → the count they denote. "second occurrence" means 2 have
 #: happened, not 2 more.

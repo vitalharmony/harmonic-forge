@@ -12,8 +12,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import imc_waiver  # noqa: E402
-import test_preclose_check as base  # noqa: E402
+import imc_waiver
+import test_preclose_check as base
 
 preclose = base.preclose
 KEY = "H1208"

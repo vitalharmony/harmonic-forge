@@ -8,7 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import l1_post as L  # noqa: E402
+import l1_post as L
 
 SPEC_LIST = (
     "## HITL Test Spec Review\n\n"

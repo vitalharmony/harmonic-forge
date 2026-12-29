@@ -15,8 +15,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).parent))
-import model_tier_gate  # noqa: E402
-import tier_model_trigger_check as t  # noqa: E402
+import model_tier_gate
+import tier_model_trigger_check as t
 
 HRSE = "vitalharmony/hrse"
 FORGE = "vitalharmony/harmonic-forge"

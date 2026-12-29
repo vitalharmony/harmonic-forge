@@ -69,7 +69,7 @@ sys.path.insert(0, str(HERE.parent / "hooks"))
 sys.path.insert(0, str(HERE.parent / "onboard"))
 sys.path.insert(0, str(HERE.parent / "settings"))
 sys.path.insert(0, str(HERE.parent / "lane"))  # xf_ledger, cross_family_provenance (#2064)
-from instance import local_time  # noqa: E402  (harmonic-forge#1951: display only)
+from instance import local_time  # (harmonic-forge#1951: display only)
 
 #: The one place the state directory is named. `None` means `~/.claude/state/imc`,
 #: resolved at CALL time (`state_dir()`): a test patching it or `HOME` never reaches it.
@@ -140,7 +140,7 @@ def write_json_atomic(path: Path, data: dict) -> None:
 
 def is_home_repo(repo: str) -> bool:
     """Registered in projects.toml, owner == account (harmonic-forge#1596)."""
-    import manifest_scope  # noqa: PLC0415
+    import manifest_scope
     return manifest_scope.home_project(repo) is not None
 
 
@@ -149,7 +149,7 @@ def key_target(key: str) -> tuple[str, int] | None:
     match = _KEY.match(key.strip())
     if not match:
         return None
-    from batch_auth import REPO_PREFIXES  # noqa: PLC0415
+    from batch_auth import REPO_PREFIXES
     prefix = match.group(1).upper()
     for repo, repo_prefix in REPO_PREFIXES.items():
         if repo_prefix.upper() == prefix:
@@ -158,7 +158,7 @@ def key_target(key: str) -> tuple[str, int] | None:
 
 
 def issue_key(repo: str, issue: int) -> str | None:
-    from batch_auth import issue_key as _issue_key  # noqa: PLC0415
+    from batch_auth import issue_key as _issue_key
     return _issue_key(repo, issue)
 
 
@@ -225,7 +225,7 @@ def unmatched_hook_record(repo: str, issue: int, now: datetime | None = None) ->
 def live_merge_grant(key: str, state_path: Path | None = None,
                      now: datetime | None = None) -> bool:
     """A live BATCH entry for the key with an unspent `gh pr merge` target."""
-    import batch_auth  # noqa: PLC0415
+    import batch_auth
     state = batch_auth._load(state_path)
     entry = state.get(key.upper()) if isinstance(state, dict) else None
     if not isinstance(entry, dict) or not batch_auth._entry_live(entry, now or _now()):
@@ -270,7 +270,7 @@ def post_and_confirm(repo: str, issue: int, body: str, runner=subprocess.run) ->
     """POST the comment over REST, then refetch that exact comment. Returns its
     URL; raises SystemExit if it did not land as written. The grants and the preclose
     records post through here too, so this one call keeps the shared copy current."""
-    import gh_copy  # noqa: PLC0415  (harmonic-forge#2167: never raises; hooks import this module)
+    import gh_copy  # (harmonic-forge#2167: never raises; hooks import this module)
     with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False, encoding="utf-8") as handle:
         handle.write(body)
         body_file = handle.name
@@ -391,8 +391,8 @@ def imc_stop(repo: str, issue: int, granted_at: str | None = None) -> str | None
     Below the pass cap only passes run under this waiver (`granted_at`) count,
     so `end` cannot dodge the forced cross-family call with passes recorded
     before it; at the cap no further pass can run (harmonic-forge#1310)."""
-    import preclose_check  # noqa: PLC0415  (preclose_check imports this module)
-    import preclose_passes  # noqa: PLC0415
+    import preclose_check  # (preclose_check imports this module)
+    import preclose_passes
     granted = _parse_time(granted_at)
     try:
         receipt = preclose_check.find_receipt(repo, issue)
@@ -468,16 +468,16 @@ def _failed_call_stop(repo: str, issue: int, granted: datetime | None,
     planned = _parse_time(receipt.get("planned_at"))
     if planned is None or planned < granted:
         return None
-    import preclose_passes  # noqa: PLC0415  (the one reader of the planned head)
+    import preclose_passes  # (the one reader of the planned head)
     head = preclose_passes.reviewed_head(receipt)
     if not isinstance(head, str) or not head:
         return None
-    import cross_family_provenance  # noqa: PLC0415
-    import xf_ledger  # noqa: PLC0415
+    import cross_family_provenance
+    import xf_ledger
     issue_ref = f"{repo}#{issue}"
     try:
         found = list(xf_ledger.entries(issue_ref))
-    except Exception as exc:  # noqa: BLE001 -- AC4: any unreadable entry refuses
+    except Exception as exc:  # AC4: any unreadable entry refuses
         # xf_ledger names the failing entry's path in every error it raises
         # (an OSError's own filename, or its "ledger entry <path>" text).
         raise SystemExit(f"imc-waiver: the cross-family ledger for {issue_ref} is unreadable: "
@@ -506,7 +506,7 @@ def _failed_call_stop(repo: str, issue: int, granted: datetime | None,
 def _revoke_authority(key: str, moment: datetime, batch_state_path: Path | None) -> None:
     """AC3: stand down the BATCH merge grant and archive the hook record, so
     neither a lane merge nor a `record` re-run survives `end`. Idempotent."""
-    import batch_auth  # noqa: PLC0415
+    import batch_auth
     batch_auth.revoke([key], state_path=batch_state_path)
     hook = hook_record_path(key)
     if hook.exists():
@@ -518,10 +518,10 @@ def _post_grant_end(key: str, batch_state_path: Path | None, runner) -> None:
     """Put the revoked merge grant on record as ended (harmonic-forge#2242). A
     failure prints and never fails `end`: the next `merge_grant.py sync` posts it."""
     try:
-        import merge_grant  # noqa: PLC0415
+        import merge_grant
         for line in merge_grant.sync(key, state_path=batch_state_path, runner=runner):
             print(line)
-    except (Exception, SystemExit) as exc:  # noqa: BLE001
+    except (Exception, SystemExit) as exc:
         print(f"imc-waiver: the merge grant's end is not on record yet ({type(exc).__name__}: {exc})")
 
 
@@ -685,7 +685,7 @@ def issue_state(repo: str, issue: int, runner=subprocess.run) -> str | None:
     """`open`/`closed` from one named-issue REST read, or None on any failure.
     Read under the repo's own account (`slot_env`, harmonic-forge#804)."""
     try:
-        from hook_identity import slot_env  # noqa: PLC0415
+        from hook_identity import slot_env
         found = runner(["gh", "api", f"repos/{repo}/issues/{issue}", "--jq", ".state"],
                        capture_output=True, text=True, check=False, timeout=30,
                        env=slot_env(repo))
@@ -762,7 +762,7 @@ def retire(key: str, *, reason: str, known_closed: bool = False,
 def prune_batch(batch_state_path: Path | None = None) -> int:
     """`batch_auth.prune_now()` for a caller that must not import the hook
     module itself (the belt, harmonic-forge#1124 AC5)."""
-    import batch_auth  # noqa: PLC0415
+    import batch_auth
     return batch_auth.prune_now(state_path=batch_state_path)
 
 
@@ -820,7 +820,7 @@ def main() -> int:
     target = key_target(args.key)
     if target is None:
         raise SystemExit(f"imc-waiver: {args.key} is not a repo-prefixed issue key.")
-    from manifest_identity import apply_project_identity  # noqa: PLC0415
+    from manifest_identity import apply_project_identity
     apply_project_identity(target[0])  # harmonic-forge#804; posting identity on a projects.toml repo, never grant scope (#1579 D23)
     if args.command == "retire":
         for path in retire(args.key, reason=args.reason):

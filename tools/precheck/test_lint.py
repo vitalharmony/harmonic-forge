@@ -130,8 +130,8 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "tools" / "hooks"))
 
-import lint  # noqa: E402
-import replay_harness  # noqa: E402
+import lint
+import replay_harness
 
 ENV = frozenset({"HOME", "PATH", "PWD", "CLAUDE_JOB_DIR", "CLAUDE_PROJECT_DIR"})
 SCRATCH = "/tmp/f1292/scratch"
@@ -595,7 +595,7 @@ class PatchedRegistry(Base):
 
     def setUp(self) -> None:
         super().setUp()
-        import effects  # noqa: PLC0415
+        import effects
         self.registry = copy.deepcopy(effects.load(check_examples=False))
         for path, name, seconds in (("tools/gh/kill_check.py", "run", 1980),
                                     ("tools/gh/l1_post.py", "post (every --kind)", 300)):
@@ -1193,7 +1193,7 @@ class Hook(Base):
 
     def test_the_hook_script_prints_a_deny(self):
         sys.path.insert(0, str(ROOT / "tools" / "hooks"))
-        import precheck_lint  # noqa: PLC0415
+        import precheck_lint
         payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": 'git commit -m "a\nb"'}})
         out = io.StringIO()
         with mock.patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(payload.encode()))), \
@@ -1205,7 +1205,7 @@ class Hook(Base):
 
     def test_the_hook_script_fails_open_on_a_fault(self):
         sys.path.insert(0, str(ROOT / "tools" / "hooks"))
-        import precheck_lint  # noqa: PLC0415
+        import precheck_lint
         payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": 'git commit -m "a\nb"'}})
         out = io.StringIO()
         with mock.patch.object(lint, "evaluate", side_effect=RuntimeError("fault")), \

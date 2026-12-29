@@ -23,8 +23,8 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "hooks"))
-import bounded_scan as bs  # noqa: E402
-import scan_grant  # noqa: E402
+import bounded_scan as bs
+import scan_grant
 
 REPO = "vitalharmony/hrse"
 SESSION = "sess-test"
@@ -415,7 +415,7 @@ class AuthorizeScan(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         scan_grant.SCAN_STATE_DIR = self.tmp / "grants"
-        import expand_lane_shorthand  # noqa: PLC0415
+        import expand_lane_shorthand
         self.hook = expand_lane_shorthand
 
     def tearDown(self):

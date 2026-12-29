@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent))
-import gh_scan_patterns as gsp  # noqa: E402
+import gh_scan_patterns as gsp
 
 
 class ScanReason(unittest.TestCase):
@@ -353,7 +353,7 @@ class BudgetProbeWithholdsProjectsToken(unittest.TestCase):
     """harmonic-forge#1463 AC3: the budget probe never inherits the projects token."""
 
     def _probe_seen(self, probe) -> dict:
-        from unittest import mock  # noqa: PLC0415
+        from unittest import mock
         with tempfile.TemporaryDirectory() as tmp:
             slot = Path(tmp) / "vitalharmony-projects"
             slot.mkdir()
@@ -387,7 +387,7 @@ class ProbeNeverRunsOnTheKeyring(unittest.TestCase):
     """harmonic-forge#1466: in a lane with no lane token, neither probe runs gh."""
 
     def test_no_lane_token_means_no_gh_call(self):
-        from unittest import mock  # noqa: PLC0415
+        from unittest import mock
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "vitalharmony-lane1").mkdir()  # no token file
             env = {"HOME": tmp, "LANE": "1", "GH_ACCT_HOME": tmp, "GH_CONFIG_DIR": str(Path(tmp) / "vitalharmony-lane1"),
@@ -400,8 +400,8 @@ class ProbeNeverRunsOnTheKeyring(unittest.TestCase):
             self.assertEqual(ran, [])
 
     def test_import_failure_in_a_lane_means_no_gh_call(self):
-        from unittest import mock  # noqa: PLC0415
-        import builtins  # noqa: PLC0415
+        from unittest import mock
+        import builtins
         real_import = builtins.__import__
 
         def no_helper(name, *a, **k):
@@ -417,7 +417,7 @@ class ProbeUnreadableTokenIsUnknown(unittest.TestCase):
     is an unknown budget, never an exception."""
 
     def test_malformed_projects_token_file(self):
-        from unittest import mock  # noqa: PLC0415
+        from unittest import mock
         with tempfile.TemporaryDirectory() as tmp:
             slot = Path(tmp) / "vitalharmony-projects"
             slot.mkdir()

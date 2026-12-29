@@ -38,10 +38,10 @@ FORGE_ROOT = Path(__file__).resolve().parents[2]
 for _folder in ("onboard", "registry", "lane"):
     sys.path.insert(0, str(FORGE_ROOT / "tools" / _folder))
 
-import hookset_root  # noqa: E402
-import manifest  # noqa: E402
-import pieces  # noqa: E402
-from manifest_git import _git_lines  # noqa: E402
+import hookset_root
+import manifest
+import pieces
+from manifest_git import _git_lines
 
 #: The hooks this delivers. The manifest will name more before the piece that
 #: delivers them ships, so they are listed here until then (harmonic-forge#2202, 5a).
@@ -230,7 +230,7 @@ def sync(projects: list[manifest.Project], blocks: dict[str, list[dict]],
             continue
         try:
             checkouts = [project.checkout, *project.worktrees]
-        except Exception as exc:  # noqa: BLE001 -- a `worktree_dir` that names no folder
+        except Exception as exc:  # a `worktree_dir` that names no folder
             code = 1
             print(f"sync_pieces: {project.name}: skipped, {exc}", file=sys.stderr)
             continue
@@ -244,7 +244,7 @@ def sync(projects: list[manifest.Project], blocks: dict[str, list[dict]],
                         break
                     continue
                 print(f"sync_pieces: {checkout / SETTINGS}: {sync_checkout(checkout, blocks, own)}")
-            except Exception as exc:  # noqa: BLE001 -- whatever it is, the next checkout still runs
+            except Exception as exc:  # whatever it is, the next checkout still runs
                 code = 1
                 print(f"sync_pieces: {checkout / SETTINGS}: skipped, {exc}", file=sys.stderr)
     return code

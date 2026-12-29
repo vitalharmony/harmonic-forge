@@ -43,7 +43,7 @@ def decide(payload: dict, now: float | None = None) -> dict | None:
     """The hook's JSON output, or None for nothing."""
     if not os.environ.get("LANE") or payload.get("agent_id"):
         return None
-    import operator_queue  # noqa: PLC0415  (a session with no LANE reads nothing)
+    import operator_queue  # (a session with no LANE reads nothing)
 
     now = time.time() if now is None else now
     session = payload.get("session_id") or ""
@@ -74,7 +74,7 @@ def main() -> int:
     try:
         payload = json.load(sys.stdin)
         output = decide(payload) if isinstance(payload, dict) else None
-    except Exception:  # noqa: BLE001 - AC7: never disturb the turn on a failure
+    except Exception:  # AC7: never disturb the turn on a failure
         return 0
     if output:
         print(json.dumps(output))

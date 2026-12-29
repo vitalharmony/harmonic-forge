@@ -59,8 +59,8 @@ def bound(body: dict, head: str | None = None, issue=None) -> dict:
     """harmonic-forge#1699: stamp `body` with the binding cross_family_call.sh
     writes, for the repo in the current directory (every ScratchRepo test
     chdirs into its scratch repo): its HEAD, no issue, now, a fresh call id."""
-    import uuid  # noqa: PLC0415
-    from datetime import datetime, timezone  # noqa: PLC0415
+    import uuid
+    from datetime import datetime, timezone
     if head is None:
         head = subprocess.run(("git", "rev-parse", "HEAD"), check=True, capture_output=True,
                               text=True).stdout.strip()
@@ -1819,12 +1819,12 @@ class CrossFamilyRanReaderTests(unittest.TestCase):
 
     @staticmethod
     def _names(node) -> set:
-        import ast  # noqa: PLC0415
+        import ast
         return {sub.value for sub in ast.walk(node)
                 if isinstance(sub, ast.Constant) and isinstance(sub.value, str)}
 
     def _sites(self) -> dict:
-        import ast  # noqa: PLC0415
+        import ast
         repo = ROOT.parent.parent
         listed = subprocess.run(("git", "-C", str(repo), "ls-files", "*.py"), check=True,
                                 capture_output=True, text=True).stdout.split()

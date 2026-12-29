@@ -20,7 +20,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lane"))
-import tmp_sweep  # noqa: E402
+import tmp_sweep
 
 THRESHOLD = 80
 STALE_AFTER = timedelta(hours=2)
@@ -131,7 +131,7 @@ def notice(now: datetime | None = None) -> str:
 def handle(now: datetime | None = None) -> dict:
     try:
         text = notice(now)
-    except Exception:  # noqa: BLE001 - a reporting hook never fails a session start
+    except Exception:  # a reporting hook never fails a session start
         return {}
     if not text:
         return {}
@@ -141,7 +141,7 @@ def handle(now: datetime | None = None) -> dict:
 def main() -> int:
     try:
         sys.stdin.read()  # payload unused
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
     out = handle()
     if out:

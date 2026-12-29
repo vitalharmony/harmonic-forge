@@ -15,10 +15,10 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import forge_onboard as fo  # noqa: E402
-import lane_tasks  # noqa: E402
-import test_forge_onboard as onboard  # noqa: E402
-import test_lane_tasks_root as root_tests  # noqa: E402
+import forge_onboard as fo
+import lane_tasks
+import test_forge_onboard as onboard
+import test_lane_tasks_root as root_tests
 
 FIVE = ["gate-checkout", "l1-post", "lane-comment", "lane3-begin", "lane3-end"]
 #: mise's default task folders, written out: not read from the list under test.

@@ -45,7 +45,7 @@ def required(events: dict[str, dict], registry: set[str]) -> Kind | None:
     """The most common kind that no hook caught among the promoted rules that failed
     again, or None. `events` is `fold_due.failure_events`' result. A tie takes
     the name that sorts first."""
-    from capture_failure import NO_TOOL, REASONING_CLASS  # noqa: PLC0415
+    from capture_failure import NO_TOOL, REASONING_CLASS
     found: list[Kind] = []
     for rule, units in events.items():
         if rule not in registry or len(units) < THRESHOLD:
@@ -60,7 +60,7 @@ def required(events: dict[str, dict], registry: set[str]) -> Kind | None:
 
 
 def _read_issue(repo: str, number: int) -> tuple[str, str]:
-    from ui_grant import read_target  # noqa: PLC0415
+    from ui_grant import read_target
     return read_target(repo, number)
 
 
@@ -78,7 +78,7 @@ def problem(kind: Kind, given: str | None) -> str | None:
     gh = str(_HERE.parent / "gh")
     if gh not in sys.path:
         sys.path.insert(0, gh)
-    from imc_waiver import key_target  # noqa: PLC0415
+    from imc_waiver import key_target
     target = key_target(key)
     if target is None:
         return f"{key.strip()!r} is not an issue key such as F1234. {ask}"

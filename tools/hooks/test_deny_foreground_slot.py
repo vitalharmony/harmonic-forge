@@ -13,7 +13,7 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import deny_foreground_slot as hook  # noqa: E402
+import deny_foreground_slot as hook
 
 DENIED = {
     "mise run check": "check",

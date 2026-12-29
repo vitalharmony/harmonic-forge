@@ -122,7 +122,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "precheck"))
-import gate_receipt  # noqa: E402
+import gate_receipt
 
 
 def session() -> str:

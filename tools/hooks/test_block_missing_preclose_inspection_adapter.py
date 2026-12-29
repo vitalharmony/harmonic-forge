@@ -21,7 +21,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import block_missing_preclose_inspection as hook  # noqa: E402
+import block_missing_preclose_inspection as hook
 
 REPO = "vitalharmony/hrse"
 UNDECIDED = [(None, "", "issue", False)]

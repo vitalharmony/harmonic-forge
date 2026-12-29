@@ -41,7 +41,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "lane"))
-import queue_state  # noqa: E402
+import queue_state
 
 DEFAULT_TOPIC_FILE = Path.home() / ".local" / "share" / "te-runner" / "ntfy-topic"
 #: Lane status tokens never appear in a report (AC4); a detail carrying one is masked.

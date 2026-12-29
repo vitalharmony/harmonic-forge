@@ -16,7 +16,7 @@ import expand_lane_shorthand as m
 from test_batch_provenance import _session
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "onboard"))
-from test_manifest_overlay import overlay_only_fixture, probe_from  # noqa: E402
+from test_manifest_overlay import overlay_only_fixture, probe_from
 
 
 def _run(prompt: str) -> dict | None:
@@ -217,9 +217,9 @@ class RealDocTests(unittest.TestCase):
         batch_auth.py after #612 (a close grant, a 2-hour window, a --ttl
         override). Checks the whole section, not only the injected gloss:
         the stale facts sat outside it."""
-        import re  # noqa: PLC0415
-        import batch_auth  # noqa: PLC0415
-        import expand_lane_shorthand as els  # noqa: PLC0415
+        import re
+        import batch_auth
+        import expand_lane_shorthand as els
         doc = els.DOC_PATH.read_text(encoding="utf-8")
         gloss = els.parse_named_directives(doc)["BATCH"]
         self.assertNotIn("gh issue close", gloss)
@@ -655,7 +655,7 @@ class LiveIssueLane3Filter(unittest.TestCase):
 
     def test_filter_is_imported_not_copied(self):
         loaded = m._lane1_comment_filter()
-        import fetch_lane1_context  # noqa: PLC0415 -- on sys.path via the call above
+        import fetch_lane1_context  # on sys.path via the call above
         self.assertIs(loaded, fetch_lane1_context.is_lane1_comment)
 
 
@@ -1119,7 +1119,7 @@ class ResumeMarker(unittest.TestCase):
         # batch_auth maps repo prefixes once, at import; import it (through
         # _run's main()) before the fixture manifest, or the fixture's map
         # leaks into every later test in the process.
-        import batch_auth  # noqa: F401, PLC0415
+        import batch_auth  # noqa: F401
         env = mock.patch.dict(os.environ)
         env.start()
         self.addCleanup(env.stop)
@@ -1185,7 +1185,7 @@ class ResumeMarker(unittest.TestCase):
     def test_the_real_manifest_resolves_f_to_its_own_note(self) -> None:
         os.environ.pop("FORGE_PROJECTS_MANIFEST")
         sys.path.insert(0, str(Path(m.__file__).resolve().parents[1] / "onboard"))
-        import manifest  # noqa: PLC0415
+        import manifest
         name = next(p.name for p in manifest.load() if p.prefix == "F")
         self.assertIn(f"resume note {name} Lane 1", self.resume("RESUME F"))
 

@@ -19,9 +19,9 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "gh"))
-import batch_auth as ba  # noqa: E402
-import expand_lane_shorthand as m  # noqa: E402
-import imc_waiver  # noqa: E402
+import batch_auth as ba
+import expand_lane_shorthand as m
+import imc_waiver
 
 RECORD_FIELDS = {"key", "repo", "issue", "granted_at", "session_id", "line", "hook_version"}
 
@@ -214,20 +214,20 @@ class Ac3LabelReadTests(ImcFixture):
         self.assertEqual(len(self.records()), 5)
 
     def test_shim_refusal_is_no_waiver(self) -> None:
-        import subprocess  # noqa: PLC0415
+        import subprocess
 
         done = subprocess.CompletedProcess([], 3, "", "gh-shim: refused: below budget floor\n")
         with mock.patch.object(m.subprocess, "run", return_value=done):
             labels, why = m.read_issue_labels("vitalharmony/harmonic-forge", 892)
         self.assertIsNone(labels)
         self.assertIn("budget floor", why)
-        reader = lambda repo, n: (labels, why)  # noqa: E731
+        reader = lambda repo, n: (labels, why)
         receipt = self.imc("BATCH F892 IMC F892", reader=reader)
         self.assertIn("IMC REFUSED for F892", receipt)
         self.assertEqual(self.records(), [])
 
     def test_label_read_shape(self) -> None:
-        import subprocess  # noqa: PLC0415
+        import subprocess
 
         done = subprocess.CompletedProcess([], 0, json.dumps(
             {"labels": [{"name": "tooling-exception"}]}), "")

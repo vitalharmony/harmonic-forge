@@ -51,7 +51,7 @@ class RootsCase(unittest.TestCase):
         if home is not None:
             if str(LANE) not in sys.path:
                 sys.path.insert(0, str(LANE))
-            import baseline_capture  # noqa: PLC0415
+            import baseline_capture
             baseline_capture.write_overlay_declaration(
                 home, projects_root=None if root is None else str(root))
             return
@@ -244,7 +244,7 @@ class TC2TC3Worktrees(RootsCase):
     def test_tier_gate_reads_no_projects_root(self) -> None:
         """K-B2 (harmonic-forge#1529 reforge): the tier gate's fallback has no
         config branch to regress, so its source names no root at all."""
-        import ast  # noqa: PLC0415
+        import ast
         tree = ast.parse((HOOKS / "model_tier_gate.py").read_text(encoding="utf-8"))
         names = set()
         for node in ast.walk(tree):
@@ -591,7 +591,7 @@ class TC8ConsumerTable(RootsCase):
     def test_row_launcher_codex3(self) -> None:
         if str(LANE) not in sys.path:
             sys.path.insert(0, str(LANE))
-        import baseline_capture as bc  # noqa: PLC0415
+        import baseline_capture as bc
         tree = (self.tmp / "launch").resolve()
         tree.mkdir()
         main, stub_bin = bc.build_fixture_tree(tree)

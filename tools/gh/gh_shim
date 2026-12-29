@@ -117,9 +117,9 @@ def _bounded_scan_refusal(argv: list[str]) -> str | None:
         here = os.path.dirname(_self_realpath())
         sys.path.insert(0, os.path.join(here, "..", "hooks"))
         sys.path.insert(0, here)
-        import scan_grant  # noqa: PLC0415
-        import bounded_scan  # noqa: PLC0415
-    except Exception as exc:  # noqa: BLE001 - refused, and named
+        import scan_grant
+        import bounded_scan
+    except Exception as exc:  # refused, and named
         return f"admission could not import its checks ({type(exc).__name__}: {exc})"
     repo = f"{match.group(1)}/{match.group(2)}"
     try:
@@ -130,7 +130,7 @@ def _bounded_scan_refusal(argv: list[str]) -> str | None:
         if any(rest[0] == bounded_scan.list_path(repo, scope, int(page.group(1)))
                for scope in scopes):
             return None
-    except Exception as exc:  # noqa: BLE001 - an unreadable grant admits nothing
+    except Exception as exc:  # an unreadable grant admits nothing
         return f"grant check failed ({type(exc).__name__}: {exc})"
     # live_scopes swallows its own store errors, so an unreadable grant store
     # also lands here (#1378 pitch-inspection change 2).
@@ -179,8 +179,8 @@ def _close_merge_gate(argv: list[str], real_gh: str) -> None:
         hooks = os.path.join(here, "..", "hooks")
         if hooks not in sys.path:
             sys.path.insert(0, hooks)
-        import close_gate  # noqa: PLC0415
-    except Exception as exc:  # noqa: BLE001 - fail closed past the identity exemptions
+        import close_gate
+    except Exception as exc:  # fail closed past the identity exemptions
         if argv in _IDENTITY_ARGV:
             return
         print(f"gh-shim: refused (close/merge gate internal error: {type(exc).__name__}: {exc}); "
@@ -188,7 +188,7 @@ def _close_merge_gate(argv: list[str], real_gh: str) -> None:
         sys.exit(4)
     try:
         verdict = close_gate.shim_verdict(argv, cwd=os.getcwd(), real_gh=real_gh)
-    except Exception as exc:  # noqa: BLE001 - fail closed
+    except Exception as exc:  # fail closed
         print(f"gh-shim: refused (close/merge gate internal error: {type(exc).__name__}: {exc}); "
               "nothing was sent (harmonic-forge#1447).", file=sys.stderr)
         sys.exit(4)
@@ -260,7 +260,7 @@ def _apply_lane_slot_token(argv: list[str]) -> None:
         return
     try:
         slot = _lane_slot(dict(os.environ))
-    except Exception:  # noqa: BLE001 - identifying a slot fails open; only a named one refuses
+    except Exception:  # identifying a slot fails open; only a named one refuses
         return
     if slot is None:
         return
@@ -275,9 +275,9 @@ def _apply_lane_slot_token(argv: list[str]) -> None:
         here = os.path.dirname(_self_realpath())
         if here not in sys.path:
             sys.path.insert(0, here)
-        import projects_token  # noqa: PLC0415
+        import projects_token
         token = projects_token.slot_token(name, root)
-    except Exception:  # noqa: BLE001 - fail closed for a lane slot: the slot was named
+    except Exception:  # fail closed for a lane slot: the slot was named
         token = ""
     if not token:
         if name in _LANE_SLOT_NAMES:
@@ -305,7 +305,7 @@ def _apply_state_dir() -> None:
         return
     try:
         home = pwd.getpwuid(os.getuid()).pw_dir
-    except Exception:  # noqa: BLE001 - KeyError (no passwd entry), OSError: gh behaves as today
+    except Exception:  # KeyError (no passwd entry), OSError: gh behaves as today
         return
     if not isinstance(home, str) or not os.path.isabs(home):
         return
@@ -328,9 +328,9 @@ def _reset_time(reset_epoch: float) -> str:
     moment = datetime.fromtimestamp(reset_epoch, tz=timezone.utc)
     try:
         sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(_self_realpath())), "settings"))
-        import instance  # noqa: PLC0415
+        import instance
         return instance.local_time(moment)
-    except Exception:  # noqa: BLE001 -- a time that cannot be formatted must not lift the floor
+    except Exception:  # a time that cannot be formatted must not lift the floor
         return moment.strftime("%H:%M UTC")
 
 
@@ -370,7 +370,7 @@ def main() -> None:
     try:
         # harmonic-forge#1378: the real directory, not the ~/.local/bin symlink's.
         sys.path.insert(0, os.path.dirname(_self_realpath()))
-        import gh_scan_patterns  # noqa: PLC0415 -- imported lazily so an import
+        import gh_scan_patterns  # imported lazily so an import
         # failure alone can never prevent falling through to the real `gh`.
 
         # harmonic-forge#804: the per-project identity assertion (`gh api user --jq

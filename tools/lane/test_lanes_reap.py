@@ -18,7 +18,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import lanes_reap  # noqa: E402
+import lanes_reap
 
 
 def _write_stale_lock(path: Path, pid: int = 999999, session_pid: int = 999998) -> None:

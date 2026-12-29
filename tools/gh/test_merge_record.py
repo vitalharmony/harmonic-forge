@@ -22,7 +22,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import merge_record as m  # noqa: E402
+import merge_record as m
 
 REPO = "vitalharmony/harmonic-forge"
 ACCOUNT = "vitalharmony"

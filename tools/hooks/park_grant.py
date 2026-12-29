@@ -32,7 +32,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "gh"))
-import imc_waiver  # noqa: E402  (time and atomic-write helpers, one copy)
+import imc_waiver  # (time and atomic-write helpers, one copy)
 
 #: `None` means `~/.claude/state/park`, resolved at call time, so a test that
 #: patches this global or `HOME` never reaches the live store.
@@ -131,7 +131,7 @@ def usable(session: str, key: str, now: datetime | None = None) -> bool:
             return False
         grant = imc_waiver.read_json(grant_path(session, key))
         return _usable(grant, session, key, now or imc_waiver._now())
-    except Exception:  # noqa: BLE001 - a grant that cannot be read unlocks nothing
+    except Exception:  # a grant that cannot be read unlocks nothing
         return False
 
 

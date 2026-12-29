@@ -31,13 +31,13 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "lane"))
 
-import manifest as mf  # noqa: E402
-import manifest_identity as mi  # noqa: E402
-import ci_plan  # noqa: E402
-import manifest_overlay as mo  # noqa: E402
-import manifest_validate as mv  # noqa: E402
-import manifest_git as mg  # noqa: E402
-from manifest_protocol import ManifestError  # noqa: E402
+import manifest as mf
+import manifest_identity as mi
+import ci_plan
+import manifest_overlay as mo
+import manifest_validate as mv
+import manifest_git as mg
+from manifest_protocol import ManifestError
 
 PROTOCOL = """\
 [project.protocol]
@@ -602,7 +602,7 @@ class OverlayHasTwoConsumers(OverlayCase):
 
     def test_r1_overlay_only_checkout_is_unknown_to_every_gate_input(self) -> None:
         sys.path.insert(0, str(HERE.parent / "hooks"))
-        import hook_identity  # noqa: PLC0415
+        import hook_identity
         repo = self.repo("app", APP_URL, overlay_text(
             extra='onboarded = true\nworkspace = "acmews"\n' + PROTOCOL))
         base = self.base()
@@ -633,7 +633,7 @@ class OverlayHasTwoConsumers(OverlayCase):
                                          "tools/onboard/manifest_identity.py",
                                          "tools/onboard/manifest_invoking.py",
                                          "tools/onboard/manifest_overlay.py"])
-        import ast  # noqa: PLC0415
+        import ast
         source = (HERE / "manifest_identity.py").read_text()
         fn = next(n for n in ast.parse(source).body
                   if isinstance(n, ast.FunctionDef) and n.name == "account_for_origin")
@@ -683,7 +683,7 @@ class GitTopology(OverlayCase):
             mg.main_checkout(barewt)
 
     def test_r3_a_fifo_overlay_is_refused_without_reading(self) -> None:
-        import signal  # noqa: PLC0415
+        import signal
         repo = self.repo("app", APP_URL)
         (repo / ".claude").mkdir()
         os.mkfifo(repo / ".claude" / "forge.toml")

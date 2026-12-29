@@ -60,7 +60,7 @@ class _UnknownFormat(Exception):
 
 def loop_prompt() -> str:
     """The prompt the suspenders loop delivers, from the hook that enforces it."""
-    from enforce_belt_arming import LOOP_CRON  # noqa: PLC0415  (a lane-only read)
+    from enforce_belt_arming import LOOP_CRON  # (a lane-only read)
     return str(LOOP_CRON["prompt"])
 
 
@@ -181,7 +181,7 @@ def waiting(session_id: str, transcript_path: str | None, now: float | None = No
             _save(path, state)
         now = time.time() if now is None else now
         return [e for e in _waiting(state) if min_age is None or now - e.enqueued_at >= min_age]
-    except Exception:  # noqa: BLE001 - AC7: a hook does nothing rather than fail
+    except Exception:  # AC7: a hook does nothing rather than fail
         return []
 
 

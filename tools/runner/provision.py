@@ -21,7 +21,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import sandbox  # noqa: E402
+import sandbox
 
 
 # sync_rules.py links a few files; a run past this is a hang, not a slow link.

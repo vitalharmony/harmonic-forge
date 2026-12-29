@@ -10,9 +10,9 @@ from pathlib import Path
 def main() -> None:
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
-        import blind_repeat  # noqa: PLC0415
+        import blind_repeat
         reason = blind_repeat.refusal(json.load(sys.stdin))
-    except Exception:  # noqa: BLE001 -- AC6: any fault allows
+    except Exception:  # AC6: any fault allows
         return
     if reason:
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",

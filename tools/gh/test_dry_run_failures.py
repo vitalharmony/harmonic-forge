@@ -20,8 +20,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "hooks"))
-import _dry_run_failures as drf  # noqa: E402
-import surface_dry_run_failures as hook  # noqa: E402
+import _dry_run_failures as drf
+import surface_dry_run_failures as hook
 
 L1_POST = HERE / "l1_post.py"
 REPO = "vitalharmony/harmonic-forge"

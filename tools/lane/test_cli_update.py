@@ -15,7 +15,7 @@ from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import cli_update  # noqa: E402
+import cli_update
 
 SERVICE = HERE / "systemd" / "forge-cli-update.service"
 

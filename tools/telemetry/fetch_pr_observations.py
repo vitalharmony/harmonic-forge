@@ -39,11 +39,11 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "onboard"))
 sys.path.insert(0, str(HERE.parent / "gh"))
 
-import emit  # noqa: E402
-import manifest  # noqa: E402
-import manifest_identity  # noqa: E402
-from lane_transition_report import _parse_marker_fields  # noqa: E402
-from manifest_protocol import normalize_repo  # noqa: E402
+import emit
+import manifest
+import manifest_identity
+from lane_transition_report import _parse_marker_fields
+from manifest_protocol import normalize_repo
 
 UNRESOLVED = emit.UNRESOLVED
 SUBJECT_RE = re.compile(r"\((?P<slug>[\w.-]+(?:/[\w.-]+)?)#(?P<issue>\d+)\)")
@@ -240,7 +240,7 @@ def observe_pr(rec: Recorder, gh: GhJson, pr: dict, markers: dict[int, list[dict
                         subject_id=f"{repo}#{number}:timeline:connected:{event['created_at']}",
                         ts=event["created_at"], pr=number,
                         attrs={"link_kind": "connected", "target_repo": None, "target_issue": None})
-    except Exception as exc:  # noqa: BLE001 -- recorded, never collapsed
+    except Exception as exc:  # recorded, never collapsed
         rec.status("failed", "timeline", pr=number, error_kind=_error_kind(exc))
         failed = True
 
@@ -253,7 +253,7 @@ def observe_pr(rec: Recorder, gh: GhJson, pr: dict, markers: dict[int, list[dict
             if data.get("closed_at"):
                 rec.add(event_type="issue.closed", source="gh-thread", subject_id=f"{repo}#{issue}",
                         ts=data["closed_at"], issue=issue)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             rec.status("failed", f"issue:{issue}", pr=number, error_kind=_error_kind(exc))
             failed = True
 
@@ -270,7 +270,7 @@ def observe_pr(rec: Recorder, gh: GhJson, pr: dict, markers: dict[int, list[dict
                             ts=run["completed_at"], sha=sha, pr=number,
                             attrs={"conclusion": run.get("conclusion"), "run_id": run["id"], "check": run.get("name"),
                                    **({"jobless_run": True} if run.get("jobless_run") else {})})
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             rec.status("failed", "ci", pr=number, error_kind=_error_kind(exc))
             failed = True
 
@@ -295,7 +295,7 @@ def marker_comments(gh: GhJson, repo: str) -> tuple[dict[tuple[str, int], list[d
                 continue
             found.setdefault((pr_repo, int(fields["pr"])), []).append(
                 {"id": comment["id"], "created_at": comment["created_at"], "fields": fields})
-        except Exception:  # noqa: BLE001 -- one comment never fails the listing
+        except Exception:  # one comment never fails the listing
             unreadable.append(comment.get("id") if isinstance(comment, dict) else None)
     return found, unreadable
 
@@ -328,7 +328,7 @@ def fetch_repo(repo: str, gh: GhJson, *, limit: int | None, started: str, regist
     try:
         merged = [p for p in gh(f"repos/{repo}/pulls?state=closed&per_page=100") if p.get("merged_at")]
         markers, unreadable = marker_comments(gh, repo)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         rec.status("failed", "list", error_kind=_error_kind(exc))
         rec.flush()
         return rec.totals
@@ -347,7 +347,7 @@ def fetch_repo(repo: str, gh: GhJson, *, limit: int | None, started: str, regist
             if other.flush():
                 rec.status("failed", "emit", key=f"{pr_repo}#{number}", error_kind="rejected",
                            marker_pr=f"{pr_repo}#{number}")
-        except Exception as exc:  # noqa: BLE001 -- one foreign PR never ends the run
+        except Exception as exc:  # one foreign PR never ends the run
             rec.status("failed", "marker", key=f"{pr_repo}#{number}", error_kind=_error_kind(exc),
                        marker_pr=f"{pr_repo}#{number}")
     merged.sort(key=lambda p: p["merged_at"], reverse=True)
@@ -359,7 +359,7 @@ def fetch_repo(repo: str, gh: GhJson, *, limit: int | None, started: str, regist
         ci = None
         try:
             ci = observe_pr(rec, gh, pr, markers, registry)
-        except Exception as exc:  # noqa: BLE001 -- one PR never ends the backfill
+        except Exception as exc:  # one PR never ends the backfill
             rec.status("failed", "pr", pr=pr.get("number"), error_kind=_error_kind(exc))
         rejected = rec.flush()
         # The per-PR ok follows the flush, so an observation emit() refused is

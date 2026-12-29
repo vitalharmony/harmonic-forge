@@ -18,12 +18,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "precheck"))
 def main() -> int:
     try:
         payload = json.loads(sys.stdin.buffer.read().decode("utf-8"))
-    except Exception:  # noqa: BLE001 - an unreadable payload decides nothing
+    except Exception:  # an unreadable payload decides nothing
         return 0
     try:
-        import lint  # noqa: PLC0415
+        import lint
         reason = lint.decide(payload)
-    except Exception:  # noqa: BLE001 - fail open: a lint fault never blocks a call
+    except Exception:  # fail open: a lint fault never blocks a call
         reason = None
     if reason:
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",

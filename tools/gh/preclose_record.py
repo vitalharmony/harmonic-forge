@@ -30,7 +30,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "hooks"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "onboard"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import preclose_passes  # noqa: E402
+import preclose_passes
 
 #: One `gh` call's limit. `hook_identity.run_gh` repeats a quick failure once.
 READ_SECONDS = 5
@@ -77,7 +77,7 @@ def enabled(repo: str) -> bool:
     raises: it cannot show that the repo keeps no records. Off for a test with
     no stand-in in `RUNNER`, but only in a scratch home folder, so the test
     switch on a real command turns nothing off."""
-    import manifest_scope  # noqa: PLC0415
+    import manifest_scope
     if RUNNER is None and _testing() and _scratch_home():
         return False
     if manifest_scope.home_project(repo) is not None:
@@ -99,15 +99,15 @@ def _runner(repo: str, seconds: int):
             return RUNNER(args, repo, seconds)
         if _testing():
             raise RuntimeError("a test, or HARMONIC_FORGE_TESTING=1, may not reach GitHub")
-        import close_gate  # noqa: PLC0415
-        import hook_identity  # noqa: PLC0415
+        import close_gate
+        import hook_identity
         return hook_identity.run_gh(args, repo=repo, timeout=seconds,
                                     gh_bin=close_gate.STATE.gh_bin)
     return call
 
 
 def heading(repo: str, issue: int) -> str:
-    import imc_waiver  # noqa: PLC0415
+    import imc_waiver
     return f"## Preclose record — {imc_waiver.issue_key(repo, issue) or f'{repo}#{issue}'}"
 
 
@@ -154,12 +154,12 @@ def _parse(comment: dict, repo: str, issue: int) -> dict:
 
 
 def _read(repo: str, issue: int) -> dict | None:
-    import manifest_scope  # noqa: PLC0415
-    import ui_grant  # noqa: PLC0415
+    import manifest_scope
+    import ui_grant
     project = manifest_scope.home_project(repo)
     try:
         comments = ui_grant.issue_comments(repo, issue, _runner(repo, READ_SECONDS))
-    except Exception as exc:  # noqa: BLE001 -- any failed read is "unreadable", never "none"
+    except Exception as exc:  # any failed read is "unreadable", never "none"
         raise RecordUnreadable(f"the preclose record on {repo}#{issue} could not be read "
                                f"({type(exc).__name__}: {str(exc)[:200]}).") from exc
     want = heading(repo, issue)
@@ -200,7 +200,7 @@ def publish(repo: str, issue: int, receipt: dict) -> None:
     `SystemExit` if it does not: the caller has then recorded nothing. The issue
     decides, not the post's own answer, so a post that landed and reported a
     failure is accepted, and it is read again before any second post."""
-    import imc_waiver  # noqa: PLC0415
+    import imc_waiver
     body = render(repo, issue, receipt)
     if len(body) > MAX_BODY:
         raise SystemExit(f"preclose-check: not recorded: the record is {len(body)} characters, over "
@@ -211,7 +211,7 @@ def publish(repo: str, issue: int, receipt: dict) -> None:
         try:
             imc_waiver.post_and_confirm(repo, issue, body, _runner(repo, POST_SECONDS))
             why = "the issue does not show it"
-        except (Exception, SystemExit) as exc:  # noqa: BLE001 -- it raises SystemExit
+        except (Exception, SystemExit) as exc:  # it raises SystemExit
             why = str(exc)[:300]
         _CACHE.pop((repo.strip().lower(), int(issue)), None)
         try:

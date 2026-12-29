@@ -39,7 +39,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "onboard"))
-from manifest_identity import repo_for_path_or_none, slot_env_or_none  # noqa: E402
+from manifest_identity import repo_for_path_or_none, slot_env_or_none
 
 
 class GhError(Exception):
@@ -64,7 +64,7 @@ def _run(args: list[str], cwd: str | None = None, board: bool = False) -> str:
     if board:
         # harmonic-forge#1396: a vitalharmony board query in a lane carries the
         # projects slot's token (projects_token.projects_env); others keep _ENV.
-        from projects_token import NoLaneToken, projects_env  # noqa: PLC0415
+        from projects_token import NoLaneToken, projects_env
         try:
             env = projects_env(args, _ENV)
         except NoLaneToken as exc:  # harmonic-forge#1466: never a keyring call
@@ -798,7 +798,7 @@ def _load_repo_boards() -> dict[str, tuple[str, str]]:
     this same repo, so reading it adds no dependency and removes the drift.
     """
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "onboard"))
-    from manifest import repo_boards  # noqa: PLC0415
+    from manifest import repo_boards
 
     return repo_boards()
 
@@ -1267,10 +1267,10 @@ def main() -> int:
         # "could not read the manifest" never reads as "nothing to audit".
         try:
             sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "onboard"))
-            from manifest import sweep_repos  # noqa: PLC0415
+            from manifest import sweep_repos
 
             from_manifest = sweep_repos()
-        except Exception as exc:  # noqa: BLE001 - any failure here must be loud
+        except Exception as exc:  # any failure here must be loud
             parser.error(f"--manifest-repos given but the manifest is unreadable: {exc}")
         if not from_manifest:
             parser.error("--manifest-repos given but the manifest lists no "

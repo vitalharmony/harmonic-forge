@@ -282,7 +282,7 @@ def main() -> int:
                   file=sys.stderr)
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart",
                                                  "additionalContext": text}}))
-    except Exception as exc:  # noqa: BLE001 - a SessionStart reminder never fails a session start
+    except Exception as exc:  # a SessionStart reminder never fails a session start
         print(f"role_digest: {type(exc).__name__}: no digest emitted", file=sys.stderr)
     return 0
 

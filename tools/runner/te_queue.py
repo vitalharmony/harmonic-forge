@@ -39,12 +39,12 @@ HERE = Path(__file__).resolve().parent
 for sub in ("lane", "gh"):
     sys.path.insert(0, str(HERE.parent / sub))
 sys.path.insert(0, str(HERE))
-import deny_check  # noqa: E402
-import fetch_lane1_context  # noqa: E402
-import item_list_cache  # noqa: E402
-import kill_runner  # noqa: E402
-import pitch_receipt  # noqa: E402
-import queue_state  # noqa: E402
+import deny_check
+import fetch_lane1_context
+import item_list_cache
+import kill_runner
+import pitch_receipt
+import queue_state
 
 REPO = "vitalharmony/harmonic-forge"
 BOARD_OWNER, BOARD_NUMBER = "vitalharmony", "3"
@@ -119,7 +119,7 @@ def add(path: Path, keys: list[str], checks=None) -> list[str]:
 
 def add_context() -> tuple[Path, str, dict]:
     """(SOURCE, its `origin/main` SHA, the runner's env) for the add-time checks."""
-    import sandbox  # noqa: PLC0415 -- the runner's credential boundary
+    import sandbox  # the runner's credential boundary
     source = HERE.parent.parent
     base = subprocess.run(["git", "-C", str(source), "rev-parse", "--verify", "origin/main"],
                           capture_output=True, text=True)
@@ -135,8 +135,8 @@ def add_context() -> tuple[Path, str, dict]:
 def item_failures(issue: int) -> list[str]:
     """The preflight's own per-item checks (`preflight.item_failures`).
     Imported here, not at module load: preflight imports this module."""
-    import tempfile  # noqa: PLC0415
-    import preflight  # noqa: PLC0415
+    import tempfile
+    import preflight
     source, base, env = add_context()
     with tempfile.TemporaryDirectory(prefix="te-queue-add-") as scratch:
         return preflight.item_failures(issue, source, base, Path(scratch), env)
@@ -178,7 +178,7 @@ def tier(issue: int) -> str | None:
             REPO, issue, BOARD_NUMBER, owner=BOARD_OWNER,
             run=lambda args: subprocess.run(args, capture_output=True, text=True,
                                             env=deny_check.runner_env()))
-    except Exception as exc:  # noqa: BLE001 -- any failure to read is a failure, never "no tier"
+    except Exception as exc:  # any failure to read is a failure, never "no tier"
         raise QueueError(f"cannot read the board Tier of F{issue}: {exc}") from exc
 
 
@@ -305,7 +305,7 @@ def snapshot_bundle(issue: int, pin: str, scratch: Path) -> Path:
     The oracle uses only this copy, so nothing done to the bundle on disk
     afterwards reaches it. The preflight runs this same function per item
     (harmonic-forge#1112 AC12); `te_run` runs it before the agent."""
-    import shutil  # noqa: PLC0415
+    import shutil
     snapshot = scratch / "bundle"
     try:
         shutil.copytree(bundle_dir(issue), snapshot, symlinks=True)

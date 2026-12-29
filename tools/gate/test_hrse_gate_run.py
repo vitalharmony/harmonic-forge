@@ -22,7 +22,7 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import hrse_gate_run as w  # noqa: E402
+import hrse_gate_run as w
 
 SHA = "c" * 40
 RULE = "(hrse-gate) NOPASSWD: /usr/local/libexec/hrse-gate consume *"

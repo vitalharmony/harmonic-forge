@@ -18,7 +18,7 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import run_merge_target_check as executor  # noqa: E402
+import run_merge_target_check as executor
 
 DECLARED = {
     "merge_target_check": {

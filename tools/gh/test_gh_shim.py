@@ -23,7 +23,7 @@ _INSTALLER = Path(__file__).parent / "install_gh_shim.sh"
 
 
 sys.path.insert(0, str(Path(__file__).parent))
-import gh_scan_patterns as real_patterns  # noqa: E402
+import gh_scan_patterns as real_patterns
 
 
 def _classify_for_real(fake) -> None:

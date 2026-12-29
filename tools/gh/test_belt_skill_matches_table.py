@@ -35,7 +35,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import watch_lane_posts  # noqa: E402
+import watch_lane_posts
 
 _SKILL_DIR = (Path(__file__).resolve().parent.parent.parent
               / "skills" / "belt-and-suspenders")
@@ -226,7 +226,7 @@ class BeltSkillMatchesCanonicalTableTests(unittest.TestCase):
         """harmonic-forge#1600 round-1 survivor 4: the skill reads tick output, so it
         names each tick script, and the sweep's line as housekeeping that keeps the tick silent."""
         sys.path.insert(0, str(_BELT_PLAN.parent))
-        import belt_plan  # noqa: PLC0415
+        import belt_plan
         skill = _SKILL_MD.read_text(encoding="utf-8")
         for script in re.findall(r"/(\w+\.py)", " ".join(belt_plan.TICK_COMMANDS)):
             self.assertIn(f"`{script}", skill)

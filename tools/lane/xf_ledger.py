@@ -72,9 +72,9 @@ def _refuses_real_root(target: Path) -> bool:
 def issue_dir(issue: object) -> str:
     """`owner__repo__N` for a readable issue key, else `_unkeyed`."""
     try:
-        from xf_envelope import normalized_issue  # noqa: PLC0415
+        from xf_envelope import normalized_issue
         key = normalized_issue(issue)
-    except Exception:  # noqa: BLE001 -- an unreadable key is unkeyed, never an error
+    except Exception:  # an unreadable key is unkeyed, never an error
         key = None
     if not key:
         return UNKEYED
@@ -146,7 +146,7 @@ def entries(issue: object) -> Iterator[tuple[Path, list[dict], Optional[bytes]]]
             try:
                 lines = path.read_text(encoding="utf-8").split("\n")
                 values = [json.loads(line) for line in lines if line.strip()]
-            except Exception as exc:  # noqa: BLE001 -- closes the class, not one type
+            except Exception as exc:  # closes the class, not one type
                 # harmonic-forge#2064 AC4: a decode error carries no path, so
                 # name the entry it came from. Sticky-wicket patch 1: any
                 # failure (a RecursionError from deep nesting, a MemoryError)
@@ -195,7 +195,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     args = parser.parse_args(argv)
     try:
         record(Path(args.envelope), Path(args.brief), args.issue)
-    except Exception as exc:  # noqa: BLE001 -- the ledger never fails the call
+    except Exception as exc:  # the ledger never fails the call
         print(f"cross_family_call: ledger not written ({type(exc).__name__}: {exc})", file=sys.stderr)
     return 0
 

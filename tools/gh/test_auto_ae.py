@@ -12,9 +12,9 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-import _auto_ae as auto  # noqa: E402
-import check_lane3_ready as clr  # noqa: E402
-import l1_post  # noqa: E402
+import _auto_ae as auto
+import check_lane3_ready as clr
+import l1_post
 
 REPO, ISSUE, KEY = "vitalharmony/hrse", 42, "H42"
 SHA = "a" * 40

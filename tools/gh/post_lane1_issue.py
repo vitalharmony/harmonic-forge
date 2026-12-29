@@ -177,7 +177,7 @@ def require_amendment_pitch(repo: str, issue: int, declared: str | None) -> bool
     """harmonic-forge#1426: a Lane 1 body amendment to a tooling-exception issue
     that already has a posted handoff declares design or wording; a design one
     needs a fresh pitch verdict. True when the edit must consume it."""
-    import pitch_receipt  # noqa: PLC0415
+    import pitch_receipt
     if os.environ.get("LANE") in pitch_receipt.NON_AMENDING_LANES:
         return False
     labels = issue_labels(repo, issue)
@@ -247,7 +247,7 @@ def main() -> None:
     consume_pitch = require_amendment_pitch(args.repo, args.issue, args.amendment)
     edit_issue_body(args.repo, args.issue, args.body_file, body)
     if consume_pitch:
-        import pitch_receipt  # noqa: PLC0415
+        import pitch_receipt
         pitch_receipt.consume(args.repo, args.issue, f"{args.repo}#{args.issue} body amendment")
     print(f"[l1-issue] {'amended' if amending else 'filled'} and refetched {args.repo}#{args.issue}")
 

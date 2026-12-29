@@ -101,10 +101,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import operator_queue  # noqa: E402
-import repos  # noqa: E402
-import tasklist_owed as owed  # noqa: E402
-from turn_question import asks_a_question, last_assistant_text  # noqa: E402
+import operator_queue
+import repos
+import tasklist_owed as owed
+from turn_question import asks_a_question, last_assistant_text
 
 SHAPE = ("<KEY> — <last action> · waiting on <who> <step>, with metadata.owner set "
          "(harmonic-forge#1477)")
@@ -130,7 +130,7 @@ def _closed_subject(key: str, subject: str) -> bool:
 
 
 def _repo_for(prefix: str) -> str | None:
-    import batch_auth  # noqa: PLC0415
+    import batch_auth
     for repo, value in batch_auth.REPO_PREFIXES.items():
         if value.upper() == prefix:
             return repo
@@ -376,7 +376,7 @@ def _park_decide(session: str, key: str, status) -> tuple[str, str] | None:
     it and the entry stays; the operator types `PARK <KEY>` again."""
     if status not in ("completed", "deleted"):
         return None
-    import park_grant  # noqa: PLC0415  (only this branch needs it)
+    import park_grant  # (only this branch needs it)
     if not park_grant.usable(session, key):
         return None
     if any(m.get("key") == key for m in owed.markers(session)):
@@ -484,7 +484,7 @@ def stop_decide(payload: dict) -> tuple[str, str]:
     # marker blocks are built exactly as before.
     try:
         owed_now = _owed_entries(session, entries)
-    except Exception as exc:  # noqa: BLE001 - the other sections must still block
+    except Exception as exc:  # the other sections must still block
         _note(f"owed entries not checked at Stop ({type(exc).__name__}: {exc})")
         owed_now = []
     if not found and not finished and not active and not owed_now:
@@ -559,7 +559,7 @@ def _owed_entries(session: str, entries: list[dict]) -> list[dict]:
     lane_dir = str(Path(__file__).resolve().parents[1] / "lane")
     if lane_dir not in sys.path:
         sys.path.insert(0, lane_dir)
-    import tick_scan  # noqa: PLC0415  (only Stop needs it)
+    import tick_scan  # (only Stop needs it)
     lane = os.environ.get("LANE", "").strip()
     return [e for e in entries
             if e.get("status") in tick_scan.OPEN and tick_scan.classify(e, lane) == "owed"]

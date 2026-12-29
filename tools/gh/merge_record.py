@@ -47,14 +47,14 @@ _TOOLS = Path(__file__).resolve().parents[1]
 for _folder in ("onboard", "hooks", "gh"):
     sys.path.insert(0, str(_TOOLS / _folder))
 
-import _carry_forward as carry  # noqa: E402
-import block_missing_preclose_inspection as guard  # noqa: E402
-import check_lane3_ready as clr  # noqa: E402
-import gate_ci  # noqa: E402
-import manifest_scope  # noqa: E402
-import merge_grant  # noqa: E402
-import preclose_passes  # noqa: E402
-import preclose_record  # noqa: E402
+import _carry_forward as carry
+import block_missing_preclose_inspection as guard
+import check_lane3_ready as clr
+import gate_ci
+import manifest_scope
+import merge_grant
+import preclose_passes
+import preclose_record
 
 CONTEXT = "merge-record"
 #: GitHub's limit on a status description.
@@ -315,7 +315,7 @@ def judge(repo: str, number: int, head: str, account: str) -> tuple[str, str]:
         return decide(gather(repo, number, head, account), datetime.now(timezone.utc))
     except ReadFailed as exc:
         return "failure", f"could not read {exc}"
-    except (Exception, SystemExit) as exc:  # noqa: BLE001 -- a fault never reads as a record
+    except (Exception, SystemExit) as exc:  # a fault never reads as a record
         return "failure", f"could not be judged: {type(exc).__name__}: {exc}"
 
 

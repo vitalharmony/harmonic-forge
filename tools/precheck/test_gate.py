@@ -20,10 +20,10 @@ FORGE = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(FORGE / "tools" / "gh"))
 sys.path.insert(0, str(FORGE / "tools" / "lane"))
-import force_grant  # noqa: E402
-import gate  # noqa: E402
+import force_grant
+import gate
 shell_parse = gate.shell_parse
-import gate_receipt as R  # noqa: E402
+import gate_receipt as R
 
 SESSION = "sess-1291"
 #: The sample gated call: kill_check's real run, keyed to an issue. preclose_check's
@@ -170,7 +170,7 @@ class Decision3RefusalText(GateCase):
         self.assertIsNotNone(self.decide("lanes-claude --unknown --dry-run"))
 
     def test_lane1_rebase_precheck_is_flag_first(self) -> None:
-        import lane1_rebase  # noqa: PLC0415
+        import lane1_rebase
         reason = self.decide(f"python3 tools/lane/lane1_rebase.py {self.repo} 1291 main")
         printed = shlex.split(reason.split("\n")[2].strip())
         self.assertEqual(printed[2], "--check")
@@ -333,7 +333,7 @@ class Decision7FailOpen(GateCase):
         payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": "grep repo_hygiene f"},
                               "session_id": SESSION, "cwd": str(self.repo)})
         sys.path.insert(0, str(FORGE / "tools" / "hooks"))
-        import precheck_gate  # noqa: PLC0415
+        import precheck_gate
         out = io.StringIO()
         with mock.patch.dict(sys.modules, {"gate": None}), contextlib.redirect_stdout(out), \
                 mock.patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(payload.encode()))):
@@ -349,7 +349,7 @@ class ReforgeToolSideBackstop(GateCase):
     def test_every_precheck_mode_names_its_backstop(self) -> None:
         # harmonic-forge#1291 sticky-wicket: a mode never declares it has no
         # backstop. harmonic-forge#1771: now each must name it.
-        import effects  # noqa: PLC0415
+        import effects
         modes = [m for _, m in effects.precheck_modes(R.registry())]
         self.assertTrue(modes)
         self.assertFalse([m["name"] for m in modes if "backstop" not in m])
@@ -371,7 +371,7 @@ class ReforgeToolSideBackstop(GateCase):
                 self.assertIsNotNone(R.consume(tool, argv, cwd=self.repo))
 
     def test_check_lane3_ready_refuses_mark_active_before_any_read(self) -> None:
-        import check_lane3_ready  # noqa: PLC0415
+        import check_lane3_ready
         with mock.patch.object(check_lane3_ready, "fetch_comments", side_effect=AssertionError("no read")), \
                 mock.patch.object(check_lane3_ready, "clear_marker"), \
                 mock.patch.object(check_lane3_ready, "mark_active", side_effect=AssertionError("no mark")), \
@@ -588,7 +588,7 @@ class CommentDryRun(GateCase):
     --dry-run; after the tool's own dry run the same call is allowed."""
 
     def _tool_main(self, module, argv: list[str], env: dict) -> None:
-        import post_lane1_issue  # noqa: PLC0415
+        import post_lane1_issue
         tool = str(FORGE / "tools" / "gh" / f"{module.__name__}.py")
         with mock.patch.object(sys, "argv", [tool, *argv]), \
                 mock.patch.dict(os.environ, {"HF_CALLER_CWD": str(self.repo), "LANE": "1", **env}), \
@@ -604,7 +604,7 @@ class CommentDryRun(GateCase):
                 self.assertEqual(module.main(), 0)
 
     def test_post_comment_real_post_is_refused_then_allowed_after_the_mise_dry_run(self) -> None:
-        import post_comment  # noqa: PLC0415
+        import post_comment
         (self.repo / "b.md").write_text("a comment\n")
         call = "mise run post-comment -- --issue 1 --file b.md"
         reason = self.decide(call)
@@ -617,7 +617,7 @@ class CommentDryRun(GateCase):
     def test_lane_comment_real_post_is_refused_then_allowed_after_the_mise_dry_run(self) -> None:
         """harmonic-forge#1920: the wrapper passes the caller's arguments through,
         so the tool's receipt is the one the gate looks up."""
-        import post_lane_discussion  # noqa: PLC0415
+        import post_lane_discussion
         (self.repo / "b.md").write_text("a comment\n")
         call = "mise run lane-comment -- --issue 1 --kind discussion --file b.md"
         reason = self.decide(call)
@@ -630,7 +630,7 @@ class CommentDryRun(GateCase):
 
     def test_post_comment_injected_repo_unstripped_never_meets(self) -> None:
         """Kill check 3's target: the receipt binds the argv the gate fingerprints."""
-        import post_comment  # noqa: PLC0415
+        import post_comment
         (self.repo / "b.md").write_text("a comment\n")
         with mock.patch.object(post_comment, "gate_argv", side_effect=lambda argv=None: list(sys.argv[1:])):
             self._tool_main(post_comment, ["--repo", "vitalharmony/harmonic-forge", "--issue", "1",
@@ -678,7 +678,7 @@ class TildeQuoting(GateCase):
 
     def test_a_receipt_for_the_quoted_argv_meets_the_gate(self) -> None:
         # AC1: the tool receives `~/notes` for the quoted form and records that.
-        import post_comment  # noqa: PLC0415
+        import post_comment
         CommentDryRun._tool_main(self, post_comment, ["--repo", "vitalharmony/harmonic-forge", "--issue", "1",
                                                       "--body", "~/notes", "--dry-run"], {"MISE_TASK_NAME": ""})
         for word in ("'~/notes'", '"~/notes"'):
@@ -725,7 +725,7 @@ class TildeQuoting(GateCase):
 
     def test_cd_tilde_user_binds_that_users_home_only_unquoted(self) -> None:
         # Sticky-wicket PATCH: `cd ~user/w` is expanded as bash does it.
-        import getpass  # noqa: PLC0415
+        import getpass
         cwd = str(self.repo)
         user = getpass.getuser()
         bare = shell_parse.simple_commands(f"cd ~{user}/w")[0]
@@ -1092,7 +1092,7 @@ class RewriteToPrecheck(GateCase):
     def hook(self, command: str, session: str = SESSION, **extra) -> dict | None:
         """The hook's own printed output for one Bash call."""
         sys.path.insert(0, str(FORGE / "tools" / "hooks"))
-        import precheck_gate  # noqa: PLC0415
+        import precheck_gate
         payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": command, **extra},
                               "session_id": session, "cwd": str(self.repo), "tool_use_id": "tu-1"})
         out = io.StringIO()
@@ -1198,9 +1198,9 @@ class RewriteToPrecheck(GateCase):
 
     def test_the_rewrite_is_its_own_outcome_and_the_run_joins_it(self) -> None:
         # AC4
-        import budget  # noqa: PLC0415
-        import gate_report  # noqa: PLC0415
-        import record_precheck_outcome  # noqa: PLC0415
+        import budget
+        import gate_report
+        import record_precheck_outcome
         self.hook(FORCE_CMD)
         (row,) = self.rows()
         self.assertEqual((row["outcome"], row["tool"], row["mode"]), ("rewritten-precheck", KILL, MODE))

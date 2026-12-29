@@ -37,7 +37,7 @@ from unittest.mock import patch
 _LANE = Path(__file__).resolve().parent
 _TOOLS = _LANE.parent
 sys.path.insert(0, str(_LANE))
-import tmp_sweep  # noqa: E402
+import tmp_sweep
 
 OLD = 3 * 60 * 60
 DAY_OLD = 25 * 60 * 60

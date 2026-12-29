@@ -12,8 +12,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools" / "onboard"))
-import adopter_test  # noqa: E402
-import app_install  # noqa: E402
+import adopter_test
+import app_install
 
 README = ROOT / "README.md"
 PAGE = ROOT / "docs" / "first-ticket.md"

@@ -14,8 +14,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "onboard"))
 
-import archive  # noqa: E402
-import ci_history_export as cix  # noqa: E402
+import archive
+import ci_history_export as cix
 
 WHEN = datetime(2026, 9, 30, 3, 0, tzinfo=timezone.utc)
 

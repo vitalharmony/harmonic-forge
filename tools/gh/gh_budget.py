@@ -82,7 +82,7 @@ def note(name: str, headers: str) -> None:
     reader one request, never the call in hand."""
     try:
         parsed = parse(headers)
-    except Exception:  # noqa: BLE001 -- as in _store
+    except Exception:  # as in _store
         return
     if parsed is not None:
         resource, figure = parsed
@@ -125,7 +125,7 @@ def _store(name: str, key: str, value: object) -> None:
                 os.replace(tmp, path)
             finally:
                 Path(tmp).unlink(missing_ok=True)
-    except Exception:  # noqa: BLE001 -- accounting never fails the call it counts
+    except Exception:  # accounting never fails the call it counts
         return
 
 

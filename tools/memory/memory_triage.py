@@ -69,7 +69,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from memory_lint import (  # noqa: E402
+from memory_lint import (
     _body_text,
     _parse_frontmatter,
     field as fm_field,
@@ -77,7 +77,7 @@ from memory_lint import (  # noqa: E402
     memory_files,
     resolve_store,
 )
-from memory_promotion import _allow_unpromoted  # noqa: E402
+from memory_promotion import _allow_unpromoted
 
 #: Recurrences at or above this file under the filing bar's test 2. Below it, a
 #: FOLD is still reported but marked "batch", not "file" -- a true observation

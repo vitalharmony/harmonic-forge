@@ -39,13 +39,13 @@ _TOOLS = Path(__file__).resolve().parents[1]
 for _folder in ("settings", "onboard", "hooks", "gh"):
     sys.path.insert(0, str(_TOOLS / _folder))
 
-import _carry_forward as carry  # noqa: E402
-import batch_auth  # noqa: E402
-import imc_waiver  # noqa: E402
-import release_grant  # noqa: E402
-from _lane3_env import FORGE_REPO as REPO  # noqa: E402
-from hook_identity import slot_env  # noqa: E402
-from instance import local_time  # noqa: E402
+import _carry_forward as carry
+import batch_auth
+import imc_waiver
+import release_grant
+from _lane3_env import FORGE_REPO as REPO
+from hook_identity import slot_env
+from instance import local_time
 
 #: `None` means the folder below at call time: a test patching it never reaches the real one.
 STATE_DIR: Path | None = None
@@ -229,7 +229,7 @@ def _post(posted: dict, key: str, by: str, body: str, said: str, runner) -> str:
         url = imc_waiver.post_and_confirm(REPO, int(key[1:]), body, runner)
         posted.setdefault(key, {})[by] = body.rsplit("\n", 1)[1]
         imc_waiver.write_json_atomic(posted_path(), posted)
-    except (Exception, SystemExit) as exc:  # noqa: BLE001 -- one key never stops the next
+    except (Exception, SystemExit) as exc:  # one key never stops the next
         return f"merge-grant: {key} {by}: {NOT_POSTED}: {type(exc).__name__}: {exc}"
     return f"merge-grant: {key} {by}: {said} -- {url}"
 
@@ -318,7 +318,7 @@ def sync(only: str | None = None, *, state_path: Path | None = None, runner=None
     def attempt(what: str, step) -> None:
         try:
             said = step()
-        except Exception as exc:  # noqa: BLE001 -- one unreadable grant never stops the next
+        except Exception as exc:  # one unreadable grant never stops the next
             said = f"merge-grant: {what}: {NOT_POSTED}: {type(exc).__name__}: {exc}"
         lines.extend([said] if isinstance(said, str) else said or [])
 

@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import xf_ledger  # noqa: E402
+import xf_ledger
 
 HEAD = "a" * 40
 OTHER = "b" * 40

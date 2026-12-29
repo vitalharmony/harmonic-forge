@@ -227,7 +227,7 @@ def _deployed_heavy_slot():
     `heavy_slot_rank` already imported are restored afterward."""
     try:
         lane = _deployed_root() / "tools" / "lane"
-    except Exception as exc:  # noqa: BLE001 -- an unresolved root runs unmanaged, it never stops the run
+    except Exception as exc:  # an unresolved root runs unmanaged, it never stops the run
         print(f"heavy-slot: WARNING: forge root unresolved, running unmanaged: {exc}", file=sys.stderr)
         return None
     missing = [name for name in ("heavy_slot.py", "heavy_slot_rank.py") if not (lane / name).is_file()]
@@ -240,7 +240,7 @@ def _deployed_heavy_slot():
         # heavy_slot.py's own `import heavy_slot_rank` finds this one in sys.modules.
         _load("heavy_slot_rank", lane / "heavy_slot_rank.py")
         return _load("_scratch_deployed_heavy_slot", lane / "heavy_slot.py")
-    except Exception as exc:  # noqa: BLE001 -- a broken tool runs unmanaged, it never stops the run
+    except Exception as exc:  # a broken tool runs unmanaged, it never stops the run
         print(f"heavy-slot: WARNING: deployed copy in {lane} not loaded, running unmanaged: {exc!r}",
               file=sys.stderr)
         return None

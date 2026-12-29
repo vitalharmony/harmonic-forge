@@ -32,9 +32,9 @@ from pathlib import Path
 _HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(_HERE))
 
-import _carry_forward  # noqa: E402
-import check_lane3_ready as clr  # noqa: E402
-import gate_ci  # noqa: E402
+import _carry_forward
+import check_lane3_ready as clr
+import gate_ci
 
 KIND = "retest"
 #: The verdicts a Retest may rule on. A PASS needs no ruling.
@@ -46,7 +46,7 @@ _KIND_RETEST = re.compile(r"(?<![\w-])kind=retest\b")
 
 
 def _watch():
-    import lane_comment_grammar  # noqa: PLC0415 -- lazy: it imports _carry_forward
+    import lane_comment_grammar  # lazy: it imports _carry_forward
     return lane_comment_grammar
 
 

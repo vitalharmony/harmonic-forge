@@ -17,8 +17,8 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import emit  # noqa: E402
-import fetch_pr_observations as fpo  # noqa: E402
+import emit
+import fetch_pr_observations as fpo
 
 STARTED = "2026-10-23T00:00:00Z"
 def marker(issue_repo: str, issue: int, pr_repo: str, pr: int) -> str:

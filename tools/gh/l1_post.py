@@ -22,9 +22,9 @@ from _sweep_tier import NO_TIER_MESSAGE, parse_write_tier
 
 PLATFORM_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(PLATFORM_ROOT / "tools" / "onboard"))
-from manifest_invoking import ManifestError, refuse_board_ci, require_onboarded  # noqa: E402
-from manifest_identity import apply_project_identity, project_for_path  # noqa: E402
-import manifest_scope  # noqa: E402  (harmonic-forge#1596: the home-repo rule)
+from manifest_invoking import ManifestError, refuse_board_ci, require_onboarded
+from manifest_identity import apply_project_identity, project_for_path
+import manifest_scope  # (harmonic-forge#1596: the home-repo rule)
 
 # harmonic-forge#219: shared item-list cache, consolidating 4 previously
 # independent duplicate `gh project item-list` fetches. Falls back to a
@@ -40,8 +40,8 @@ except ImportError:
 # gate uses, so the readiness-marker snapshot can never diverge from what
 # Lane 3's own CI-outrun guard already considers authoritative.
 import gate_ci
-import markdown_strip  # noqa: E402  (harmonic-forge#1718: the Affected Files table reader)
-import _caller_path  # noqa: E402
+import markdown_strip  # (harmonic-forge#1718: the Affected Files table reader)
+import _caller_path
 sys.path.insert(0, str(PLATFORM_ROOT / "tools" / "telemetry"))
 try:
     import eras as _eras  # harmonic-forge#1000: the one reader of a spec's classes= footer
@@ -50,7 +50,7 @@ except ImportError:  # pragma: no cover - platform checkout absent
 
 # harmonic-forge#691 (AC1'). The belt-candidate writer, core since
 # harmonic-forge#1593, so it is imported unconditionally.
-import candidate_store  # noqa: E402
+import candidate_store
 
 # harmonic-forge#1564: a posted handoff discharges the issue's recorded R-0352
 # deferral at the writer, so Lane 1's belt stops watching it for a `go`.
@@ -68,8 +68,8 @@ except ImportError:
 # import falls back to the table below (a recorded residual), so a missing import
 # never blocks a real post over a heading-strictness nicety.
 sys.path.insert(0, str(PLATFORM_ROOT / "tools" / "hooks"))
-import check_receipt  # noqa: E402  (harmonic-forge#1134: reuse a same-SHA scratch receipt)
-from blind_repeat import REMOTE_FIX_MARKER  # noqa: E402  (harmonic-forge#1750)
+import check_receipt  # (harmonic-forge#1134: reuse a same-SHA scratch receipt)
+from blind_repeat import REMOTE_FIX_MARKER  # (harmonic-forge#1750)
 try:
     from batch_auth import REPO_PREFIXES as _REPO_PREFIXES
 except ImportError:
@@ -108,23 +108,23 @@ except ImportError:
 # harmonic-forge#838: a sibling module, imported by path so the check works
 # however this file is loaded (tests load it by file location).
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import gh_copy  # noqa: E402  (harmonic-forge#2167: never raises)
-import pitch_receipt  # noqa: E402
-import sticky_receipt  # noqa: E402
-import orphan_report  # noqa: E402  (hrse#2218: report-only, never changes a post)
-import _prod_run  # noqa: E402
-import _scenario_trace  # noqa: E402
-import _consumers_field  # noqa: E402  (harmonic-forge#1502)
-import _external_field  # noqa: E402  (harmonic-forge#1693)
-import _scratch, _dry_run_failures  # noqa: E402  (harmonic-forge#949, harmonic-forge#1544)
-import _manifest_compare  # noqa: E402  (harmonic-forge#1539)
-import _carry_forward  # noqa: E402  (harmonic-forge#1036)
-import _retest  # noqa: E402  (harmonic-forge#1694)
-import _lane3_env  # noqa: E402  (harmonic-forge#1218)
-import ui_grant  # noqa: E402  (harmonic-forge#1274)
-import _route_snapshot  # noqa: E402  (harmonic-forge#1231)
-import route_store  # noqa: E402  (harmonic-forge#1318; on sys.path through _route_snapshot)
-import ci_outage  # noqa: E402  (harmonic-forge#1565)
+import gh_copy  # (harmonic-forge#2167: never raises)
+import pitch_receipt
+import sticky_receipt
+import orphan_report  # (hrse#2218: report-only, never changes a post)
+import _prod_run
+import _scenario_trace
+import _consumers_field  # (harmonic-forge#1502)
+import _external_field  # (harmonic-forge#1693)
+import _scratch, _dry_run_failures  # (harmonic-forge#949, harmonic-forge#1544)
+import _manifest_compare  # (harmonic-forge#1539)
+import _carry_forward  # (harmonic-forge#1036)
+import _retest  # (harmonic-forge#1694)
+import _lane3_env  # (harmonic-forge#1218)
+import ui_grant  # (harmonic-forge#1274)
+import _route_snapshot  # (harmonic-forge#1231)
+import route_store  # (harmonic-forge#1318; on sys.path through _route_snapshot)
+import ci_outage  # (harmonic-forge#1565)
 
 HANDOFF_HEADINGS = [
     "Issue", "Lane 3 Gate Variant", "Affected Files", "Root Cause / Entry Point",
@@ -365,7 +365,7 @@ def run(*args: str, cwd: Path | None = None,
     # harmonic-forge#1425: a board command (`gh project ...`) in a lane carries
     # the projects slot's token; the lane's own token cannot read a user board.
     if env is None and args[:2] == ("gh", "project"):
-        from projects_token import NoLaneToken, projects_env  # noqa: PLC0415
+        from projects_token import NoLaneToken, projects_env
         try:
             env = projects_env(list(args))
         except NoLaneToken as exc:  # harmonic-forge#1466: never a keyring call
@@ -377,7 +377,7 @@ def board_run(cmd: Iterable[str], owner: str) -> subprocess.CompletedProcess[str
     """A board read handed to item_list_cache (`gh api graphql` or `gh project`):
     in a lane it carries the projects slot's token for `owner`'s board
     (harmonic-forge#1425, projects_token.projects_env)."""
-    from projects_token import NoLaneToken, projects_env  # noqa: PLC0415
+    from projects_token import NoLaneToken, projects_env
     cmd = list(cmd)
     try:
         env = projects_env(cmd, owner=owner)
@@ -494,13 +494,13 @@ def _spec_body(repo: str, spec_comment, issue: int) -> str:
         fail(f"--spec-comment {spec_comment} is not a comment on {repo}#{issue} "
              f"(it belongs to {issue_url or 'an unknown issue'}) -- name this issue's Lane 3 spec "
              "(harmonic-forge#1115)")
-    import _auto_ae  # noqa: PLC0415
+    import _auto_ae
     if not _auto_ae._is_spec({"body": body}):
         fail(f"--spec-comment {spec_comment} carries no Lane 3 spec marker (a `kind=spec` footer "
              "or a `Lane 3 Test Spec` heading) -- name this issue's Lane 3 spec (harmonic-forge#1115)")
     # harmonic-forge#1179 sticky-wicket PATCH: an older spec would let its
     # flags (or their absence) decide what the AE must answer.
-    import check_lane3_ready  # noqa: PLC0415
+    import check_lane3_ready
     specs = [c for c in check_lane3_ready.fetch_comments(repo, issue) if _auto_ae._is_spec(c)]
     newest = max(specs, key=lambda c: c["id"])["id"] if specs else None
     if newest is None or int(newest) != int(spec_comment):
@@ -571,7 +571,7 @@ ISSUE_PLACEHOLDER = re.compile(r"#ISSUE\b|\{ISSUE\}|\bISSUE_[A-Z]+\b")
 def reject_unfilled_issue_placeholder(body: str) -> None:
     """Refuse `#ISSUE`, `{ISSUE}` or an all-caps `ISSUE_<WORD>` outside fenced
     blocks, naming the first token; a fenced block may quote one as evidence."""
-    import _standing_grant  # noqa: PLC0415
+    import _standing_grant
     match = ISSUE_PLACEHOLDER.search(_standing_grant._unquoted(body))
     if match:
         fail(f"body carries an unfilled issue-number placeholder `{match.group(0)}` (harmonic-forge#1504): "
@@ -1133,7 +1133,7 @@ def grant_on_main(body: str, sha: str) -> bool:
     """harmonic-forge#858: an AE citing R-0374 posted at the current
     origin/main tip (the production step after the squash merge). Only the
     tip: an older main commit reached through another branch name is not it."""
-    import _standing_grant  # noqa: PLC0415
+    import _standing_grant
     if not _standing_grant.cites_grant(body):
         return False
     tip = run("git", "rev-parse", "origin/main")
@@ -1160,7 +1160,7 @@ def merged_readonly_refusal(body: str, sha: str, spec_body: str | None,
     mention fails closed); `sha` an ancestor of a freshly fetched origin/main;
     no `--prod-run`; no `--ack-no-pr-required`; no R-0374 citation (a grant AE
     keeps its own path)."""
-    import _standing_grant  # noqa: PLC0415
+    import _standing_grant
     lines = _merged_readonly_lines(body)
     reasons: list[str] = []
     if len(lines) != 1:
@@ -1221,8 +1221,8 @@ def validate_grant_ae(body: str, repo: str, issue: int, sha: str,
     """harmonic-forge#858: an AE claiming the operator's standing grant
     (R-0374) is checked against the thread before it posts, and never rides
     an operator-attributed no-PR override no operator gave."""
-    import _standing_grant  # noqa: PLC0415
-    import check_lane3_ready  # noqa: PLC0415
+    import _standing_grant
+    import check_lane3_ready
     if not _standing_grant.cites_grant(body):
         return
     if ack_no_pr_required is not None:
@@ -1239,8 +1239,8 @@ def validate_auto_ae(body: str, sweep_body: str | None, repo: str, issue: int, s
                      ack_no_pr_required: str | None) -> None:
     """harmonic-forge#874: an AE claiming auto-AE (R-0378) is checked against
     the toggle, the issue's BATCH lease and the thread before it posts."""
-    import _auto_ae  # noqa: PLC0415
-    import check_lane3_ready  # noqa: PLC0415
+    import _auto_ae
+    import check_lane3_ready
     if not _auto_ae.cites_auto_ae(body):
         return
     reason = _auto_ae.auto_ae_refusal(
@@ -1463,7 +1463,7 @@ def validate_ae_external_calls(ae_body: str, swept: frozenset[str] | None) -> No
 
 def _newest_in(comments: list[dict], sha: str, kind: str) -> str | None:
     """The body of the newest `kind=` comment on `sha` in `comments`, or None."""
-    import check_lane3_ready  # noqa: PLC0415
+    import check_lane3_ready
     found = [c for c in comments if (m := check_lane3_ready.FOOTER_KIND.search(c.get("body", "")))
              and m.group(1).lower() == kind
              and check_lane3_ready.same_sha(check_lane3_ready.footer_sha(c), sha)]
@@ -1472,7 +1472,7 @@ def _newest_in(comments: list[dict], sha: str, kind: str) -> str | None:
 
 def _newest_on_sha(repo: str, issue: int, sha: str, kind: str) -> str | None:
     """The body of the newest `kind=` comment on `sha`, or None."""
-    import check_lane3_ready  # noqa: PLC0415
+    import check_lane3_ready
     return _newest_in(check_lane3_ready.fetch_comments(repo, issue), sha, kind)
 
 
@@ -1532,7 +1532,7 @@ def validate_sweep_after_prod_run_ae(comments: list[dict], sha: str, sweep_body:
     runner's own read, `check_lane3_ready.latest_by_kind`; operator ruling D57),
     carries any `prod-run=` footer field. `raw_field`, not `declared`: a
     malformed declaration still requires P (fails closed)."""
-    import check_lane3_ready  # noqa: PLC0415
+    import check_lane3_ready
     newest = check_lane3_ready.latest_by_kind(comments, "ae")
     for ae in (_newest_in(comments, sha, "ae"), newest.get("body", "") if newest else None):
         if ae is not None and _prod_run.raw_field(ae) is not None:
@@ -1545,7 +1545,7 @@ def validate_sweep_after_prod_run_ae(comments: list[dict], sha: str, sweep_body:
 #: post_lane_discussion.py at spec-post time, so the two can never disagree
 #: (reforged after preclose pass 2: each file once re-matched the line with
 #: its own regex). The prose **Authorized:** line is never read for this.
-import ae_by_name  # noqa: E402
+import ae_by_name
 
 
 def spec_ae_by_name(spec_body: str) -> set[str]:
@@ -1628,7 +1628,7 @@ def footer_live_case_ids(spec_body: str) -> set[str]:
 def validate_sweep_script_reads(sweep_body: str, spec_body: str) -> None:
     """harmonic-forge#2007: each helper a case declares in the spec is read by
     a `Ran:` line in that case's sweep block (`sweep_script_reads`)."""
-    import sweep_script_reads  # noqa: PLC0415
+    import sweep_script_reads
     problems = sweep_script_reads.unread_helpers(sweep_body, spec_body, spec_is_tier_p(spec_body))
     if problems:
         fail("the sweep vouches for a case without reading the Lane 3 helper it declares "
@@ -1881,7 +1881,7 @@ def _rest_field_values(repo: str, owner: str, number: str, issue: int,
     """Each named field's value read over REST (harmonic-forge#2055), or None
     when the caller must use its GraphQL read: another account's board, a
     refused call, an issue the list does not hold, or a field with no entry."""
-    import board_rest  # noqa: PLC0415
+    import board_rest
     if not board_rest.applies(owner):
         return None
     try:
@@ -1903,7 +1903,7 @@ def board_field_names(owner: str, number: str) -> set[str]:
     harmonic-forge#989 AC2: a failed read fails the gate. It is never read as
     "this board defines no fields", which would silently pass every handoff.
     """
-    import board_rest  # noqa: PLC0415
+    import board_rest
     if board_rest.applies(owner):  # harmonic-forge#2055: REST first, every page read
         try:
             return {field["name"] for field in
@@ -2096,7 +2096,7 @@ def validate_milestone_set(repo: str, issue: int) -> None:
     )
 
 
-import release_milestone  # noqa: E402  (harmonic-forge#1382 C1: the one definition)
+import release_milestone  # (harmonic-forge#1382 C1: the one definition)
 _RELEASE_TITLE = release_milestone.RELEASE_TITLE
 
 
@@ -3310,7 +3310,7 @@ AUDIT_RATE = 10
 
 
 def _audit_sampled() -> bool:
-    import secrets  # noqa: PLC0415
+    import secrets
     return secrets.randbelow(AUDIT_RATE) == 0
 
 
@@ -3565,8 +3565,8 @@ def _emit_attempt(repo: str, issue: int, sha: str, outcome: str, attempt: dict) 
         telemetry = str(Path(__file__).resolve().parent.parent / "telemetry")
         if telemetry not in sys.path:
             sys.path.insert(0, telemetry)
-        import archive  # noqa: PLC0415
-        import emit as telemetry_emit  # noqa: PLC0415
+        import archive
+        import emit as telemetry_emit
         origin = archive.origin_for_repo(repo)
         result_state = attempt.get("local_check_result", "not-run")
         ci_state = attempt.get("ci_state", "not-taken")
@@ -3588,7 +3588,7 @@ def _emit_attempt(repo: str, issue: int, sha: str, outcome: str, attempt: dict) 
             print(f"[l1-post] ready-for-l3 telemetry rejected: {counts['rejected']}", file=sys.stderr)
     except KeyboardInterrupt:
         raise
-    except BaseException as exc:  # noqa: BLE001 - telemetry never changes the outcome
+    except BaseException as exc:  # telemetry never changes the outcome
         # BaseException, not Exception: a SystemExit raised inside the telemetry
         # path must not replace the error l1_post is already propagating
         # (post-verdict cross-family finding).
@@ -3619,7 +3619,7 @@ def _refuse_if_ci_red(repo: str, issue: int, sha: str, attempt: dict | None, *,
         state, detail = gate_ci.ci_conclusion(source_repo, sha, required={"verify"},
                                               reader=_ci_reader(source_repo),
                                               visible_bad_out=visible_bad)
-    except Exception:  # noqa: BLE001 - fail open
+    except Exception:  # fail open
         return None
     if state == "pending" and visible_bad:
         # harmonic-forge#894 post-verdict finding 1: a red job beside a running
@@ -3685,7 +3685,7 @@ def _ae_ci_gate(repo: str, issue: int, sha: str, ack_no_pr_required: str | None,
             if state != "green" and ack_no_pr_required is not None and gate_ci.no_pr_ack_release(
                     source_repo, sha, required, state, reader=reader):
                 return "ci-no-pr-acknowledged"
-    except Exception as exc:  # noqa: BLE001 - fail closed
+    except Exception as exc:  # fail closed
         state, detail = "unknown", f"the CI read raised {type(exc).__name__}: {exc}"
     if state == "green":
         return "ci-green"
@@ -3725,10 +3725,10 @@ def _record_attrib(repo: str, issue: int, kind: str, lane: str, comment_url=None
     evidence (AC10). Never fails the post."""
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "telemetry"))
-        import attrib  # noqa: E402
+        import attrib
         attrib.append(os.environ.get("CLAUDE_CODE_SESSION_ID"), f"{repo}#{issue}", lane, None,
                       f"post:{kind}", comment_url=comment_url)
-    except BaseException:  # noqa: BLE001
+    except BaseException:
         pass
 
 
@@ -3755,7 +3755,7 @@ def post_kind(
         return posted
     except KeyboardInterrupt:
         raise  # an operator abort is not a refusal, and records nothing
-    except BaseException:  # noqa: BLE001 - re-raised below, so no outcome changes
+    except BaseException:  # re-raised below, so no outcome changes
         # SystemExit (every `fail()`) and any other error, such as an OSError
         # from the receipt write after the comment landed (sticky-wicket PATCH).
         if not attempt["emitted"]:
@@ -3853,7 +3853,7 @@ def _post_kind(
                     ci_state = (gate_ci.ci_conclusion(source_repo, sha, required={"verify"},
                                                       reader=_ci_reader(source_repo))[0]
                                 if source_repo else "unknown")
-                except Exception:  # noqa: BLE001
+                except Exception:
                     ci_state = "unknown"
                 attempt["ci_state"] = ci_state
                 attempt["emitted"] = True
@@ -4019,7 +4019,7 @@ def _post_kind(
         # before the fallible receipt write, so a local failure cannot skip it.
         try:
             _deferral_store.discharge_deferral(repo, issue, reason="handoff posted")
-        except Exception as exc:  # noqa: BLE001 - a posted handoff never fails here
+        except Exception as exc:  # a posted handoff never fails here
             print(f"[l1-post] deferral not discharged: {type(exc).__name__}: {exc}")
     if kind == "handoff":
         # harmonic-forge#838 (F838 preclose pass 1): a verdict covers the one
@@ -4139,7 +4139,7 @@ def validate_retest_ruling(body: str) -> None:
 
 def refuse_retest(repo: str, issue: int, gate_result: int, sha: str) -> None:
     """harmonic-forge#1694 AC2: every live check on the named gate report."""
-    import check_lane3_ready  # noqa: PLC0415
+    import check_lane3_ready
     refusals = _retest.validate(check_lane3_ready.fetch_comments(repo, issue), gate_result, sha)
     if refusals:
         listing = "\n".join(f"{n}. {r}" for n, r in enumerate(refusals, 1))
@@ -4289,7 +4289,7 @@ def dry_run_template(args, problems: list[str], leftover: list[str]) -> str:
     refused again until every `<placeholder>` and every unknown word is dealt
     with. Nothing the call gave is left out, unless the refusal names it as
     invalid for the kind (harmonic-forge#1773, both preclose passes)."""
-    import shlex  # noqa: PLC0415
+    import shlex
 
     def unusable(flag: str, value) -> bool:
         ends = (f"({flag})", _at(flag, value)) if flag in BODY_FLAGS else (f"({flag})",)
@@ -4389,7 +4389,7 @@ def _entry_command() -> str:
 
 def _dry_run_command() -> str:
     """The exact --dry-run command of this call."""
-    import shlex  # noqa: PLC0415
+    import shlex
     argv = [a for a in sys.argv[1:] if a != "--dry-run"]
     return f"{_entry_command()} {shlex.join([*argv, '--dry-run'])}"
 
@@ -4606,7 +4606,7 @@ def fill_issue_placeholders(body: str, number: int) -> str:
     """AC2: every `{ISSUE}` / `#ISSUE` outside fenced blocks, filled with
     `number`. Fenced blocks are the ones `reject_unfilled_issue_placeholder`
     skips (`_standing_grant._FENCE`), so a quoted placeholder stays quoted."""
-    import _standing_grant  # noqa: PLC0415
+    import _standing_grant
 
     def fill(text: str) -> str:
         return FILLABLE_PLACEHOLDER.sub(
@@ -4624,7 +4624,7 @@ def issue_placeholder_problems(body: str, repo: str) -> list[str]:
     """AC2: why a `--handoff-file` body cannot be filled in after creation:
     no fillable placeholder outside fenced blocks, or an Issue section whose
     GitHub URL does not carry `{ISSUE}`."""
-    import _standing_grant  # noqa: PLC0415
+    import _standing_grant
     problems = []
     if not FILLABLE_PLACEHOLDER.search(_standing_grant._unquoted(body)):
         problems.append("the handoff file carries no `{ISSUE}` or `#ISSUE` placeholder outside "
@@ -4653,7 +4653,7 @@ def _pre_board_fields(body: str, pre: PreIssue, ack) -> None:
              "checked before filing (harmonic-forge#1751)")
     check = pre.board_check
     if check is None:
-        from gh_issue import filing_board_field_errors as check  # noqa: PLC0415
+        from gh_issue import filing_board_field_errors as check
     errors = check(pre.board[0], str(pre.board[1]),
                    {"tier": pre.tier, "theme": pre.theme, "venture": pre.venture})
     if errors:
@@ -5059,7 +5059,7 @@ def main() -> None:
             repo, args.issue, sha, body, spec_live_ids(spec_once()), spec_is_tier_p(spec_once())))
         # harmonic-forge#1640: one thread read shared by the by-name step and
         # the production-run tier step, so the sweep adds no comments GET.
-        import check_lane3_ready  # noqa: PLC0415
+        import check_lane3_ready
         comments_once = _once(lambda: check_lane3_ready.fetch_comments(repo, args.issue))
         # harmonic-forge#1179: the sweep always has the spec, so a first AE
         # posted without --spec-comment cannot skip the by-name check here.

@@ -268,7 +268,7 @@ class TestCrossProjectMainBranchWrite(unittest.TestCase):
         base = Path(tmp.name).resolve()
         self.other = base / "other-project"
         self.other.mkdir(parents=True)
-        run = lambda *a: subprocess.run(["git", "-C", str(self.other), *a],  # noqa: E731
+        run = lambda *a: subprocess.run(["git", "-C", str(self.other), *a],
                                         check=True, capture_output=True)
         subprocess.run(["git", "init", "-q", "-b", "main", str(self.other)], check=True)
         run("config", "user.email", "t@example.com")

@@ -234,8 +234,8 @@ class SplitVerifySpanTests(unittest.TestCase):
                 "run_id": run_id, "run_attempt": attempt}
 
     def _raw(self, jobs_by_run):
-        import json  # noqa: PLC0415
-        import subprocess  # noqa: PLC0415
+        import json
+        import subprocess
 
         def fake(cmd, **kw):
             path = cmd[3]

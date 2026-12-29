@@ -19,8 +19,8 @@ HERE = Path(__file__).resolve().parent
 LANE_STATE = HERE.parents[1] / "skills" / "sprint-plan" / "scripts" / "lane_state.py"
 
 sys.path.insert(0, str(HERE))
-import gate_ci  # noqa: E402
-from test_gate_ci import check, fake_runs  # noqa: E402  (its routed gh fake)
+import gate_ci
+from test_gate_ci import check, fake_runs  # (its routed gh fake)
 
 _spec = importlib.util.spec_from_file_location("lane_state_1108", LANE_STATE)
 lane_state = importlib.util.module_from_spec(_spec)

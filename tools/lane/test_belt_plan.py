@@ -22,8 +22,8 @@ SCRIPT = HERE / "belt_plan.py"
 REPO = HERE.parent.parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "gh"))
-import belt_plan  # noqa: E402
-import watch_lane_posts  # noqa: E402
+import belt_plan
+import watch_lane_posts
 
 PROTOCOL = (
     '[project.protocol]\nworktree_name = "{checkout}-lane{lane}"\n'
@@ -167,7 +167,7 @@ class PlanOutput(unittest.TestCase):
         """harmonic-forge#1929 AC2: every printed tick command is one step that
         harmonic-forge#1292's lint allows; the chained form is refused (control)."""
         sys.path.insert(0, str(HERE.parent / "precheck"))
-        import lint  # noqa: PLC0415
+        import lint
         tick = json.loads(_run_vh("1").stdout)["tick"]
         self.assertEqual(len(tick), 5)
         for command in tick:

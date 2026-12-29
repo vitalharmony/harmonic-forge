@@ -26,7 +26,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 sys.path.insert(0, str(HERE))
-import _caller_path  # noqa: E402
+import _caller_path
 
 _spec = importlib.util.spec_from_file_location("wrapper_parity", HERE / "wrapper_parity.py")
 wp = importlib.util.module_from_spec(_spec)

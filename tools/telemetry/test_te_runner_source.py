@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import emit  # noqa: E402
+import emit
 
 
 def _event() -> dict:

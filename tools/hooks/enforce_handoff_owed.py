@@ -77,10 +77,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import handoff_owed  # noqa: E402
-import operator_queue  # noqa: E402
-from handoff_owed import EXCEPTIONS, clear_command, discharge_command, outstanding  # noqa: E402
-from turn_question import asks_a_question, last_assistant_text  # noqa: E402
+import handoff_owed
+import operator_queue
+from handoff_owed import EXCEPTIONS, clear_command, discharge_command, outstanding
+from turn_question import asks_a_question, last_assistant_text
 
 
 def _describe(entry: dict) -> str:

@@ -13,8 +13,8 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import manifest as mf  # noqa: E402
-import manifest_identity as mi  # noqa: E402
+import manifest as mf
+import manifest_identity as mi
 
 
 def _manifest(text: str) -> Path:

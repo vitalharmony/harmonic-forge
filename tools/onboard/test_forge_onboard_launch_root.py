@@ -22,10 +22,10 @@ from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import forge_onboard as fo  # noqa: E402
-import instance  # noqa: E402
-import manifest as mf  # noqa: E402
-from test_forge_onboard import _hermetic_home  # noqa: E402
+import forge_onboard as fo
+import instance
+import manifest as mf
+from test_forge_onboard import _hermetic_home
 
 SET = HERE.parent / "lane" / "lane_hooks.json"
 SCRIPT = "require_ci_plan.py"

@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import te_queue  # noqa: E402
+import te_queue
 
 HANDOFF = """## Handoff: [harmonic-forge#7 — a widget]
 
@@ -269,7 +269,7 @@ class Unchanged(unittest.TestCase):
         self.assertIsNone(te_queue.unchanged(self.item("budget")))
 
     def test_an_unparseable_comments_body_is_undecidable(self):
-        import json as _json  # noqa: PLC0415
+        import json as _json
         with mock.patch.object(te_queue.fetch_lane1_context, "fetch_comments",
                                side_effect=_json.JSONDecodeError("bad", "<html>", 0)):
             with self.assertRaises(te_queue.QueueError):
@@ -280,7 +280,7 @@ class Unchanged(unittest.TestCase):
 
     def test_an_unparseable_body_in_handoff_is_a_queue_error(self):
         # Post-verdict check: handoff() has its own fetch_comments call.
-        import json as _json  # noqa: PLC0415
+        import json as _json
         with mock.patch.object(te_queue.fetch_lane1_context, "fetch_comments",
                                side_effect=_json.JSONDecodeError("bad", "<html>", 0)):
             with self.assertRaises(te_queue.QueueError):
@@ -321,8 +321,8 @@ class AddTimeChecks(Check):
                 subprocess.run(argv, cwd=src, check=True, capture_output=True)
         base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=src, check=True,
                               capture_output=True, text=True).stdout.strip()
-        import acceptance  # noqa: PLC0415 -- the module preflight calls
-        import te_run  # noqa: PLC0415 -- its item_preconditions are preflight's too
+        import acceptance  # the module preflight calls
+        import te_run  # its item_preconditions are preflight's too
         seams = self.seams
         with mock.patch.object(te_queue, "labels", return_value=seams["labels"]), \
                 mock.patch.object(te_queue, "tier", return_value=seams["tier"]), \

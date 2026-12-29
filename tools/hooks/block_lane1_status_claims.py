@@ -109,15 +109,15 @@ from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "settings"))
-from shell_parse import (  # noqa: E402  (harmonic-forge#167)
+from shell_parse import (  # (harmonic-forge#167)
     command_segments,
     strict_segments,
     strip_invocation_prefix,
 )
-import roots  # noqa: E402  (harmonic-forge#1529: total, never raises)
-import gh_argv  # noqa: E402  (harmonic-forge#328: the pflag-faithful gh parser)
-import gh_segment  # noqa: E402  (harmonic-forge#328: the one shell gate for gh calls)
-from main_checkout_discard import discard_refusal  # noqa: E402  (harmonic-forge#303)
+import roots  # (harmonic-forge#1529: total, never raises)
+import gh_argv  # (harmonic-forge#328: the pflag-faithful gh parser)
+import gh_segment  # (harmonic-forge#328: the one shell gate for gh calls)
+from main_checkout_discard import discard_refusal  # (harmonic-forge#303)
 
 # harmonic-forge#328: the closing-keyword match is adopted from
 # block_closing_keywords.py rather than kept as a third copy. Loaded by path,
@@ -332,9 +332,9 @@ def _raw_post_guarded(repo: str | None) -> bool:
     allow a post to a guarded repo (harmonic-forge#1597)."""
     try:
         sys.path.append(str(Path(__file__).resolve().parents[1] / "onboard"))
-        import manifest_scope  # noqa: PLC0415
+        import manifest_scope
         return manifest_scope.raw_post_guarded(repo)
-    except Exception:  # noqa: BLE001 -- fail closed
+    except Exception:  # fail closed
         return True
 
 
@@ -1883,7 +1883,7 @@ def _batch_note(message: str, target_key: str | None = None,
     reintroduce the `#336` composition failure.
     """
     try:
-        from batch_context import annotate  # noqa: PLC0415
+        from batch_context import annotate
 
         return annotate(message, target_key=target_key, now=now)
     except Exception:

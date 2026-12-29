@@ -11,8 +11,8 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import batch_auth  # noqa: E402
-import report_open_dependents_on_close as hook  # noqa: E402
+import batch_auth
+import report_open_dependents_on_close as hook
 
 CLOSE = {"tool_name": "Bash",
          "tool_input": {"command": "gh issue close 1290 --repo vitalharmony/harmonic-forge"}}

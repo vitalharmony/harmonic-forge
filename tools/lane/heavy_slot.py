@@ -59,7 +59,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import heavy_slot_rank as rank  # noqa: E402  (harmonic-forge#1634)
+import heavy_slot_rank as rank  # (harmonic-forge#1634)
 
 CONFIG = Path(__file__).with_name("heavy_slot.toml")
 
@@ -238,7 +238,7 @@ def _queue(state: Path, now: float, config: dict) -> list[Path]:
     live = _tickets(state)
     try:
         return sorted(live, key=rank.rank_key)
-    except Exception:  # noqa: BLE001 -- a ranking failure is main's order, never an escape to slot()'s unmanaged path
+    except Exception:  # a ranking failure is main's order, never an escape to slot()'s unmanaged path
         return live
 
 
@@ -351,7 +351,7 @@ def slot(kind: str, label: str) -> Iterator[None]:
                 _log(f"{kind} {label} runs under {parent['kind']} {parent['label']}")
             else:
                 holder, handle = _admit(kind, label, state, config)
-        except Exception as exc:  # noqa: BLE001 -- AC6: admission can never stop the command
+        except Exception as exc:  # AC6: admission can never stop the command
             _log(f"WARNING: running {kind} {label} unmanaged: {type(exc).__name__}: {exc}")
     try:
         yield

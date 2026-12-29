@@ -48,13 +48,13 @@ _SCRIPTS = Path(__file__).resolve().parents[2] / "skills" / "sprint-plan" / "scr
 if str(_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS))
 
-import lane_state  # noqa: E402
+import lane_state
 
 _GH = Path(__file__).resolve().parents[1] / "gh"
 if str(_GH) not in sys.path:
     sys.path.insert(0, str(_GH))
 
-import gate_ci  # noqa: E402
+import gate_ci
 
 #: threads-6 (harmonic-forge#1735): gate events carry `attrs.sha`; sticky-wicket
 #: thread events (`sticky_events.py`) are emitted beside them. threads-7: the

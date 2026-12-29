@@ -90,7 +90,7 @@ def priority_class(cwd: str | Path | None = None,
         here = cwd if cwd is not None else os.getcwd()
         mine = _common_dir(here, env)
         forge = _common_dir(forge_checkout, env)
-    except Exception:  # noqa: BLE001 -- every undecided class is high, never an escape to slot()'s unmanaged path
+    except Exception:  # every undecided class is high, never an escape to slot()'s unmanaged path
         return "high"
     return "normal" if mine is not None and mine == forge else "high"
 

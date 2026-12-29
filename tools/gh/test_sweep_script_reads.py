@@ -10,9 +10,9 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import l1_post  # noqa: E402
-import post_lane_discussion as P  # noqa: E402
-import sweep_script_reads as ssr  # noqa: E402
+import l1_post
+import post_lane_discussion as P
+import sweep_script_reads as ssr
 
 
 def spec(*cases, footer=""):

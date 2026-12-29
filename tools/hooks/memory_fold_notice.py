@@ -38,15 +38,15 @@ PROCEDURE = ("Queue it behind your current task (this is not a belt event; R-037
 
 
 def _suppress_path() -> Path:
-    import fold_due  # noqa: PLC0415
+    import fold_due
     return fold_due.state_dir() / "notice.json"
 
 
 def _wrapped(prompt: str) -> bool:
     try:
-        import batch_provenance  # noqa: PLC0415
+        import batch_provenance
         return batch_provenance.injected_envelope(prompt) is not None
-    except Exception:  # noqa: BLE001 -- cannot tell: treat as wrapped, stay quiet
+    except Exception:  # cannot tell: treat as wrapped, stay quiet
         return True
 
 
@@ -128,9 +128,9 @@ def _learning_off() -> bool:
     reads as on, so a broken setting never switches this hook off."""
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "settings"))
-        import instance  # noqa: PLC0415
+        import instance
         return not instance.side_on("learning")
-    except Exception:  # noqa: BLE001
+    except Exception:
         return False
 
 
@@ -152,7 +152,7 @@ def main() -> int:
                     f" (Suppression state at {path} could not be written, so this line "
                     "repeats on every prompt until it can.)")
             print(json.dumps(result))
-    except Exception:  # noqa: BLE001 -- always exit 0
+    except Exception:  # always exit 0
         return 0
     return 0
 

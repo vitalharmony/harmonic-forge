@@ -16,11 +16,11 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "telemetry"))
-import emit  # noqa: E402
-import gates  # noqa: E402
-import route_cli  # noqa: E402
-import route_store  # noqa: E402
-from gates import Scope, evaluate  # noqa: E402
+import emit
+import gates
+import route_cli
+import route_store
+from gates import Scope, evaluate
 
 FORGE = "vitalharmony/harmonic-forge"
 HRSE = "vitalharmony/hrse"

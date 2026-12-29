@@ -53,7 +53,7 @@ class ToggleCase(unittest.TestCase):
 
     def test_on_without_a_proof_is_refused_and_off_still_works(self):
         """harmonic-forge#2133: nothing shows a person sent it."""
-        from batch_provenance import proof_folder  # noqa: PLC0415
+        from batch_provenance import proof_folder
         with mock.patch.dict(os.environ, {"CLAUDE_CODE_ENTRYPOINT": "cli", "CLAUDE_CODE_SESSION_ID": "s"}):
             self.assertIn("relaunch the session", self.typed("/afk on"))
             self.assertFalse(afk_toggle.state_path().exists())
@@ -279,9 +279,9 @@ class LastActionCase(unittest.TestCase):
             self.assertFalse(afk_toggle.record_lane_action("1"))
 
     def test_the_belt_heartbeat_never_writes_a_lane_action(self):
-        import sys  # noqa: PLC0415
+        import sys
         sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lane"))
-        import belt_heartbeat  # noqa: PLC0415
+        import belt_heartbeat
         belt_heartbeat.write("l1", "vh")
         self.assertIsNone(afk_toggle.last_action_age("1"))
 
@@ -523,8 +523,8 @@ class OwedCase(unittest.TestCase):
                                  '  waiting on you: "F92 oldest"'])
 
     def test_tc12_home_read_at_call_time(self):
-        import importlib  # noqa: PLC0415
-        import tasklist_owed  # noqa: PLC0415
+        import importlib
+        import tasklist_owed
         sentinel = self.root / "sentinel"
         self.fake_proc(601)
         self.record(601, "sentsess", home=sentinel)

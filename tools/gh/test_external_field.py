@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import _external_field as E  # noqa: E402
+import _external_field as E
 
 SEARCH = "Search: PyPI, npm, OSS widget registries, hosted feature-flag services"
 

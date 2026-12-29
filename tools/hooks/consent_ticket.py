@@ -224,7 +224,7 @@ def named_repo(argv: list[str] | tuple[str, ...], repo: str | None) -> bool:
     `--repo` wins, as in pflag (harmonic-forge#1814). An argv it cannot parse
     names no repo. The gate's repo can also come from `GH_REPO`; only a repo
     written in the command binds a ticket (harmonic-forge#1577 reforge)."""
-    import gh_argv  # noqa: PLC0415
+    import gh_argv
     if not repo:
         return False
     try:
@@ -317,8 +317,8 @@ def closes_and_merges(command: str) -> int:
     merge (`gh_argv_adapters.classify` gives a kind whether or not it can bind
     the target, so an unbindable spelling still counts and a lane never asks
     about a call that would mint nothing); 0 when the command cannot be split."""
-    import batch_auth  # noqa: PLC0415
-    import gh_argv_adapters  # noqa: PLC0415
+    import batch_auth
+    import gh_argv_adapters
     try:
         segments = batch_auth.command_segments(command)
     except ValueError:
@@ -356,8 +356,8 @@ def targets(command: str) -> list[tuple[str, int, str, tuple[str, ...]]]:
     nested shell that `plain_words` keeps as one word, the command mints nothing
     at all, so `_unmintable` denies it in a lane and no ticket is minted for a
     close or merge the ask never described."""
-    import batch_auth  # noqa: PLC0415
-    import gh_argv_adapters  # noqa: PLC0415
+    import batch_auth
+    import gh_argv_adapters
     segments = plain_words(command)
     if segments is None:
         return []

@@ -17,8 +17,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import check_rule_drift as drift  # noqa: E402
-import query_rules as query  # noqa: E402
+import check_rule_drift as drift
+import query_rules as query
 
 _ROOT = Path(__file__).resolve().parent.parent.parent
 
@@ -550,13 +550,13 @@ text_sha = "{self.shas['R-0003']}"
 """)
 
     def test_a_reciprocated_list_passes_both_checkers(self):
-        import check_absolutes  # noqa: PLC0415
+        import check_absolutes
         reg = self._reg('["R-0002", "R-0003"]')
         self.assertEqual(drift.check(self.root, reg, ("rules/*.md",)), [])
         self.assertEqual(check_absolutes.check(reg, self.root, reg, self.root), [])
 
     def test_a_list_entry_not_named_back_fails_both_checkers(self):
-        import check_absolutes  # noqa: PLC0415
+        import check_absolutes
         reg = self._reg('["R-0002", "R-0003"]', third_back=False)
         self.assertTrue(any("R-0003" in f for f in drift.check(self.root, reg, ("rules/*.md",))))
         self.assertTrue(any("R-0003" in f for f in check_absolutes.check(reg, self.root, reg, self.root)))

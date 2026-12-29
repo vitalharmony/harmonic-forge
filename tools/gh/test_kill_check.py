@@ -16,8 +16,8 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import kill_check as kill  # noqa: E402
-import preclose_check as preclose  # noqa: E402
+import kill_check as kill
+import preclose_check as preclose
 
 REPO = "vitalharmony/hrse"
 ISSUE = 1208
@@ -41,7 +41,7 @@ class _RepoFixture(unittest.TestCase):
         # harmonic-forge#1291 (operator ruling 2026-11-19): a blank session is the
         # no-session bucket, never a skip, so removing the session id no longer
         # turns the precheck off. Stub the tool-side check for this scope instead.
-        import unittest.mock as _pf_mock  # noqa: PLC0415
+        import unittest.mock as _pf_mock
         _pf = _pf_mock.patch("_preflight.require", return_value=None)
         _pf.start()
         self.addCleanup(_pf.stop)
@@ -809,7 +809,7 @@ class MaterializeDisablesMaintenanceTests(unittest.TestCase):
         # harmonic-forge#1291 (operator ruling 2026-11-19): a blank session is the
         # no-session bucket, never a skip, so removing the session id no longer
         # turns the precheck off. Stub the tool-side check for this scope instead.
-        import unittest.mock as _pf_mock  # noqa: PLC0415
+        import unittest.mock as _pf_mock
         _pf = _pf_mock.patch("_preflight.require", return_value=None)
         _pf.start()
         self.addCleanup(_pf.stop)

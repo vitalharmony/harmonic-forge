@@ -60,7 +60,7 @@ def normalize_issue(issue: Any) -> Optional[str]:
         return None
     import sys
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "hooks"))
-    import expand_lane_shorthand as els  # noqa: E402 -- lazy: only for a bare key
+    import expand_lane_shorthand as els  # lazy: only for a bare key
     repo, _account = els.parse_repo_prefixes(_SHORTHAND_DOC.read_text(encoding="utf-8")).get(
         key.group(1).upper(), ("", ""))
     repo = els.STRIP_MARKDOWN.sub("", repo).strip()
@@ -91,7 +91,7 @@ def append(session_id: Any, issue: Any, lane: Any, run_id: Any, trigger: Any,
             finally:
                 fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
         return True
-    except BaseException:  # noqa: BLE001 -- AC8: never fail the action this rides on
+    except BaseException:  # AC8: never fail the action this rides on
         return False
 
 
@@ -151,7 +151,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             issue = (parent or {}).get("issue")
         append(args.session_id, issue, args.lane, args.run_id, args.trigger, ts=args.ts,
                thread_id=args.thread_id, parent_session_id=args.parent_session_id)
-    except BaseException:  # noqa: BLE001 -- AC8, the CLI path too
+    except BaseException:  # AC8, the CLI path too
         pass
     return 0
 

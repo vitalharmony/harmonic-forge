@@ -11,8 +11,8 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import deferral_store  # noqa: E402  (harmonic-forge#1564)
-import record_deferral  # noqa: E402
+import deferral_store  # (harmonic-forge#1564)
+import record_deferral
 
 REPO = "vitalharmony/hrse"
 LOGIN = ["--operator-login", "vitalharmony"]

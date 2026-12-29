@@ -12,7 +12,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import tied_to  # noqa: E402
+import tied_to
 
 FILES = {
     "tools/big.py": "def f():\n    return 1\n",

@@ -59,7 +59,7 @@ def live_batch_keys(now: datetime | None = None) -> list[str]:
     close target for its own reasons.
     """
     try:
-        from batch_auth import STATE_PATH, _load  # noqa: PLC0415
+        from batch_auth import STATE_PATH, _load
 
         state = _load(STATE_PATH)
     except Exception:

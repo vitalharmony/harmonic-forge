@@ -15,12 +15,12 @@ HOOKS = Path(__file__).resolve().parent
 ROOT = HOOKS.parents[1]
 for folder in (HOOKS, ROOT / "tools" / "gh", ROOT / "skills" / "release"):
     sys.path.insert(0, str(folder))
-import batch_auth as ba  # noqa: E402
-import batch_preflight as bp  # noqa: E402
-import batch_provenance  # noqa: E402
-import expand_lane_shorthand as shorthand  # noqa: E402
-import release_grant as rg  # noqa: E402
-import release_profile  # noqa: E402
+import batch_auth as ba
+import batch_preflight as bp
+import batch_provenance
+import expand_lane_shorthand as shorthand
+import release_grant as rg
+import release_profile
 
 SHA, OTHER = "a" * 40, "b" * 40
 MERGE = f"gh pr merge 77 --repo {rg.REPO} --squash --match-head-commit {SHA}"
@@ -156,7 +156,7 @@ class WriteTests(Fixture):
                 self.assertIn(refused, self.schedule(f"{space}/release 0.5") or "")
 
     def schedule(self, prompt: str) -> str | None:
-        import auto_ae_toggle  # noqa: PLC0415
+        import auto_ae_toggle
         return auto_ae_toggle.guard({"tool_name": "CronCreate", "tool_input": {"prompt": prompt}})
 
 
@@ -270,7 +270,7 @@ class DecideTests(Fixture):
                 self.assertEqual(self.decide()[0], "ask")
 
     def test_it_is_not_a_batch_lease(self) -> None:
-        import _auto_ae  # noqa: PLC0415
+        import _auto_ae
         self.type()
         self.assertFalse(self.state.exists())
         with mock.patch.object(ba, "STATE_PATH", self.state):

@@ -21,7 +21,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import gate_ci  # noqa: E402
+import gate_ci
 
 
 _READABLE = object()
@@ -365,7 +365,7 @@ class PassRequiresGreenCiTests(unittest.TestCase):
         hooks = str(Path(gate_ci.__file__).resolve().parents[1] / "hooks")
         if hooks not in sys.path:
             sys.path.insert(0, hooks)
-        import batch_auth  # noqa: PLC0415
+        import batch_auth
         return batch_auth.merge_ci_state("o/r", 7, run=run)
 
     def test_a_merge_on_a_bare_404_repo_stays_unknown_so_it_asks(self):

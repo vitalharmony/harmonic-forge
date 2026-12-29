@@ -47,7 +47,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "onboard"))
 
-from manifest import lane_repo_checkouts  # noqa: E402
+from manifest import lane_repo_checkouts
 
 _CONFIG = Path.home() / ".codex" / "config.toml"
 

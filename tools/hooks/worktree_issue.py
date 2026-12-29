@@ -27,8 +27,8 @@ from pathlib import Path
 HOOKS_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(HOOKS_DIR))
 sys.path.insert(0, str(HOOKS_DIR.parent / "settings"))
-import model_tier_gate  # noqa: E402
-import roots  # noqa: E402  (harmonic-forge#1529: total, never raises)
+import model_tier_gate
+import roots  # (harmonic-forge#1529: total, never raises)
 
 GIT_TIMEOUT_SECONDS = 1.5
 # `<stem>-<N>-impl`, or `<stem>-<N><letter>-impl` for a second worktree on the
@@ -69,7 +69,7 @@ def _manifest():
     onboard = str(HOOKS_DIR.parent / "onboard")
     if onboard not in sys.path:
         sys.path.insert(0, onboard)
-    import manifest  # noqa: PLC0415 -- may raise; callers fail quiet
+    import manifest  # may raise; callers fail quiet
 
     return manifest
 

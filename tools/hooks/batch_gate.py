@@ -50,7 +50,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import batch_auth  # noqa: E402
+import batch_auth
 
 # harmonic-forge#1663: at module level, so the arming call stays main's first
 # statement (it was on the path only as a side effect of batch_auth's import).
@@ -72,8 +72,8 @@ class _Unarmable:
 
 
 try:
-    import manifest_overlay  # noqa: E402
-except Exception as _exc:  # noqa: BLE001 -- never a silent crash: main asks instead
+    import manifest_overlay
+except Exception as _exc:  # never a silent crash: main asks instead
     manifest_overlay = _Unarmable(_exc)
 
 ASK_REFUSED = ("Overlay read refused in a grant-writing hook (harmonic-forge#1663): {detail}. "
@@ -107,7 +107,7 @@ def main() -> None:
     try:
         manifest_overlay.refuse_reads("batch_gate.main")
         unarmable = manifest_overlay if isinstance(manifest_overlay, _Unarmable) else None
-    except Exception as exc:  # noqa: BLE001 -- D93: an arming failure asks, never exits 1
+    except Exception as exc:  # D93: an arming failure asks, never exits 1
         unarmable = _Unarmable(exc)
     try:
         _gate(unarmable)
@@ -154,11 +154,11 @@ def _gate(unarmable: _Unarmable | None) -> None:
         # back to DENY_SUBAGENT, never reach main's handler, which asks.
         text = DENY_SUBAGENT
         try:
-            from block_missing_preclose_inspection import (  # noqa: PLC0415
+            from block_missing_preclose_inspection import (
                 REDIRECT_DENY, _redirect_only_unprovable)
             if _redirect_only_unprovable(command, reads_only=True):
                 text = REDIRECT_DENY
-        except BaseException:  # noqa: BLE001 - any fault keeps the subagent text
+        except BaseException:  # any fault keeps the subagent text
             text = DENY_SUBAGENT
         _emit("deny", text)
         return
@@ -186,9 +186,9 @@ def _gate(unarmable: _Unarmable | None) -> None:
 
 def _in_lane() -> bool:
     try:
-        import consent_ticket  # noqa: PLC0415
+        import consent_ticket
         return consent_ticket.required(dict(os.environ))
-    except Exception:  # noqa: BLE001 - cannot tell: treat as a lane, which denies
+    except Exception:  # cannot tell: treat as a lane, which denies
         return True
 
 
@@ -219,12 +219,12 @@ def _unmintable(command: str) -> str | None:
     `command` would mint no ticket; None otherwise. A failure to tell denies,
     which the operator answers by retyping, never by approving a refused call."""
     try:
-        import consent_ticket  # noqa: PLC0415
+        import consent_ticket
         if not consent_ticket.required(dict(os.environ)):
             return None
         wanted = max(1, consent_ticket.closes_and_merges(command))
         return DENY_UNMINTABLE if len(consent_ticket.targets(command)) < wanted else None
-    except Exception:  # noqa: BLE001 - a lane close or merge with no ticket fails closed
+    except Exception:  # a lane close or merge with no ticket fails closed
         return DENY_UNMINTABLE
 
 
@@ -232,9 +232,9 @@ def _void_earlier_tickets(session: str, agent: str = "") -> None:
     """Best effort: a failure leaves earlier tickets to their TTL (residual b's
     window), never changes this call's decision."""
     try:
-        import consent_ticket  # noqa: PLC0415
+        import consent_ticket
         consent_ticket.void_session(session, agent)
-    except Exception:  # noqa: BLE001 - never crash the hook on the ticket store
+    except Exception:  # never crash the hook on the ticket store
         pass
 
 
@@ -247,10 +247,10 @@ def _mint_tickets(command: str, session: str, agent: str = "") -> bool:
     deny (post-verdict check). The key is the command's words; `session` and
     `agent` only scope the next call's voiding (harmonic-forge#1824)."""
     try:
-        import consent_ticket  # noqa: PLC0415
+        import consent_ticket
         for repo, number, kind, argv in consent_ticket.targets(command):
             consent_ticket.mint(repo, number, kind, argv, session=session, agent=agent)
-    except Exception:  # noqa: BLE001 - a ticket is optional here; its absence fails closed later
+    except Exception:  # a ticket is optional here; its absence fails closed later
         return False
     return True
 

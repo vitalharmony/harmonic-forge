@@ -23,10 +23,10 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import batch_auth  # noqa: E402
-import block_data_migration_close  # noqa: E402
-import block_missing_preclose_inspection  # noqa: E402
-import test_gh_argv_adapters_differential as D  # noqa: E402
+import batch_auth
+import block_data_migration_close
+import block_missing_preclose_inspection
+import test_gh_argv_adapters_differential as D
 
 FIXTURE = HERE / "testdata" / "gh_argv_adapters_agreeing.json"
 HINT = ("an agreeing entry was added or removed; if intended, re-pin: "

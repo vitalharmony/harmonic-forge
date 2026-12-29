@@ -20,10 +20,10 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import reconcile_tasklist as hook  # noqa: E402
-import tasklist_hold as hold  # noqa: E402
-import tasklist_owed as owed  # noqa: E402
-from test_operator_queue import LOOP, NOW, SESSION, QueueCase, record  # noqa: E402
+import reconcile_tasklist as hook
+import tasklist_hold as hold
+import tasklist_owed as owed
+from test_operator_queue import LOOP, NOW, SESSION, QueueCase, record
 
 FORGE = "repos/vitalharmony/harmonic-forge/issues"
 STUB = """#!{python}

@@ -25,9 +25,9 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import gen_gh_flag_table  # noqa: E402
-import gh_argv  # noqa: E402
-import gh_traffic  # noqa: E402
+import gen_gh_flag_table
+import gh_argv
+import gh_traffic
 
 CORPUS = HERE / "gh_argv_corpus.json"
 BASE_ENV = {"GH_REPO": "", "GH_HOST": ""}
@@ -37,7 +37,7 @@ def _verdict(argv: list[str], env: dict | None = None) -> gh_argv.Verdict:
     """A corpus row's verdict as the shim reaches it: a non-builtin root is
     refused by `close_gate.shim_verdict` before `decide` (no alias expansion)."""
     if argv and argv[0] not in gh_argv.load_table()["builtins"]:
-        import close_gate  # noqa: PLC0415
+        import close_gate
         refusal = close_gate.shim_verdict(argv, cwd=".", real_gh="/nonexistent/gh")
         return gh_argv.refuse(refusal) if refusal else gh_argv.allow("shim passed a non-builtin root")
     return gh_argv.decide(argv, {**BASE_ENV, **(env or {})})
@@ -312,13 +312,13 @@ class NormalTraffic(unittest.TestCase):
         """repo_hygiene passes its document as a parameter, which the static
         reader cannot resolve; classify the real constants."""
         sys.path.insert(0, str(HERE.parent / "gh"))
-        import repo_hygiene  # noqa: PLC0415
+        import repo_hygiene
         for doc in (repo_hygiene._BOARD_ITEMS_QUERY, repo_hygiene._BOARD_ITEMS_QUERY_ORG):
             argv = ["api", "graphql", "-f", f"query={doc}", "-F", "owner=o", "-F", "number=3",
                     "-F", "cursor=c"]
             self.assertEqual(gh_argv.decide(argv, BASE_ENV).action, "allow")
         # harmonic-forge#1681: board_fields' Sequence type read and its batched item read.
-        import board_fields  # noqa: PLC0415
+        import board_fields
         for argv in (["api", "graphql", "-f", f"query={board_fields._SEQUENCE_FIELD_QUERY}",
                       "-F", "owner=o", "-F", "number=3"],
                      ["api", "graphql", "-f", f"query={board_fields._batch_query(2)}",
@@ -351,12 +351,12 @@ class ParserUnits(unittest.TestCase):
 
     def test_the_gate_has_no_alias_expansion(self) -> None:
         """Sticky-wicket epoch 2: alias expansion was deleted, not patched."""
-        import close_gate  # noqa: PLC0415
+        import close_gate
         self.assertFalse(hasattr(gh_argv, "expand_alias"))
         self.assertFalse(hasattr(close_gate, "_alias_list"))
 
     def test_every_non_builtin_root_is_refused_without_running_gh(self) -> None:
-        import close_gate  # noqa: PLC0415
+        import close_gate
         for argv in (["co"], ["co", "5"], ["c", "5"], ["dash"], ["poi", "5"], ["c", "--help"]):
             with self.subTest(argv=argv):
                 refusal = close_gate.shim_verdict(argv, cwd=".", real_gh="/nonexistent/gh")

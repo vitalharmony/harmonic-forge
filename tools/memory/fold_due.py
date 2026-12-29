@@ -39,8 +39,8 @@ from pathlib import Path
 _HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(_HERE))
 
-import context_budget  # noqa: E402
-import memory_lint  # noqa: E402
+import context_budget
+import memory_lint
 
 VOLUME_THRESHOLD = 15
 RECURRENCE_THRESHOLD = 2
@@ -86,7 +86,7 @@ def _memory_md_bytes(store: Path) -> int | None:
 def _surface_bytes(repo: Path) -> int | None:
     try:
         return sum(size for _c, _p, size in context_budget.surface(repo))
-    except Exception:  # noqa: BLE001 -- None: unmeasured, never a 0 baseline
+    except Exception:  # None: unmeasured, never a 0 baseline
         return None
 
 
@@ -265,7 +265,7 @@ def enforcement_problem(lines: list[str], marker: dict | None, given: str | None
     events = failure_events(lines, marker["failures_offset"])
     if not any(len(units) >= RECURRENCE_THRESHOLD for units in events.values()):
         return None  # no rule failed again: the registry is not needed
-    import fold_enforcement  # noqa: PLC0415 -- never on the check's path
+    import fold_enforcement  # never on the check's path
     kind = fold_enforcement.required(events, fold_enforcement.promoted_rules())
     return fold_enforcement.problem(kind, given) if kind else None
 
@@ -331,7 +331,7 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"fold_due: not recorded: {why}", file=sys.stderr)
                     return 1
                 print(f"memory-fold recorded: {record(store, repo, now, args.marker, lines)}")
-            except Exception as exc:  # noqa: BLE001 -- any failure: nothing written, exit 1
+            except Exception as exc:  # any failure: nothing written, exit 1
                 print(f"fold_due: not recorded: {exc!r}", file=sys.stderr)
                 return 1
             return 0
@@ -339,7 +339,7 @@ def main(argv: list[str] | None = None) -> int:
         if fired:
             print(f"memory-fold owed: {fired[0][1]}")
             print(f"kinds: {','.join(kind for kind, _m in fired)}")
-    except Exception as exc:  # noqa: BLE001 -- the check always exits 0; --record does not
+    except Exception as exc:  # the check always exits 0; --record does not
         print(f"fold_due: internal error ({exc!r})", file=sys.stderr)
         return 1 if args.record else 0
     return 0

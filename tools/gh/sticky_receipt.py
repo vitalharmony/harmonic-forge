@@ -74,7 +74,7 @@ def rework_kind(body: str) -> str | None:
     (`watch_lane_posts._own_marker`), or None. One reader, so a quoted, fenced
     or indented copy can never set the rework kind while the classifier reads
     another footer."""
-    import lane_comment_grammar as belt  # noqa: PLC0415 -- deferred: loaded only when a body is read
+    import lane_comment_grammar as belt  # deferred: loaded only when a body is read
 
     marker = belt._own_marker(body or "")
     found = _REWORK_KIND.search(marker) if marker else None
@@ -90,7 +90,7 @@ def _counted_rework(classified: tuple[str, str] | None, body: str) -> bool:
     if classified == ("l1", "rework"):
         return rework_kind(body) not in NOT_A_ROUND
     if classified is None:
-        import lane_comment_grammar as belt  # noqa: PLC0415 -- deferred, as above
+        import lane_comment_grammar as belt  # deferred, as above
 
         if belt._own_marker(body or "") is not None:
             return False
@@ -164,8 +164,8 @@ def parse_pages(text: str) -> list[dict]:
 
 def gate_results(comments: list[dict]) -> list[tuple[int, bool]]:
     """`(comment id, is_pass)` for every Lane 3 gate result, oldest first."""
-    import gate_ci  # noqa: PLC0415
-    import lane_comment_grammar as belt  # noqa: PLC0415
+    import gate_ci
+    import lane_comment_grammar as belt
 
     found = []
     for comment in comments:
@@ -182,8 +182,8 @@ def gate_details(comments: list[dict]) -> list[tuple[int, str | None, str | None
 
     The same classification as `gate_results`; `verdict` is `gate_ci.verdict_of`
     and the SHA is `gate_ci.gated_sha` (None when the report names none)."""
-    import gate_ci  # noqa: PLC0415
-    import lane_comment_grammar as belt  # noqa: PLC0415
+    import gate_ci
+    import lane_comment_grammar as belt
 
     found = []
     for comment in comments:
@@ -200,8 +200,8 @@ def rounds(comments: list[dict]) -> list[tuple[int, bool, str]]:
     first. A round is a Lane 3 gate result (kind `gate`) or a Lane 1 rework
     (kind `rework`, a declined completion); a rework that answers the non-PASS
     gate result immediately before it attaches to that round and adds none."""
-    import gate_ci  # noqa: PLC0415
-    import lane_comment_grammar as belt  # noqa: PLC0415
+    import gate_ci
+    import lane_comment_grammar as belt
 
     found: list[tuple[int, bool, str]] = []
     answered = False
@@ -234,7 +234,7 @@ def _open_rounds(comments: list[dict], through: int | None) -> tuple[list[int], 
     if tail and tail[-1][2] == "gate":
         newest = tail[-1][0]
         later = [c for c in comments if int(c["id"]) > newest]
-        import lane_comment_grammar as belt  # noqa: PLC0415
+        import lane_comment_grammar as belt
         unanswered = not any(_counted_rework(belt._classify(c.get("body") or ""), c.get("body") or "")
                              for c in later)
     return [entry[0] for entry in tail], unanswered
@@ -509,8 +509,8 @@ def emit_event(repo: str, issue: int, event_type: str, subject: str, attrs: dict
         telemetry = str(Path(__file__).resolve().parent.parent / "telemetry")
         if telemetry not in sys.path:
             sys.path.insert(0, telemetry)
-        import archive  # noqa: PLC0415
-        import emit as telemetry_emit  # noqa: PLC0415
+        import archive
+        import emit as telemetry_emit
         origin = archive.origin_for_repo(repo)
         event = {
             "ts": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -525,7 +525,7 @@ def emit_event(repo: str, issue: int, event_type: str, subject: str, attrs: dict
             print(f"sticky-receipt: {event_type} telemetry rejected: {counts['rejected']}", file=sys.stderr)
     except KeyboardInterrupt:
         raise
-    except BaseException as exc:  # noqa: BLE001 - telemetry never changes the outcome
+    except BaseException as exc:  # telemetry never changes the outcome
         print(f"sticky-receipt: {event_type} telemetry not written: {type(exc).__name__}: {exc}",
               file=sys.stderr)
 
@@ -628,7 +628,7 @@ def _xf_outcome(out: str, astra: str, head: str | None = None) -> dict:
     call leaves no file; the fallback can leave it empty. Only one parseable
     `ok` record from the Astra model with one assumption verdict is a verdict."""
     _lane_path()
-    import xf_envelope  # noqa: PLC0415
+    import xf_envelope
     try:
         records = xf_envelope.records(out, "sticky-receipt")
     except SystemExit:
@@ -758,7 +758,7 @@ def record_xf(repo: str, issue: int, through: int, *, pr: int, repo_dir: str,
                             if state == "refused" else ""))
     head, base = pr_head(repo, issue, pr)
     _lane_path()
-    import build_cross_family_brief as builder  # noqa: PLC0415
+    import build_cross_family_brief as builder
     try:
         brief = builder.sticky_brief(repo, issue, head, through, repo_dir, base=base)
     except (ValueError, subprocess.CalledProcessError) as exc:
@@ -766,7 +766,7 @@ def record_xf(repo: str, issue: int, through: int, *, pr: int, repo_dir: str,
     models = str(Path(__file__).resolve().parent.parent / "models")
     if models not in sys.path:
         sys.path.insert(0, models)
-    import resolve_model  # noqa: PLC0415
+    import resolve_model
     try:
         astra = resolve_model.resolve("astra")
     except (KeyError, LookupError, OSError) as exc:
@@ -911,7 +911,7 @@ def record_operator(repo: str, issue: int, through: int, verdict: str | None,
     if dry_run:
         return 0, (f"sticky-receipt: --operator-ruling preconditions hold for {repo}#{issue} through "
                    f"issuecomment-{through} ({state}{shown}); nothing written")
-    import _preflight  # noqa: PLC0415
+    import _preflight
     refusal = _preflight.require(TOOL_PATH, sys.argv[1:])
     if refusal:
         raise SystemExit(f"sticky-receipt: {refusal}")

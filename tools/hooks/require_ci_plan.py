@@ -31,9 +31,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "lane"))
-from ci_plan import (_git, allow_path, has_receipt, receipt_dir, receipt_path,  # noqa: E402
+from ci_plan import (_git, allow_path, has_receipt, receipt_dir, receipt_path,
                      resolve_project)
-from shell_parse import command_segments, strict_segments, strip_invocation_prefix  # noqa: E402
+from shell_parse import command_segments, strict_segments, strip_invocation_prefix
 
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 GATE_TASKS = {"check", "ci-check", "check-full"}
@@ -174,7 +174,7 @@ def decide(payload: dict, lane: str | None) -> str | None:
     if tool == "Bash":
         try:
             extra = cd_targets(payload["tool_input"]["command"], directory)
-        except Exception:  # noqa: BLE001 - a walk that cannot parse adds no target; the cwd is still judged
+        except Exception:  # a walk that cannot parse adds no target; the cwd is still judged
             extra = []
         judged += [d for d in extra if d != directory]
     for index, candidate in enumerate(judged):
@@ -185,7 +185,7 @@ def decide(payload: dict, lane: str | None) -> str | None:
         else:
             try:
                 resolve_project(candidate)
-            except Exception:  # noqa: BLE001 - an unregistered cd target adds no deny
+            except Exception:  # an unregistered cd target adds no deny
                 continue
         if not _writable(receipt_dir()):
             raise OSError(f"{receipt_dir()} is not writable, so no receipt or grant can exist")
@@ -197,7 +197,7 @@ def main() -> int:
     try:
         payload = json.load(sys.stdin)
         reason = decide(payload, os.environ.get("LANE")) if isinstance(payload, dict) else None
-    except Exception as exc:  # noqa: BLE001 - fail open, one line
+    except Exception as exc:  # fail open, one line
         print(f"require_ci_plan: allowed, could not decide ({type(exc).__name__}: {exc})",
               file=sys.stderr)
         return 0

@@ -19,10 +19,10 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 FORGE = HERE.parents[1]
 sys.path.insert(0, str(HERE))
-import budget  # noqa: E402
-import decision_row  # noqa: E402
-import gate_report  # noqa: E402
-from test_gate import FORCE_CMD, KILL, MODE, SESSION, GateCase, R  # noqa: E402
+import budget
+import decision_row
+import gate_report
+from test_gate import FORCE_CMD, KILL, MODE, SESSION, GateCase, R
 
 KLASS = "shared-state"
 A = (KILL, MODE, KLASS)
@@ -163,7 +163,7 @@ class ShadowCheck(StoreCase):
         self.assertEqual(len(self.shadows()), 1)
 
     def test_parallel_refusals_write_one_shadow_row(self) -> None:
-        import multiprocessing  # noqa: PLC0415
+        import multiprocessing
         ctx = multiprocessing.get_context("fork")
         for trial in range(6):
             with self.subTest(trial=trial):

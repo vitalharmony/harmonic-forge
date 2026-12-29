@@ -18,9 +18,9 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import deferral_store  # noqa: E402
-import l1_post as L  # noqa: E402
-from test_l1_post_dry_run import Harness, R4L3, REPO, SHA_A  # noqa: E402
+import deferral_store
+import l1_post as L
+from test_l1_post_dry_run import Harness, R4L3, REPO, SHA_A
 
 N = 2764
 HANDOFF = ("## Handoff: [Issue #2764 — test]\n\n**Scope:** s.\n**Next:** n.\n"

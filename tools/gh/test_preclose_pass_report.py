@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import preclose_pass_report as report  # noqa: E402
+import preclose_pass_report as report
 
 
 class PassReportTests(unittest.TestCase):

@@ -72,8 +72,8 @@ def shim_verdict(argv: list[str], *, cwd: str, real_gh: str) -> str | None:
     only the calls it can prove cannot close or merge, binds `issue close`,
     `pr merge` and every other issue/PR REST mutation to one target, and
     refuses everything it cannot parse."""
-    import gh_argv  # noqa: PLC0415
-    BUILTINS = frozenset(gh_argv.load_table()["builtins"])  # noqa: N806
+    import gh_argv
+    BUILTINS = frozenset(gh_argv.load_table()["builtins"])
     argv = list(argv)
     if not argv:
         return None
@@ -81,7 +81,7 @@ def shim_verdict(argv: list[str], *, cwd: str, real_gh: str) -> str | None:
         # harmonic-forge#1605 (operator ruling Q10 a): the shim's argv is the
         # real one, after bash expanded it, so a leading repo flag before a
         # read path is the hooks' same allowed read and runs.
-        import gh_argv_adapters  # noqa: PLC0415
+        import gh_argv_adapters
         if gh_argv_adapters._leading_repo_read(argv, dict(os.environ)) is not None:
             return None
         # gh dispatches the words after a root flag, so `gh --help issue close 5
@@ -110,9 +110,9 @@ def shim_verdict(argv: list[str], *, cwd: str, real_gh: str) -> str | None:
     consent = _consent_verdict(target, argv, dict(os.environ))
     if consent:
         return consent
-    import block_data_migration_close as migration  # noqa: PLC0415
-    import block_missing_preclose_inspection as preclose  # noqa: PLC0415
-    import block_undetermined_phase_close as phase  # noqa: PLC0415
+    import block_data_migration_close as migration
+    import block_missing_preclose_inspection as preclose
+    import block_undetermined_phase_close as phase
     tokens = list(target.tokens)
     try:
         with strict(real_gh):
@@ -145,7 +145,7 @@ def _merge_flags(target, argv: list[str]) -> str:
     (last) value is true, in order of first appearance (harmonic-forge#1814). An
     `ArgvError` propagates: `decide` already parsed this argv, and the shim
     refuses on any exception."""
-    import gh_argv  # noqa: PLC0415
+    import gh_argv
     if target.kind != "pr":
         return ""
     parsed = gh_argv.parse(list(argv))
@@ -169,7 +169,7 @@ def _consent_verdict(target, argv: list[str], env: dict[str, str]) -> str | None
     from the real argv alone: a close or merge
     whose argv does not name its repo with `-R` (a bare number, or a repo from
     GH_REPO or the checkout) is refused, never resolved (reforge, pass 2)."""
-    import consent_ticket  # noqa: PLC0415
+    import consent_ticket
     if not consent_ticket.required(env):
         return None
     verb = "issue close" if target.kind == "issue" else "pr merge"

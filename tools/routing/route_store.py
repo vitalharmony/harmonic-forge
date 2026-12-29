@@ -24,8 +24,8 @@ from typing import Any, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "telemetry"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import emit  # noqa: E402
-from gates import Route  # noqa: E402
+import emit
+from gates import Route
 
 SOURCE = "route"
 EVENT_TYPE = "route.event"
@@ -251,7 +251,7 @@ def record_threat(key: str, threat_model: Optional[str], decider: str, checkpoin
     so a hostile-author route (path 2) on an issue evaluated at path 1 is never
     stored there; this record is written for every handoff whatever the route
     did. `hostile` is gates' own reading: any set value that is not good-faith."""
-    import gates  # noqa: PLC0415
+    import gates
     root = emit.store_root()
     if emit._refuses_real_store(root):
         raise RuntimeError("threat-model record refused: a test process may not write the real store")

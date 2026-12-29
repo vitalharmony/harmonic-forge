@@ -20,13 +20,13 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import forge_onboard as fo  # noqa: E402
-import forge_onboard_install as foi  # noqa: E402
-import instance as instance  # noqa: E402  (re-exported to doctor_repo_checks)
-import manifest_git  # noqa: E402
-from doctor import MIN_PYTHON  # noqa: E402
-from manifest_protocol import ManifestError  # noqa: E402
-from manifest_validate import parse_version  # noqa: E402
+import forge_onboard as fo
+import forge_onboard_install as foi
+import instance as instance  # (re-exported to doctor_repo_checks)
+import manifest_git
+from doctor import MIN_PYTHON
+from manifest_protocol import ManifestError
+from manifest_validate import parse_version
 
 Rows = Iterator[tuple[str, str, str]]
 MIN_BASH = (4, 4)

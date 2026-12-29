@@ -74,7 +74,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from compaction_marker import (  # noqa: E402
+from compaction_marker import (
     MARKER_DIR,
     corpus_for,
     is_corpus_reload,

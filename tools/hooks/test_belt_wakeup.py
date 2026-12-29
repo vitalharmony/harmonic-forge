@@ -12,8 +12,8 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-import belt_wakeup  # noqa: E402
-from belt_wakeup import build_wakeup, handle  # noqa: E402
+import belt_wakeup
+from belt_wakeup import build_wakeup, handle
 
 
 def setUpModule():

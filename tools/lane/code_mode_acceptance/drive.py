@@ -54,17 +54,17 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
-import outcomes  # noqa: E402
-import proc  # noqa: E402
-import screen  # noqa: E402
-import segments  # noqa: E402
-import steps  # noqa: E402
-import table  # noqa: E402
-from builders import (CHECKOUT, DEFAULT_MODEL, DEFAULT_SWITCH_MODEL, Blocked,  # noqa: E402
+import outcomes
+import proc
+import screen
+import segments
+import steps
+import table
+from builders import (CHECKOUT, DEFAULT_MODEL, DEFAULT_SWITCH_MODEL, Blocked,
                       Session, build_argv, build_env, build_settings, build_tmux_argv,
                       gh_identity, load_rows, plan_sessions, root_fields,
                       row_steps, run_manifest, transcript_path)
-from cleanup import (Paths, branch_name, cleanup, cleanup_command,  # noqa: E402
+from cleanup import (Paths, branch_name, cleanup, cleanup_command,
                      make_worktrees, reentry_problems)
 
 class Interrupted(Exception):

@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _manifest_compare import has_gyp, manifests_equal  # noqa: E402
+from _manifest_compare import has_gyp, manifests_equal
 
 BASE = {"name": "app", "version": "3.2.0", "dependencies": {"react": "^18.3.1"},
         "devDependencies": {"vite": "^5.4.0"}, "packageManager": "npm@10.8.0",

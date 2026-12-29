@@ -23,8 +23,8 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "worktree"))
-import busy_lock  # noqa: E402
-import worktree_busy_guard as guard  # noqa: E402
+import busy_lock
+import worktree_busy_guard as guard
 
 HOOK = HERE / "worktree_busy_guard.py"
 XF = "/home/u/harmonic-forge/tools/lane/cross_family_call.sh"

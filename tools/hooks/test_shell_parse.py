@@ -13,7 +13,7 @@ from pathlib import Path
 
 HOOK_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(HOOK_DIR))
-from shell_parse import strip_invocation_prefix  # noqa: E402
+from shell_parse import strip_invocation_prefix
 
 NESTED = ["bash", "-c", "echo x > y"]
 
@@ -137,7 +137,7 @@ class TimeoutNiceStdbufTests(unittest.TestCase):
 
 
 # harmonic-forge#1289: `simple_commands` and `substitution_bodies`, additive.
-from shell_parse import GroupMarker, SimpleCommand, simple_commands, substitution_bodies  # noqa: E402
+from shell_parse import GroupMarker, SimpleCommand, simple_commands, substitution_bodies
 
 
 def _programs(command: str) -> list[str]:
@@ -254,7 +254,7 @@ class SimpleCommandsTests(unittest.TestCase):
 
 
 # harmonic-forge#1840: one plain-word set (AC2 and AC1 deferred, Q6).
-import shell_parse  # noqa: E402
+import shell_parse
 
 
 class PlainWordSetTests(unittest.TestCase):

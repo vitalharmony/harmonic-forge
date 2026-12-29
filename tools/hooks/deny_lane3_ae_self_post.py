@@ -88,9 +88,9 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from shell_parse import strict_segments  # noqa: E402  (harmonic-forge#167)
-import gh_argv  # noqa: E402  (harmonic-forge#328: the pflag-faithful gh parser)
-import gh_segment  # noqa: E402  (harmonic-forge#328: the one shell gate for gh calls)
+from shell_parse import strict_segments  # (harmonic-forge#167)
+import gh_argv  # (harmonic-forge#328: the pflag-faithful gh parser)
+import gh_segment  # (harmonic-forge#328: the one shell gate for gh calls)
 
 # Heading-anchored, not a bare substring search for "AE" — a substring
 # match would false-positive on ordinary prose that merely mentions or

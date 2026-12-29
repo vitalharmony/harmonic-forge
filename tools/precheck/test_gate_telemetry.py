@@ -18,10 +18,10 @@ HERE = Path(__file__).resolve().parent
 FORGE = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(FORGE / "tools" / "gh"))
-import decision_row  # noqa: E402
-import gate  # noqa: E402
-import gate_receipt as R  # noqa: E402
-from test_gate_receipt import L1, L1_ARGS, L1_CMD, L1_REAL, SESSION, Store  # noqa: E402
+import decision_row
+import gate
+import gate_receipt as R
+from test_gate_receipt import L1, L1_ARGS, L1_CMD, L1_REAL, SESSION, Store
 
 #: The only keys any row may carry (AC1 row discipline).
 ROW_KEYS = {"ts", "outcome", "tool", "mode", "class", "fp", "session", "tuid", "exit", "reason"}
@@ -76,18 +76,18 @@ class Telemetry(Store):
         calls = str(self.root / "store" / "calls")
         real_open, real_os_open = open, os.open
 
-        def guarded_open(file, mode="r", *args, **kwargs):  # noqa: ANN001, ANN202
+        def guarded_open(file, mode="r", *args, **kwargs):
             if str(file).startswith(calls) and "r" in mode and "+" not in mode:
                 raise AssertionError("gate read a call file")
             return real_open(file, mode, *args, **kwargs)
 
-        def guarded_os_open(path, flags, *args, **kwargs):  # noqa: ANN001, ANN202
+        def guarded_os_open(path, flags, *args, **kwargs):
             if str(path).startswith(calls) and not flags & (os.O_WRONLY | os.O_RDWR):
                 raise AssertionError("gate read a call file")
             return real_os_open(path, flags, *args, **kwargs)
 
-        def guarded_path_read(real):  # noqa: ANN001, ANN202
-            def read(path, *args, **kwargs):  # noqa: ANN001, ANN202
+        def guarded_path_read(real):
+            def read(path, *args, **kwargs):
                 if str(path).startswith(calls):
                     raise AssertionError("gate read a call file")
                 return real(path, *args, **kwargs)
@@ -198,7 +198,7 @@ class Telemetry(Store):
         self.assertEqual((rows[0]["outcome"], rows[0]["tool"]), ("refused-backstop", "tools/lane/lanes-claude"))
 
     def test_preflight_require_deadline_row(self) -> None:
-        import _preflight  # noqa: PLC0415
+        import _preflight
         with mock.patch.object(R, "fingerprint", side_effect=R.Deadline("late")):
             self.assertIn("could not be checked", _preflight.require(L1, L1_REAL, cwd=self.repo))
         rows = self._deadline_rows()

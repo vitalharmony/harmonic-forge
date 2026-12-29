@@ -27,9 +27,9 @@ if str(TOOLS) not in sys.path:
 # `run_tests.hermetic_lane_token` imports this from `ROOT / "onboard"`, and the fixture runs patch
 # ROOT, so it must already be importable here (as test_run_tests_identity_probe_guard.py does).
 sys.path.insert(0, str(TOOLS / "onboard"))
-import manifest_identity  # noqa: E402,F401
-import run_tests  # noqa: E402
-import untracked_snapshot as us  # noqa: E402
+import manifest_identity  # noqa: F401
+import run_tests
+import untracked_snapshot as us
 
 PLANT = '''
 import unittest

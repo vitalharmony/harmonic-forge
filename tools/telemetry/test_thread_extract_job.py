@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import thread_extract_job as job  # noqa: E402
+import thread_extract_job as job
 
 NOW = datetime(2026, 10, 20, 5, 5, tzinfo=timezone.utc)
 REPOS = ["o/good", "o/flaky", "p/other"]

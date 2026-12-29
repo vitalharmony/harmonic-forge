@@ -17,8 +17,8 @@ from zoneinfo import ZoneInfo
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import check_zone_literals as C  # noqa: E402
-import instance as I  # noqa: E402
+import check_zone_literals as C
+import instance as I
 
 REPO = HERE.parents[1]
 

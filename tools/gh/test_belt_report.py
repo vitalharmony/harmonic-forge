@@ -16,8 +16,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from belt_mechanics import TickLog, _entry  # noqa: E402
-import belt_report  # noqa: E402
+from belt_mechanics import TickLog, _entry
+import belt_report
 
 
 def write_log(dirpath, records):

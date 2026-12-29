@@ -342,7 +342,7 @@ def build_sticky(comments: list[dict], *, repo: str, issue: int, head: str, thro
     """The repeat-fire brief, a pure function of its inputs so `record` can
     rebuild it byte for byte (AC3). Only comments up to ``through`` are read.
     Raises ValueError naming every redaction match (AC5); nothing is written."""
-    import sticky_receipt  # noqa: PLC0415
+    import sticky_receipt
 
     window = sorted((c for c in comments if int(c.get("id") or 0) <= through),
                     key=lambda c: int(c["id"]))
@@ -403,7 +403,7 @@ def sticky_inputs(repo: str, issue: int, head: str, through: int, repo_dir: str,
     commit (epoch-1 sticky PATCH: an immutable commit, never the caller's
     mutable ``origin/main`` ref); without it the CLI falls back to that ref."""
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gh"))
-    import sticky_receipt  # noqa: PLC0415
+    import sticky_receipt
 
     listed = sticky_receipt._gh_json(f"repos/{repo}/issues/{issue}/comments")
     comments = listed if isinstance(listed, list) else []

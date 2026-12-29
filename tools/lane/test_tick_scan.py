@@ -14,7 +14,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import tick_scan  # noqa: E402
+import tick_scan
 
 #: harmonic-forge#1744 (pitch N3): the tick reads a temporary telemetry store
 #: and model cache in every test here, never the operator's.
@@ -22,13 +22,13 @@ _FIXTURE = tempfile.TemporaryDirectory()
 _ENV_PATCH = mock.patch.dict(os.environ)
 
 
-def setUpModule() -> None:  # noqa: N802
+def setUpModule() -> None:
     _ENV_PATCH.start()
     os.environ["HARMONIC_FORGE_TELEMETRY_STORE"] = str(Path(_FIXTURE.name) / "telemetry")
     os.environ[tick_scan.resolve_model.CACHE_ENV] = str(Path(_FIXTURE.name) / "model-catalog")
 
 
-def tearDownModule() -> None:  # noqa: N802
+def tearDownModule() -> None:
     _ENV_PATCH.stop()
     _FIXTURE.cleanup()
 
@@ -148,7 +148,7 @@ class Scan(unittest.TestCase):
     def test_the_tick_and_the_hook_agree_on_every_owner_shape(self) -> None:
         """One validator (sticky-wicket PATCH): owed/other <=> hook allows."""
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "hooks"))
-        import tasklist_hold as hold  # noqa: PLC0415
+        import tasklist_hold as hold
         shapes = ({"owner": "lane1"}, {"owner": "lane2"}, {"owner": "bg", "bg_ref": "b1"},
                   {"owner": "bg"}, {"owner": "bg", "bg_ref": {}}, {"owner": "bg", "bg_ref": "  "},
                   {}, {"owner": "bogus"})
@@ -234,7 +234,7 @@ class ModelCatalog(unittest.TestCase):
         """Drive the real resolve_cli through a stub lister: True succeeds,
         False fails. The clock advances one second per call, so every success
         writes a distinct resolved_at."""
-        import datetime  # noqa: PLC0415
+        import datetime
         rm = tick_scan.resolve_model
         clock = iter(datetime.datetime(2026, 12, 4, 1, 0, tzinfo=datetime.timezone.utc)
                      + datetime.timedelta(seconds=n) for n in range(10_000))

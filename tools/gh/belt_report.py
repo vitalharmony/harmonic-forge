@@ -40,7 +40,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "onboard"))
-from manifest_identity import apply_project_identity  # noqa: E402
+from manifest_identity import apply_project_identity
 
 #: `<repo>#<number>` — the documented element format (`REF_FORMAT` in
 #: `belt_mechanics.py`). Validated rather than assumed: an entry that does not

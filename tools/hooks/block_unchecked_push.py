@@ -36,7 +36,7 @@ def _git(cwd: str, *args: str) -> str | None:
 
 def _judged_pushes(command: str, cwd: str):
     """Yield (cwd, push args) for each push this hook judges; see AC2."""
-    from shell_parse import command_segments  # noqa: PLC0415
+    from shell_parse import command_segments
     if any(char in command for char in "(){}"):
         return  # AC2: a subshell or group anywhere is not a literal form
     # pass 1 survivor 3: an expansion elsewhere (`; echo rc=$?`) must not stop
@@ -95,7 +95,7 @@ def decide(payload: dict) -> str | None:
     if "push" not in command:
         return None  # fast exit: no git helper is imported or spawned
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import check_receipt  # noqa: PLC0415
+    import check_receipt
     for here, args in _judged_pushes(command, payload.get("cwd") or os.getcwd()):
         parsed = _refspecs(here, args)
         if parsed is None:
@@ -116,7 +116,7 @@ def decide(payload: dict) -> str | None:
                                 f"refs/remotes/{remote}/{dst}^{{commit}}") == sha:
                     continue
                 reason = check_receipt.push_refusal(slug, dst, sha) if sha else None
-            except Exception:  # noqa: BLE001 -- that ref is left to pre-push
+            except Exception:  # that ref is left to pre-push
                 continue
             if reason:
                 return f"{reason} (harmonic-forge#1135)."
@@ -126,7 +126,7 @@ def decide(payload: dict) -> str | None:
 def main() -> None:
     try:
         reason = decide(json.load(sys.stdin))
-    except Exception:  # noqa: BLE001 -- a mistake-detector never blocks on its own fault
+    except Exception:  # a mistake-detector never blocks on its own fault
         return
     if reason:
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",

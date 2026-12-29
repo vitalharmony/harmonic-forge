@@ -220,7 +220,7 @@ def main(argv: list[str] | None = None) -> None:
         pipeline_section = render_summary_section(entries, milestone)
     except KeyboardInterrupt:
         raise
-    except BaseException as exc:  # noqa: BLE001 - see above
+    except BaseException as exc:  # see above
         pipeline_section = render_summary_failure(exc)
 
     summary = render(records, milestone, correction, cache, blanks, forge,

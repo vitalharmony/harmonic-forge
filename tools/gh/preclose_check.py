@@ -62,18 +62,18 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "onboard"))
 
-from manifest import ManifestError, normalize_repo as normalize_manifest_repo  # noqa: E402
-from manifest_invoking import require_onboarded  # noqa: E402
+from manifest import ManifestError, normalize_repo as normalize_manifest_repo
+from manifest_invoking import require_onboarded
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import preclose_passes  # noqa: E402  (harmonic-forge#834)
-import preclose_enrollment  # noqa: E402  (harmonic-forge#890)
-import imc_waiver  # noqa: E402  (harmonic-forge#895)
-import preclose_record  # noqa: E402  (harmonic-forge#1869)
+import preclose_passes  # (harmonic-forge#834)
+import preclose_enrollment  # (harmonic-forge#890)
+import imc_waiver  # (harmonic-forge#895)
+import preclose_record  # (harmonic-forge#1869)
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "settings"))
-from instance import local_time  # noqa: E402  (harmonic-forge#1951: display only)
-import _caller_path  # noqa: E402  (harmonic-forge#1117)
-import _preflight  # noqa: E402  (harmonic-forge#1880)
+from instance import local_time  # (harmonic-forge#1951: display only)
+import _caller_path  # (harmonic-forge#1117)
+import _preflight  # (harmonic-forge#1880)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "hooks"))
 # harmonic-forge#939: the Claude verify reviewer is accepted by the model-tier
@@ -82,7 +82,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "hooks"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lane"))
 # harmonic-forge#1736 AC3: the envelope validators live in one shared module,
 # read back here under their old names, so preclose's behavior is unchanged.
-from xf_envelope import (  # noqa: E402
+from xf_envelope import (
     digest as envelope_digest,
     normalized_issue as _normalized_issue,
     records as _envelope_records,
@@ -325,7 +325,7 @@ def require_force_grant(repo: str, issue: int, head_sha: str, mode: str = "plain
                     f"cover {covered[:12]}, not {head_sha[:12]}: the head moved after the "
                     "receipt (harmonic-forge#1938).")
         return {"key": None, "granted_at": None, "mode": mode, "probe": True}
-    import force_grant  # noqa: PLC0415
+    import force_grant
     try:
         return force_grant.require(repo, issue, head_sha, mode=mode)
     except force_grant.GrantRefused as exc:
@@ -342,7 +342,7 @@ def reserve_force_grant(repo: str, issue: int, head_sha: str, mode: str = "plain
         # path runs before it (sticky-wicket PATCH, issue comment 7722111743).
         require_force_grant(repo, issue, head_sha, mode)
         raise ProbeStop(f"would consume the FORCE {mode} grant here")
-    import force_grant  # noqa: PLC0415
+    import force_grant
     grant = require_force_grant(repo, issue, head_sha, mode)
     try:
         return force_grant.consume(grant["key"], grant["granted_at"], head_sha, mode=mode)
@@ -360,8 +360,8 @@ def emit_force(repo: str, issue: int, head_sha: str, mode: str, surviving: int,
         telemetry = str(Path(__file__).resolve().parent.parent / "telemetry")
         if telemetry not in sys.path:
             sys.path.insert(0, telemetry)
-        import archive  # noqa: PLC0415
-        import emit as telemetry_emit  # noqa: PLC0415
+        import archive
+        import emit as telemetry_emit
         origin = archive.origin_for_repo(repo)
         moment = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         attrs = {"key": imc_waiver.issue_key(repo, issue) or "", "surviving": int(surviving),
@@ -382,7 +382,7 @@ def emit_force(repo: str, issue: int, head_sha: str, mode: str, surviving: int,
             print(f"preclose-check: force telemetry rejected: {counts['rejected']}", file=sys.stderr)
     except KeyboardInterrupt:
         raise
-    except BaseException as exc:  # noqa: BLE001 - telemetry never changes the outcome
+    except BaseException as exc:  # telemetry never changes the outcome
         print(f"preclose-check: force telemetry not written: {type(exc).__name__}: {exc}",
               file=sys.stderr)
 
@@ -1297,7 +1297,7 @@ def local_change_identity(main_ref: str, head: str) -> dict:
     its merge base taken against `main_ref` (`--base`, default origin/main)."""
     try:
         return preclose_passes.change_identity(None, head, main_ref)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         raise SystemExit(f"preclose-check: cannot compute the change identity of {head!r} "
                          f"against {main_ref!r}: {exc}") from None
 
@@ -1383,7 +1383,7 @@ def _archive_previous_receipt(path: Path, repo: str) -> None:
         telemetry = str(Path(__file__).resolve().parent.parent / "telemetry")
         if telemetry not in sys.path:
             sys.path.insert(0, telemetry)
-        import archive  # noqa: PLC0415
+        import archive
         archive.archive("preclose-receipts",
                         [json.loads(path.read_text(encoding="utf-8"))],
                         origin=archive.origin_for_repo(repo))
@@ -1658,7 +1658,7 @@ def stop_rule_shadow(args: argparse.Namespace, findings: list, prior: dict | Non
         return preclose_passes.stop_rule_shadow(
             surviving_findings(findings), threat_model,
             preclose_passes.prior_blocking(prior, reforge), reverify, head_sha)
-    except Exception as exc:  # noqa: BLE001 - the shadow never decides
+    except Exception as exc:  # the shadow never decides
         return preclose_passes.shadow_error(f"shadow-error:{type(exc).__name__}", threat_model,
                                             anchors)
 
@@ -1670,8 +1670,8 @@ def emit_shadow(repo: str, issue: int, head_sha: str, shadow: dict, labels: dict
         telemetry = str(Path(__file__).resolve().parent.parent / "telemetry")
         if telemetry not in sys.path:
             sys.path.insert(0, telemetry)
-        import archive  # noqa: PLC0415
-        import emit as telemetry_emit  # noqa: PLC0415
+        import archive
+        import emit as telemetry_emit
         origin = archive.origin_for_repo(repo)
         counts: dict[str, int] = {}
         for reason in shadow.get("reasons", []):
@@ -1691,7 +1691,7 @@ def emit_shadow(repo: str, issue: int, head_sha: str, shadow: dict, labels: dict
             print(f"preclose-check: shadow telemetry rejected: {result['rejected']}", file=sys.stderr)
     except KeyboardInterrupt:
         raise
-    except BaseException as exc:  # noqa: BLE001 - telemetry never changes the outcome
+    except BaseException as exc:  # telemetry never changes the outcome
         print(f"preclose-check: shadow telemetry not written: {type(exc).__name__}: {exc}",
               file=sys.stderr)
 
@@ -1990,7 +1990,7 @@ def complete(args: argparse.Namespace) -> int:
         # history, so a dry run builds it, then stops before grant and write.
         try:
             build()
-        except Exception as exc:  # noqa: BLE001 - named as a defect, never recorded
+        except Exception as exc:  # named as a defect, never recorded
             defects.fail("pass record", f"preclose-check: the pass record cannot be built from the "
                                         f"prior receipt ({type(exc).__name__}: {exc})")
         return defects.finish()
@@ -2232,8 +2232,8 @@ def emit_pass(repo: str, issue: int, head_sha: str, entry: dict, labels: dict) -
         telemetry = str(Path(__file__).resolve().parent.parent / "telemetry")
         if telemetry not in sys.path:
             sys.path.insert(0, telemetry)
-        import archive  # noqa: PLC0415
-        import emit as telemetry_emit  # noqa: PLC0415
+        import archive
+        import emit as telemetry_emit
         origin = archive.origin_for_repo(repo)
         view = preclose_passes.pass_cost_view(entry)
         attrs = {**labels, "tier": entry.get("tier") or "unset", "raised": entry.get("raised"),
@@ -2263,7 +2263,7 @@ def emit_pass(repo: str, issue: int, head_sha: str, entry: dict, labels: dict) -
             print(f"preclose-check: pass telemetry rejected: {counts['rejected']}", file=sys.stderr)
     except KeyboardInterrupt:
         raise
-    except BaseException as exc:  # noqa: BLE001 - telemetry never changes the outcome
+    except BaseException as exc:  # telemetry never changes the outcome
         print(f"preclose-check: pass telemetry not written: {type(exc).__name__}: {exc}",
               file=sys.stderr)
 
@@ -2592,7 +2592,7 @@ def cluster_verdict(args: argparse.Namespace) -> int:
     head = ""
     surviving = int((passes[-1] if passes else {}).get("surviving") or 0)
     if args.force:
-        import force_grant  # noqa: PLC0415
+        import force_grant
         # The event names the head the grant covered, never the receipt's key.
         head = force_grant.covered_head(repo, args.issue) or ""
         if not head:
@@ -2773,7 +2773,7 @@ def route_declares_hostile(repo: str, issue: int) -> bool:
         routing = str(Path(__file__).resolve().parents[1] / "routing")
         if routing not in sys.path:
             sys.path.insert(0, routing)
-        import route_store  # noqa: PLC0415
+        import route_store
         key = f"{repo}#{issue}"
         # harmonic-forge#1756 preclose review 1 R1: `current()` keeps the first
         # deep floor's gate, so an earlier correction-rework floor would mask a
@@ -2793,7 +2793,7 @@ def route_declares_hostile(repo: str, issue: int) -> bool:
             return True
         return any((event.get("attrs") or {}).get(field) == "authorization"
                    for event in events for field in ("gate_id", "floor_gate"))
-    except Exception:  # noqa: BLE001 -- fail closed: the grant is demanded
+    except Exception:  # fail closed: the grant is demanded
         return True
 
 
@@ -2824,13 +2824,13 @@ def _ledger_finding(repo: str, issue: int, resolved: dict, head_sha: str) -> str
     """Operator D13: the cross-family ledger's first non-clean read of this
     head or this resolution diff, or None. An unreadable ledger refuses
     without recording: it is not a finding on the resolution."""
-    import xf_ledger  # noqa: PLC0415 -- tools/lane is on sys.path (xf_envelope)
+    import xf_ledger  # tools/lane is on sys.path (xf_envelope)
     diff = preclose_passes.resolution_diff(resolved, head_sha)
     if isinstance(diff, str):
         raise SystemExit(f"preclose-check: --rebase-verdict: {diff} Nothing recorded.")
     try:
         return xf_ledger.blocking_read(f"{repo}#{issue}", head_sha, diff, records_finding)
-    except Exception as exc:  # noqa: BLE001 -- fail closed
+    except Exception as exc:  # fail closed
         raise SystemExit(
             f"preclose-check: --rebase-verdict: the cross-family ledger ({xf_ledger.root()}) "
             f"cannot be read: {type(exc).__name__}: {exc} (D13). Nothing recorded.")

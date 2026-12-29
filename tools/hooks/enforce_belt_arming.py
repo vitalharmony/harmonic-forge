@@ -113,7 +113,7 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from shell_parse import command_segments, strict_segments, strip_invocation_prefix  # noqa: E402
+from shell_parse import command_segments, strict_segments, strip_invocation_prefix
 
 LANES = ("1", "2", "3")
 
@@ -153,7 +153,7 @@ _PYTHON_RE = re.compile(r"^python(\d+(\.\d+)?)?$")
 
 def _load_belt_plan():
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lane"))
-    import belt_plan  # noqa: PLC0415
+    import belt_plan
     return belt_plan
 
 
@@ -168,7 +168,7 @@ def _belt_plan_or_error() -> tuple[Any | None, str | None]:
     """
     try:
         return _load_belt_plan(), None
-    except Exception as exc:  # noqa: BLE001 -- reported in the deny reason
+    except Exception as exc:  # reported in the deny reason
         return None, f"{type(exc).__name__}: {exc}"
 
 
@@ -242,7 +242,7 @@ def _archive_state_file(path: Path, reason: str) -> None:
         telemetry = str(Path(__file__).resolve().parent.parent / "telemetry")
         if telemetry not in sys.path:
             sys.path.insert(0, telemetry)
-        import archive  # noqa: PLC0415
+        import archive
         archive.archive_file("belt-arming-state", path, reason=reason)
     except Exception:
         pass
@@ -884,9 +884,9 @@ def _belt_off() -> bool:
     reads as on, so a broken setting never switches this hook off."""
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "settings"))
-        import instance  # noqa: PLC0415
+        import instance
         return not instance.side_on("belt")
-    except Exception:  # noqa: BLE001
+    except Exception:
         return False
 
 
@@ -906,7 +906,7 @@ def main() -> int:
             return 0
         notes: list[str] = []
         reason = decide(payload, os.environ.get("LANE"), notes)
-    except Exception as exc:  # noqa: BLE001 - fail open, visibly
+    except Exception as exc:  # fail open, visibly
         print(json.dumps({"systemMessage":
                           f"enforce_belt_arming: guard did not run ({type(exc).__name__}: {exc})"}))
         return 0

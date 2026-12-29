@@ -14,7 +14,7 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import test_preclose_check as base  # noqa: E402  (ScratchRepo: real git, scratch HOME)
+import test_preclose_check as base  # (ScratchRepo: real git, scratch HOME)
 
 preclose = base.preclose
 

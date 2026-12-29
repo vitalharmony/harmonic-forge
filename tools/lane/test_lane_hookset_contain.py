@@ -24,7 +24,7 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 sys.path.insert(0, str(HERE))
-import lane_hookset as hs  # noqa: E402
+import lane_hookset as hs
 
 SCRIPT = "block_blind_repeat.py"
 

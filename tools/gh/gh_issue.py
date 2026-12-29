@@ -35,18 +35,18 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from retired_artifacts import RETIRED_ARTIFACTS, RETIRED_COMMAND_FRAGMENTS  # noqa: E402
-import board_rest  # noqa: E402  (harmonic-forge#2055)
-import deferral_store  # noqa: E402  (harmonic-forge#1564)
-import gh_copy  # noqa: E402  (harmonic-forge#2167: never raises)
+from retired_artifacts import RETIRED_ARTIFACTS, RETIRED_COMMAND_FRAGMENTS
+import board_rest  # (harmonic-forge#2055)
+import deferral_store  # (harmonic-forge#1564)
+import gh_copy  # (harmonic-forge#2167: never raises)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "hooks"))
 
-import handoff_owed  # noqa: E402
+import handoff_owed
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "onboard"))
-from manifest_identity import apply_project_identity  # noqa: E402
-import _caller_path  # noqa: E402
-import _preflight  # noqa: E402  (harmonic-forge#1751: the --handoff-file receipt)
+from manifest_identity import apply_project_identity
+import _caller_path
+import _preflight  # (harmonic-forge#1751: the --handoff-file receipt)
 
 _BACKTICK_SPAN = re.compile(r"`([^`\n]+)`")
 
@@ -132,10 +132,10 @@ def _run_board(cmd: list[str], check: bool = True,
     """A Projects-board call: in a lane it carries the projects slot's token
     (harmonic-forge#1396, projects_token.projects_env), chosen here by the
     caller's own code and never from the command's text."""
-    from projects_token import projects_env  # noqa: PLC0415
+    from projects_token import projects_env
     # `owner` names the board when the command names another account
     # (the issue repo owner in _find_existing_item; harmonic-forge#1396 post-verdict).
-    from projects_token import NoLaneToken  # noqa: PLC0415
+    from projects_token import NoLaneToken
     try:
         env = projects_env(cmd, owner=owner)
     except NoLaneToken as exc:  # harmonic-forge#1466: never a keyring call
@@ -368,7 +368,7 @@ def release_lines(repo: str, titles) -> str:
     """The open releases of `repo`, lowest first, one `title: thesis` per line
     (harmonic-forge#2151). The thesis is the milestone's own description. If it
     cannot be read, the title stands alone: this only words a refusal."""
-    from release_milestone import is_release_title, release_key  # noqa: PLC0415
+    from release_milestone import is_release_title, release_key
     result = _run(
         ["gh", "api", f"repos/{repo}/milestones", "-X", "GET", "-f", "state=open",
          "--jq", '.[] | [.title, .description // ""] | @tsv'],
@@ -528,7 +528,7 @@ def _refuse_awaiting_ui_grant(repo: str, issue: int, comments=None) -> str | Non
     handoff is owed now. A comment read that fails refuses (fail closed). `comments`
     is a thread already read by `ui_grant.issue_comments`. Lazy import, as
     `is_parking_milestone` does with `l1_post`."""
-    import ui_grant  # noqa: PLC0415
+    import ui_grant
     if not ui_grant.imc_waiver.is_home_repo(repo):
         return f"no UI line is owed in {repo}; this exception does not apply"
     key = ui_grant.imc_waiver.issue_key(repo, issue) or f"{repo}#{issue}"
@@ -552,8 +552,8 @@ def ui_change_refusal(reason: str | None) -> str | None:
     handoff's, so a value this claims as a UI change is one the handoff check
     sends to the plan grant, and `none` here is `none` there. Lazy import, as
     `is_parking_milestone` does with `l1_post`."""
-    import l1_post  # noqa: PLC0415
-    import ui_grant  # noqa: PLC0415
+    import l1_post
+    import ui_grant
     match = ui_grant.UI_CHANGE_RE.search(reason or "")
     value = match.group("text").strip().strip("*").strip() if match else ""
     if not value or not l1_post.is_substantive(value) or re.fullmatch(r"<[^<>]*>", value):
@@ -620,7 +620,7 @@ def _discharge_exception(args, issue: int, issue_url: str, unfinished: list | No
     )
     if awaiting_ui:
         # harmonic-forge#1680 step 4a: R-0352's trigger and owner, fixed.
-        import ui_grant  # noqa: PLC0415 - the guard above already imported it
+        import ui_grant  # the guard above already imported it
         ui_key = ui_grant.imc_waiver.issue_key(args.repo, issue) or f"{args.repo}#{issue}"
         comment += (
             f"**Trigger:** the operator's UI plan grant recorded on this issue "
@@ -676,10 +676,10 @@ def repo_filters_milestones(repo: str) -> bool:
     `active_milestones` (`watch_lane_posts._active_milestones`). Without it a
     posted handoff is queued at once, so a parked handoff is refused. An
     unreadable manifest is False: refuse rather than assume a filter."""
-    from manifest import load  # noqa: PLC0415
+    from manifest import load
     try:
         projects = load()
-    except Exception:  # noqa: BLE001
+    except Exception:
         return False
     return any(p.repo and p.repo.lower() == repo.strip().lower() and p.active_milestones
                for p in projects)
@@ -689,7 +689,7 @@ def parked_reason_refusal(reason: str) -> str | None:
     """Why `--parked-with-handoff REASON` cannot become the handoff's
     `--milestone-ack`, or None (harmonic-forge#1749): blank, a newline, or the
     reserved l1-post marker `l1_post.py` refuses in a milestone ack."""
-    from l1_post import RESERVED_MARKER  # noqa: PLC0415
+    from l1_post import RESERVED_MARKER
     if not reason.strip():
         return "--parked-with-handoff needs a non-empty reason"
     if "\n" in reason or "\r" in reason:
@@ -767,7 +767,7 @@ def _defer_existing(args) -> int:
               "parking milestone; a deferral does not discharge it (post its handoff).",
               file=sys.stderr)
         return 1
-    from release_milestone import is_release_title  # noqa: PLC0415
+    from release_milestone import is_release_title
     if milestone != "Later" and not is_release_title(milestone):  # harmonic-forge#2254
         print(f"[GH] ERROR: {args.repo}#{issue} is in {milestone!r}: it is not a numbered "
               "release. Move the issue to a numbered release, or to 'Later', then retry.",
@@ -796,7 +796,7 @@ def _defer_existing_ui(args) -> int:
     `ui_grant.py record` re-owed the handoff refuses instead of clearing it
     again. An exception comment already on the issue discharges without a
     second post. 0 on discharge, 1 otherwise."""
-    import ui_grant  # noqa: PLC0415
+    import ui_grant
     issue = args.defer_existing
     got = _run(["gh", "api", f"repos/{args.repo}/issues/{issue}", "--jq",
                 "[.html_url, (.milestone.title // \"\")] | @tsv"], check=False)
@@ -880,7 +880,7 @@ def _load_repo_boards() -> dict[str, tuple[str, str]]:
     silently, which is the failure harmonic-forge#107 fixed once already.
     """
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "onboard"))
-    from manifest import repo_boards  # noqa: PLC0415
+    from manifest import repo_boards
 
     return repo_boards()
 
@@ -890,7 +890,7 @@ REPO_BOARDS: dict[str, tuple[str, str]] = _load_repo_boards()
 
 def refuse_overlay_only_board(repo: str, step: str) -> None:
     """`manifest_invoking.refuse_board_ci` as a `[GH]` SystemExit (ruling D13)."""
-    import manifest_invoking  # noqa: PLC0415 -- harmonic-forge#1579: the D13 guard only
+    import manifest_invoking  # harmonic-forge#1579: the D13 guard only
     try:
         manifest_invoking.refuse_board_ci(repo, step)
     except manifest_invoking.OverlayOnlyRefusal as exc:
@@ -1295,7 +1295,7 @@ def _escape_of_repo(key: str) -> str | None:
     if not match:
         return None
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "hooks"))
-    import batch_auth  # noqa: PLC0415
+    import batch_auth
     return batch_auth._PREFIX_TO_REPO.get(match.group(1))
 
 
@@ -1307,8 +1307,8 @@ def _record_escape(repo: str, issue_number: int, key: str) -> None:
         telemetry = str(Path(__file__).resolve().parents[1] / "telemetry")
         if telemetry not in sys.path:
             sys.path.insert(0, telemetry)
-        import archive  # noqa: PLC0415
-        import emit as telemetry_emit  # noqa: PLC0415
+        import archive
+        import emit as telemetry_emit
         origin = archive.origin_for_repo(repo)
         event = {
             "ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -1547,7 +1547,7 @@ def _caller_dir() -> Path:
 def _read_handoff_file(refuse, args) -> str | None:
     """The handoff, read as l1_post reads a body (regular, non-symlink), with
     its issue-number placeholder required (AC2). Refuses before any network."""
-    import l1_post  # noqa: PLC0415
+    import l1_post
     path = Path(args.handoff_file)
     if path.is_symlink() or not path.is_file():
         refuse(f"--handoff-file {args.handoff_file} must name a regular, non-symlink file.")
@@ -1571,7 +1571,7 @@ def _handoff_board(refuse, repo: str) -> tuple[str, str] | None:
     creation. No board, or one that does not resolve, refuses before creation."""
     try:
         board = resolve_board_for_repo(repo)
-    except (SystemExit, Exception) as exc:  # noqa: BLE001
+    except (SystemExit, Exception) as exc:
         why = str(exc) if isinstance(exc, SystemExit) else f"{type(exc).__name__}: {exc}"
         refuse(f"{why}\n--handoff-file: the board for {repo} does not resolve, so the "
                "board write and the handoff's board-field check cannot follow creation. "
@@ -1610,7 +1610,7 @@ def _handoff_pre_issue(refuse, args, body: str, labels: list[str], board, milest
     the values this filing sets (`l1_post.pre_issue_steps`), refused together.
     Under --dry-run each refusal is its own defect, and the steps named in
     `skip`, whose input was already refused, do not run (harmonic-forge#1879)."""
-    import l1_post  # noqa: PLC0415
+    import l1_post
     cwd = _caller_dir()
     sha, why = _origin_main_sha(cwd)
     if sha is None:
@@ -1643,7 +1643,7 @@ def _filled_path(handoff_file: str, issue: int) -> Path:
 def _write_filled(path: Path, body: str, issue: int) -> bool:
     """AC2: the handoff with every placeholder outside fenced blocks filled in,
     written to a new file (exclusive create). False when it was not written."""
-    import l1_post  # noqa: PLC0415
+    import l1_post
     try:
         with open(path, "x", encoding="utf-8") as handle:
             handle.write(l1_post.fill_issue_placeholders(body, issue))
@@ -1769,7 +1769,7 @@ def _report_unfinished_dry_run(run):
         defects = _Defects()
         try:
             return run(defects)
-        except (Exception, SystemExit) as exc:  # noqa: BLE001
+        except (Exception, SystemExit) as exc:
             if not defects.collecting:
                 raise
             _print_defects(defects)
@@ -2002,7 +2002,7 @@ def main(defects: _Defects) -> int:
     # harmonic-forge#1680: the guard's home-repo half needs no network, so it
     # refuses here, before the issue is created.
     if args.handoff_exception == handoff_owed.AWAITING_UI_GRANT and len(defects) == mark:
-        import ui_grant  # noqa: PLC0415
+        import ui_grant
         if not ui_grant.imc_waiver.is_home_repo(args.repo):
             refuse(f"--handoff-exception awaiting-ui-grant: no UI line is owed in "
                          f"{args.repo}; this exception does not apply.")
@@ -2096,7 +2096,7 @@ def main(defects: _Defects) -> int:
     # (the board step would refuse post-create and leave an un-boarded issue).
     refuse_overlay_only_board(args.repo, "board item-add (refused before the issue is created)")
     apply_project_identity(args.repo)
-    from release_milestone import is_release_title  # noqa: PLC0415
+    from release_milestone import is_release_title
     milestones = fetch_milestones(args.repo)
     labels = normalise_labels(
         [lbl.strip() for lbl in args.labels.split(",") if lbl.strip()])
@@ -2264,7 +2264,7 @@ def main(defects: _Defects) -> int:
     else:
         try:
             gate_board = resolve_board_for_repo(args.repo)
-        except (SystemExit, Exception):  # noqa: BLE001
+        except (SystemExit, Exception):
             gate_board = None
     # harmonic-forge#1751: in --handoff-file mode this check runs once, as the
     # handoff's own `validate_board_fields_set` pre-issue form (l1_post.PRE_ISSUE).
@@ -2468,7 +2468,7 @@ def main(defects: _Defects) -> int:
     else:
         try:
             project_owner, project_number = resolve_board_for_repo(args.repo)
-        except (SystemExit, Exception) as exc:  # noqa: BLE001
+        except (SystemExit, Exception) as exc:
             # Post-verdict finding 4 and #1578: an unmapped repo, or any exception
             # from the lookup, is one more unfinished step, not an exit that hides them.
             print(str(exc) if isinstance(exc, SystemExit) else
@@ -2511,7 +2511,7 @@ def _repair(build: Callable[..., str], *args: Any) -> str:
     raises still yields an entry instead of an exception past the summary."""
     try:
         return build(*args)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return f"(the repair command could not be built: {type(exc).__name__}: {exc}; see the [GH] lines above)"
 
 
@@ -2521,7 +2521,7 @@ def _contained(unfinished: list[str], step: str, repair: str, fn: Callable[..., 
     SystemExit, which keeps its own handler) is one more unfinished step. None if raised."""
     try:
         return fn(*args, **kw)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         print(f"[GH] ERROR: {step} raised {type(exc).__name__}: {exc}\n  {repair}", file=sys.stderr)
         unfinished.append(f"{step}: raised {type(exc).__name__}; {repair}")
         return None

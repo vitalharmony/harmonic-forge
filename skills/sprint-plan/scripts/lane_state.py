@@ -47,9 +47,9 @@ from typing import NamedTuple
 # this module scores is one `gate_ci` checks. Mirrors `gate_ci.py`'s own
 # `sys.path` insert; `gate_ci` never imports this module, so there is no cycle.
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools" / "gh"))
-import markdown_strip  # noqa: E402
-import gate_ci  # noqa: E402
-from gate_ci import GATE_HEADING, GATE_TOKEN  # noqa: E402
+import markdown_strip
+import gate_ci
+from gate_ci import GATE_HEADING, GATE_TOKEN
 
 #: `L` + lane digit + one letter, per `harmonic-forge/rules/lane-shorthand.md`
 #: — the canonical table (`3-lane-protocol.md` R-0206 points there and keeps

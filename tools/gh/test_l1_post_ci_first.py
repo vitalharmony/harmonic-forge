@@ -15,7 +15,7 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import l1_post as L  # noqa: E402
+import l1_post as L
 
 REPO = "vitalharmony/harmonic-forge"
 SHA = "b" * 40

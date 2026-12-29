@@ -19,7 +19,7 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import busy_lock  # noqa: E402
+import busy_lock
 
 SCRIPT = HERE / "busy_lock.py"
 

@@ -14,8 +14,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "lane"))
-import ci_plan  # noqa: E402
-import require_ci_plan as guard  # noqa: E402
+import ci_plan
+import require_ci_plan as guard
 
 GUARD, GRANT = HERE / "require_ci_plan.py", HERE / "grant_ci_plan_override.py"
 
@@ -188,7 +188,7 @@ class GuardTests(Fixture):
 
 class OverrideTests(Fixture):
     def submit(self, prompt, lane="2", session="s1"):
-        from batch_provenance import proof_folder  # noqa: PLC0415
+        from batch_provenance import proof_folder
         home = tempfile.TemporaryDirectory()
         self.addCleanup(home.cleanup)
         folder = proof_folder("sess-proof", home=home.name)
@@ -272,7 +272,7 @@ class CdTarget(Fixture):
     def test_a_walk_that_raises_still_judges_the_session_cwd(self):
         # preclose pass 2 (sticky-wicket: the try/except is load-bearing): any
         # future way the cd-target walk raises falls back to judging the cwd.
-        from unittest import mock  # noqa: PLC0415
+        from unittest import mock
         with mock.patch.dict(os.environ, self.env("2"), clear=True), \
                 mock.patch.object(guard, "cd_targets", side_effect=ValueError("boom")):
             reason = guard.decide(self.at(self.repo, "mise run check"), "2")

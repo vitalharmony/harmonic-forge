@@ -17,8 +17,8 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "gh"))
-import expand_lane_shorthand as m  # noqa: E402
-import force_grant  # noqa: E402
+import expand_lane_shorthand as m
+import force_grant
 
 HEAD = "c" * 40
 
@@ -132,7 +132,7 @@ class ForceTrigger(unittest.TestCase):
     def test_the_grant_binds_to_the_post_verdict_head_through_the_real_lookup(self) -> None:
         """Preclose pass 1, finding 4: covered_head and force_head are not stubbed;
         only the receipt read is, holding a pass at A and a post-verdict check at B."""
-        import preclose_check  # noqa: PLC0415
+        import preclose_check
         pass_sha, post_verdict_sha = "a" * 40, "b" * 40
         receipt = {"reviewed_sha": pass_sha, "status": "complete",
                    "pass_history": [{"sha": pass_sha, "surviving": 1}],
@@ -177,7 +177,7 @@ class ForceModes(ForceTrigger):
     def _receipt(self, content) -> Path:
         """Point the current and legacy receipt paths at a temp dir; write
         `content` (a dict as JSON, raw text, or None for no file)."""
-        import preclose_check  # noqa: PLC0415
+        import preclose_check
         root = Path(tempfile.mkdtemp())
         self.addCleanup(lambda: __import__("shutil").rmtree(root, ignore_errors=True))
         path = root / "receipt.json"
@@ -218,7 +218,7 @@ class ForceModes(ForceTrigger):
         """R-0381: the archive is not an authorization input."""
         self._receipt(None)
         sys.path.insert(0, str(Path(force_grant.__file__).resolve().parent.parent / "telemetry"))
-        import archive  # noqa: PLC0415
+        import archive
         with mock.patch.object(archive, "read", side_effect=AssertionError("archive read")):
             self.force("FORCE F1166 reforge cccccccccccc: new approach")
         self.assertIsNotNone(self.grant())

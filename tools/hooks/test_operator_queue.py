@@ -16,7 +16,7 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import operator_queue as oq  # noqa: E402
+import operator_queue as oq
 
 NOW = 1_800_000_000.0
 SESSION = "sess-2140"

@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import board_fields  # noqa: E402
+import board_fields
 
 FIELDS = [
     {"id": "F_STATUS", "name": "Status", "options": [{"id": "s1", "name": "Todo"}]},

@@ -16,9 +16,9 @@ for sub in ("telemetry", "onboard"):
     if str(HERE.parent / sub) not in sys.path:
         sys.path.insert(0, str(HERE.parent / sub))
 
-import archive  # noqa: E402
-import census  # noqa: E402
-import emit  # noqa: E402
+import archive
+import census
+import emit
 
 
 def _event(**over):

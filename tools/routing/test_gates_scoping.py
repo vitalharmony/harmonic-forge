@@ -13,9 +13,9 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import gates  # noqa: E402
-from gates import Scope, evaluate  # noqa: E402
-from manifest_protocol import normalize_repo  # noqa: E402
+import gates
+from gates import Scope, evaluate
+from manifest_protocol import normalize_repo
 
 MANIFEST = "".join(
     f'[[project]]\nname = "{name}"\nprefix = "{prefix}"\nrepo = "{repo}"\naccount = "{account}"\n'

@@ -32,7 +32,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from shell_parse import strict_segments  # noqa: E402
+from shell_parse import strict_segments
 
 LOOP_WORDS = ("until", "while")
 SHELLS = ("bash", "sh", "zsh", "dash")

@@ -33,12 +33,12 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import forge_onboard as fo  # noqa: E402
-import forge_onboard_install as foi  # noqa: E402
-import manifest  # noqa: E402
-import manifest_git  # noqa: E402
-import manifest_slots  # noqa: E402
-from manifest_protocol import ManifestError  # noqa: E402
+import forge_onboard as fo
+import forge_onboard_install as foi
+import manifest
+import manifest_git
+import manifest_slots
+from manifest_protocol import ManifestError
 
 CONFIG = Path(".claude") / "forge.toml"
 SLOT = Path(".claude") / "gate-adapter.json"

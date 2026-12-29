@@ -20,7 +20,7 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import l1_post as L  # noqa: E402
+import l1_post as L
 
 REPO = "vitalharmony/harmonic-forge"
 SHA = "a" * 40
@@ -275,7 +275,7 @@ class EmitNeverChangesTheOutcomeTests(StoreCase):
 
     def test_a_system_exit_inside_telemetry_never_replaces_the_original_error(self):
         sys.path.insert(0, str(HERE.parent / "telemetry"))
-        import emit as telemetry_emit  # noqa: PLC0415
+        import emit as telemetry_emit
         with mock.patch.object(telemetry_emit, "emit", side_effect=SystemExit("telemetry exit")), \
              mock.patch.object(L, "static_checks", side_effect=_failed_check()), \
              mock.patch.object(L, "_cwd_repo_from_git", return_value="o/r"), \
@@ -292,16 +292,16 @@ class EmitNeverChangesTheOutcomeTests(StoreCase):
 
 # harmonic-forge#997: `_post_kind` re-reads the thread for the sticky-wicket
 # check; these tests stub `run()` strictly, so the check is stubbed here.
-import unittest.mock as _sticky_mock  # noqa: E402
-import l1_post as _sticky_l1  # noqa: E402
+import unittest.mock as _sticky_mock
+import l1_post as _sticky_l1
 _STICKY_PATCH = _sticky_mock.patch.object(_sticky_l1, "validate_sticky_wicket")
 
 
-def setUpModule():  # noqa: N802
+def setUpModule():
     _STICKY_PATCH.start()
 
 
-def tearDownModule():  # noqa: N802
+def tearDownModule():
     _STICKY_PATCH.stop()
 
 class WorldPreflightTests(StoreCase):

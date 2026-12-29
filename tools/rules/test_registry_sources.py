@@ -20,10 +20,10 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import check_cross_registry as cross  # noqa: E402
-import hardcode_scan  # noqa: E402
-import query_rules  # noqa: E402
-import registry_sources as rs  # noqa: E402
+import check_cross_registry as cross
+import hardcode_scan
+import query_rules
+import registry_sources as rs
 
 PROTOCOL = """
 [project.protocol]

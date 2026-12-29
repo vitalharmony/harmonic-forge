@@ -13,8 +13,8 @@ from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-import context_budget  # noqa: E402
-import context_budget_ratchet as m  # noqa: E402
+import context_budget
+import context_budget_ratchet as m
 
 
 class _Repo(unittest.TestCase):

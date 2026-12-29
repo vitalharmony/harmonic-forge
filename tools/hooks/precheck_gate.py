@@ -20,18 +20,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "precheck"))
 def main() -> int:
     try:
         payload = json.loads(sys.stdin.buffer.read().decode("utf-8"))
-    except Exception:  # noqa: BLE001 - an unreadable payload decides nothing
+    except Exception:  # an unreadable payload decides nothing
         return 0
     output: dict | None = None
     try:
-        import gate  # noqa: PLC0415
+        import gate
         found = gate.decide(payload, rewrite=True)
         if isinstance(found, gate.Rewrite):
             output = {"updatedInput": {**payload["tool_input"], "command": found.command},
                       "additionalContext": found.note}
         elif found:
             output = {"permissionDecision": "deny", "permissionDecisionReason": found}
-    except Exception:  # noqa: BLE001 - fail open: every gated tool's own consume() still refuses
+    except Exception:  # fail open: every gated tool's own consume() still refuses
         output = None
     if output:
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", **output}}))

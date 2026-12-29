@@ -178,7 +178,7 @@ def side_on(side: str) -> bool:
     guard off. Never raises (harmonic-forge#2158)."""
     try:
         return lane_hook_overlay()[0] in ("operator", side)
-    except Exception:  # noqa: BLE001 -- the lane launch is what refuses a bad value
+    except Exception:  # the lane launch is what refuses a bad value
         return True
 
 

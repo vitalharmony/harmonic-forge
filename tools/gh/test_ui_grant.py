@@ -46,7 +46,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "hooks"))
 
-import ui_grant as G  # noqa: E402
+import ui_grant as G
 
 HRSE, FORGE, ISSUE, KEY = "vitalharmony/hrse", "vitalharmony/harmonic-forge", 2615, "H2615"
 DIGEST = "ab" * 32
@@ -142,7 +142,7 @@ class _Store(unittest.TestCase):
                                                      "CLAUDE_CODE_SESSION_ID": "sess-ui"})):
             patcher.start()
             self.addCleanup(patcher.stop)
-        import batch_auth  # noqa: PLC0415
+        import batch_auth
         prefixes = mock.patch.object(batch_auth, "REPO_PREFIXES", PREFIXES)
         prefixes.start()
         self.addCleanup(prefixes.stop)
@@ -289,7 +289,7 @@ class RecordPlanReOwes(_Store):
         """End to end: an issue filed a day before its grant is re-owed, and
         `clear --reason stale` on the open issue with no handoff refuses."""
         self.run_record([self.EXCEPTION])
-        old_open = lambda repo, issue, timeout, **_kw: (  # noqa: E731
+        old_open = lambda repo, issue, timeout, **_kw: (
             {"state": "open", "created_at": "2020-01-01T00:00:00Z", "comments": []}, "")
         code, message = G.handoff_owed.clear(f"{HRSE}#{ISSUE}", "stale", read=old_open)
         self.assertEqual(code, 1, message)
@@ -574,7 +574,7 @@ class BrandHandoff(unittest.TestCase):
                 f"### Affected Files\n| File | Lines | Change |\n|---|---|---|\n{row}\n\n### Issue\nx\n")
 
     def check(self, body: str, comments=None, repo: str = HRSE):
-        import l1_post  # noqa: PLC0415
+        import l1_post
         return l1_post.validate_ui_brand(body, repo, ISSUE, globs=self.BRAND,
                                          comments=[] if comments is None else comments)
 
@@ -599,7 +599,7 @@ class BrandHandoff(unittest.TestCase):
     def test_the_template_lead_declares_none(self):
         template = (HERE.parents[1] / "templates" / "lane1-handoff.md").read_text()
         template = template[template.index("## Handoff:"):]  # a post starts at its heading
-        import l1_post  # noqa: PLC0415
+        import l1_post
         match = G.UI_CHANGE_RE.search(l1_post.lead_region(template))
         self.assertIsNotNone(match)
         self.assertEqual(match.group("text").strip(), "none")
@@ -623,10 +623,10 @@ class BrandHandoff(unittest.TestCase):
         self.assertIn(f"--repo {HRSE} --defer-existing {ISSUE} "
                       "--handoff-exception awaiting-ui-grant", message)
         # harmonic-forge#1680 (D60): the printed repair passes gh_issue's declaration check.
-        import shlex  # noqa: PLC0415
+        import shlex
         self.assertIn(shlex.quote("**UI change:** the dark logo is replaced; the old mark goes away"),
                       message)
-        import gh_issue  # noqa: PLC0415
+        import gh_issue
         self.assertIsNone(gh_issue.ui_change_refusal(
             "**UI change:** the dark logo is replaced; the old mark goes away"))
 
@@ -1108,7 +1108,7 @@ class Sweep(_Store):
 
 
 def _harness():
-    import test_l1_post_dry_run as dry  # noqa: PLC0415
+    import test_l1_post_dry_run as dry
     return dry
 
 

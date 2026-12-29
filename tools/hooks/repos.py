@@ -24,18 +24,18 @@ _KEY_SHAPE = re.compile(r"^([A-Z])(\d+)\b")
 
 @lru_cache(maxsize=None)
 def _table(path: Path) -> tuple[dict[str, tuple[str | None, str | None]], Exception | None]:
-    import manifest  # noqa: PLC0415
+    import manifest
     try:
         return {p.prefix.upper(): (p.repo, p.account) for p in manifest.load(path)}, None
-    except Exception as exc:  # noqa: BLE001 -- not every error of the loader's names the file
+    except Exception as exc:  # not every error of the loader's names the file
         return {}, RuntimeError(f"cannot read {path}: {exc}")
 
 
 def _read() -> tuple[dict[str, tuple[str | None, str | None]], Exception | None]:
     """The table and why it could not be read, once per process for each manifest path."""
     try:
-        import manifest  # noqa: PLC0415 -- a hook must load when this module cannot
-    except Exception as exc:  # noqa: BLE001
+        import manifest  # a hook must load when this module cannot
+    except Exception as exc:
         return {}, RuntimeError(f"cannot read projects.toml: {exc}")
     return _table(manifest.manifest_path())
 
@@ -53,7 +53,7 @@ def cross_account(letter: str) -> bool:
     session's own login may not be able to read it. `manifest_scope`'s home-repo
     rule, except that an unreadable manifest raises. KeyError for an unknown letter."""
     repo, account = prefix_table()[letter]
-    from manifest_scope import same_login  # noqa: PLC0415
+    from manifest_scope import same_login
     return bool(repo) and not same_login(repo.split("/")[0], account)
 
 

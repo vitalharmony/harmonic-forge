@@ -17,7 +17,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent))
-import heavy_slot as hs  # noqa: E402
+import heavy_slot as hs
 
 TOOL = Path(__file__).with_name("heavy_slot.py")
 CONFIG = hs.load_config()
@@ -576,7 +576,7 @@ class Real(unittest.TestCase):
         self.assertIn("MemAvailable", out.stdout)
 
 
-import heavy_slot_rank as rank  # noqa: E402
+import heavy_slot_rank as rank
 
 
 def _git(*args, cwd):
@@ -874,7 +874,7 @@ class Priority(unittest.TestCase):
             try:
                 results[label] = hs._admit("kill", label, self.state, CONFIG, read=lambda: IDLE,
                                            sleep=lambda _s: time.sleep(0.01), clock=lambda: 20_000.0)
-            except Exception as exc:  # noqa: BLE001 -- recorded and asserted on below
+            except Exception as exc:  # recorded and asserted on below
                 results[label] = exc
 
         def wait_for(count):

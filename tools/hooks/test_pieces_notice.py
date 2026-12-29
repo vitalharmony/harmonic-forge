@@ -19,10 +19,10 @@ FORGE = HERE.parents[1]
 for _folder in (HERE, FORGE / "tools" / "onboard", FORGE / "tools" / "lane"):
     sys.path.insert(0, str(_folder))
 
-import hookset_root  # noqa: E402
-import pieces_notice as N  # noqa: E402
-import sync_pieces as S  # noqa: E402
-import test_sync_pieces as base  # noqa: E402
+import hookset_root
+import pieces_notice as N
+import sync_pieces as S
+import test_sync_pieces as base
 
 ENTRY = HERE / "user_pieces_notice.json"
 MINE = {"hooks": [{"type": "command", "command": "echo mine"}]}

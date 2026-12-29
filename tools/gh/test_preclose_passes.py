@@ -28,10 +28,10 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "hooks"))
 
-import preclose_passes  # noqa: E402
-from test_preclose_check import ANCHORED, CROSS, FALLBACK, ScratchRepo, _Args, bound, git, preclose  # noqa: E402
+import preclose_passes
+from test_preclose_check import ANCHORED, CROSS, FALLBACK, ScratchRepo, _Args, bound, git, preclose
 
-import block_missing_preclose_inspection as hook  # noqa: E402
+import block_missing_preclose_inspection as hook
 
 REPO, ISSUE = "vitalharmony/hrse", 1208
 SURVIVOR = [ANCHORED]
@@ -2261,7 +2261,7 @@ class MechanismClusterTests(ScratchRepo):
     def cluster_grant(self) -> None:
         """harmonic-forge#1174: --cluster-verdict --force needs a cluster grant
         bound to the head a force covers."""
-        import force_grant  # noqa: PLC0415
+        import force_grant
         self.grant_force(ISSUE, mode="cluster", sha=force_grant.covered_head(REPO, ISSUE))
 
     def test_a_forced_cluster_verdict_emits_one_granted_force_event(self) -> None:
@@ -2283,7 +2283,7 @@ class MechanismClusterTests(ScratchRepo):
         self.assertEqual(emitted.call_count, 1)
         self.assertEqual(emitted.call_args.args[3], "cluster-verdict")
         self.assertEqual(emitted.call_args.args[5]["mode"], "cluster")
-        import force_grant  # noqa: PLC0415
+        import force_grant
         self.assertEqual(emitted.call_args.args[2], force_grant.covered_head(REPO, ISSUE))
 
     def test_the_cluster_event_names_the_covered_head_not_the_receipt_head(self) -> None:
@@ -2294,7 +2294,7 @@ class MechanismClusterTests(ScratchRepo):
         api = subprocess.CompletedProcess([], 0, stdout=(
             '{"issue_url":"https://api.github.com/repos/vitalharmony/hrse/issues/1208",'
             '"html_url":"https://github.com/vitalharmony/hrse/issues/1208#issuecomment-99"}'), stderr="")
-        import force_grant  # noqa: PLC0415
+        import force_grant
         covered = "c" * 40
         with patch.object(force_grant, "covered_head", return_value=covered):
             self.grant_force(ISSUE, mode="cluster", sha=covered)
@@ -2329,7 +2329,7 @@ class MechanismClusterTests(ScratchRepo):
             '{"issue_url":"https://api.github.com/repos/vitalharmony/hrse/issues/1208",'
             '"html_url":"https://github.com/vitalharmony/hrse/issues/1208#issuecomment-99"}'), stderr="")
         before = self.receipt()
-        import force_grant  # noqa: PLC0415
+        import force_grant
         self.grant_force(ISSUE, sha=force_grant.covered_head(REPO, ISSUE))
         with patch.object(preclose, "run", return_value=api), self.assertRaises(SystemExit) as ctx:
             preclose.cluster_verdict(_Args(repo=REPO, issue=ISSUE, cluster_verdict="PATCH",
@@ -3584,8 +3584,8 @@ class IsolatedGitTests(unittest.TestCase):
 
     # TC7 (D121)
     def test_tc7_every_git_call_on_the_gate_path_goes_through_the_wrapper(self) -> None:
-        import _carry_forward as cf  # noqa: PLC0415
-        import traceback  # noqa: PLC0415
+        import _carry_forward as cf
+        import traceback
         real_run = subprocess.run
         recorded: list[tuple[list, list[str]]] = []
 
@@ -3641,7 +3641,7 @@ class WrapperSweepTests(unittest.TestCase):
                "preclose_check.py": {"run"}}
 
     def _offenders(self, path: Path, allowed: set[str]) -> list[str]:
-        import ast  # noqa: PLC0415
+        import ast
         tree = ast.parse(path.read_text(encoding="utf-8"))
         found: list[str] = []
 
@@ -3670,7 +3670,7 @@ class WrapperSweepTests(unittest.TestCase):
                 self.assertEqual(self._offenders(HERE / name, allowed), [])
 
     def test_tc12_carry_forward_reads_merge_bases_only_through_the_wrapper(self) -> None:
-        import ast  # noqa: PLC0415
+        import ast
         tree = ast.parse((HERE / "_carry_forward.py").read_text(encoding="utf-8"))
         target = next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)
                       and node.name == "check_patch_identity")
@@ -4044,8 +4044,8 @@ class RebaseVerdictTests(ScratchRepo):
         self.reviewed_pass()
         self.resolved_twin()
         sys.path.insert(0, str(HERE.parent / "routing"))
-        import route_store  # noqa: PLC0415
-        from gates import Route  # noqa: PLC0415
+        import route_store
+        from gates import Route
         route_store.record(f"{REPO}#{ISSUE}",
                            Route(2, "authorization", "hostile-author threat model",
                                  tier_floor="deep", floor_gate="authorization"),
@@ -4056,8 +4056,8 @@ class RebaseVerdictTests(ScratchRepo):
 
     def _route(self):
         sys.path.insert(0, str(HERE.parent / "routing"))
-        import route_store  # noqa: PLC0415
-        from gates import Route  # noqa: PLC0415
+        import route_store
+        from gates import Route
         return route_store, Route, f"{REPO}#{ISSUE}"
 
     def test_r1_a_correction_rework_floor_never_masks_a_later_hostile_handoff(self) -> None:
@@ -4229,7 +4229,7 @@ class RebaseVerdictTests(ScratchRepo):
         route_store, Route, key = self._route()
         if str(HERE) not in sys.path:
             sys.path.insert(0, str(HERE))
-        import _route_snapshot  # noqa: PLC0415
+        import _route_snapshot
         route_store.record(key, Route(1, "unparsed-path", "r"), decider="l1-post", checkpoint="handoff")
         route_store.record_floor(key, "deep", "correction-rework", decider="l1-post")
         _route_snapshot.record_snapshot(REPO, ISSUE, Route(2, "authorization", "hostile-author threat model",
@@ -4273,7 +4273,7 @@ class RebaseVerdictTests(ScratchRepo):
     def _ledger_call(self, *, head: str, brief: bytes, report: dict, status: str = "ok",
                      issue: str = f"{REPO}#{ISSUE}") -> Path:
         sys.path.insert(0, str(HERE.parent / "lane"))
-        import xf_ledger  # noqa: PLC0415
+        import xf_ledger
         self._ledger_calls = getattr(self, "_ledger_calls", 0) + 1
         work = Path(tempfile.mkdtemp())
         record = {"family": "codex", "status": status, "report": report,

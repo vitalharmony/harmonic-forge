@@ -53,7 +53,7 @@ def check_skills(project: Project, check: Callable, source: Path,
         return check("skills", SKIP, "checkout not present")
     try:
         sync_rules = sync_rules or load_sync_rules(source)
-    except Exception as exc:  # noqa: BLE001 -- reported, never swallowed
+    except Exception as exc:  # reported, never swallowed
         return check("skills", FAIL, f"cannot load {source / 'sync_rules.py'}: {exc}")
     captured = io.StringIO()
     try:

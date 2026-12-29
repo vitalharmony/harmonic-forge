@@ -44,12 +44,12 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gh"))
-from watch_lane_posts import (  # noqa: E402
+from watch_lane_posts import (
     CANONICAL_BELTS, MONITOR_LIFETIME_S, PLUGIN_BELTS,
     _nearest_session_pid, _process_start_time, _proc_alive)
-import staleness_ff  # noqa: E402  (on sys.path via the insert above)
-from manifest import ManifestError  # noqa: E402  (on sys.path via watch_lane_posts)
-from manifest_identity import repo_for_path_or_none, workspace_for  # noqa: E402
+import staleness_ff  # (on sys.path via the insert above)
+from manifest import ManifestError  # (on sys.path via watch_lane_posts)
+from manifest_identity import repo_for_path_or_none, workspace_for
 
 LANES = ("1", "2", "3")
 

@@ -28,8 +28,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "onboard"))
-import lane_hookset as hs  # noqa: E402
-import required_hooks as rh  # noqa: E402
+import lane_hookset as hs
+import required_hooks as rh
 
 SET_FILE = HERE / "lane_hooks.json"
 OVERLAY_FILE = HERE / "lane_hooks.operator.json"
@@ -711,7 +711,7 @@ class Snapshot(unittest.TestCase):
     def test_freeze_reproduces_entries_from_a_commit(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
-            git = lambda *a: subprocess.run(["git", "-C", str(repo), *a], check=True,  # noqa: E731
+            git = lambda *a: subprocess.run(["git", "-C", str(repo), *a], check=True,
                                             capture_output=True, text=True).stdout
             git("init", "-q", "-b", "main")
             (repo / ".claude").mkdir()

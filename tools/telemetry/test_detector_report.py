@@ -18,7 +18,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import detector_report as dr  # noqa: E402
+import detector_report as dr
 
 try:
     import duckdb  # noqa: F401

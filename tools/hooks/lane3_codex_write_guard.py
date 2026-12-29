@@ -42,7 +42,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from block_lane1_status_claims import (  # noqa: E402
+from block_lane1_status_claims import (
     _projects_hint,
     bash_write_targets,
     command_segments,
@@ -210,7 +210,7 @@ def bash_decision(command: str, cwd: Path, host: str) -> dict | None:
 
 
 def _lane2_decision(host: str) -> dict | None:
-    from codex_lane2_main_checkout import lane2_denial  # noqa: PLC0415
+    from codex_lane2_main_checkout import lane2_denial
     try:
         payload = json.load(sys.stdin)
         tool_input = payload.get("tool_input") or {}

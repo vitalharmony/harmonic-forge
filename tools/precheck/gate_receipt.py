@@ -124,7 +124,7 @@ def _session_dir(sid: str) -> Path:
 
 @functools.lru_cache(maxsize=1)
 def registry() -> dict:
-    import effects  # noqa: PLC0415
+    import effects
     # harmonic-forge#1772 pass 1 S2: no example check at runtime (it reads
     # tool_options.json; a corrupt one failed the hook open). validate runs it.
     return effects.load(check_examples=False)
@@ -142,7 +142,7 @@ def tool_options() -> dict:
 
 def precheck_tool(path: str) -> dict | None:
     """The registry tool at `path` (aliases resolved) when it has a precheck mode."""
-    import effects  # noqa: PLC0415
+    import effects
     try:
         tool = effects.find_tool(registry(), path)
     except KeyError:
@@ -503,12 +503,12 @@ def gate_binding(tool: dict, mode: dict, fp: str) -> dict:
 
 
 def _gate_grant_keys(argv: list[str]) -> list[str]:
-    import force_grant  # noqa: PLC0415
+    import force_grant
     repo, issue = _flag_value(argv, "--repo"), _flag_value(argv, "--issue")
     if repo and issue and issue.isdigit():
         key = None
         with contextlib.suppress(Exception):
-            import batch_auth  # noqa: PLC0415
+            import batch_auth
             key = batch_auth.issue_key(repo, int(issue))
         if isinstance(key, str) and key:
             return [key]
@@ -519,7 +519,7 @@ def _gate_grant_keys(argv: list[str]) -> list[str]:
 
 def gate_grant_usable(tool: dict, mode: dict, argv: list[str], fp: str) -> bool:
     """Whether a usable gate grant is bound to this call. Never spends it."""
-    import force_grant  # noqa: PLC0415
+    import force_grant
     for key in _gate_grant_keys(argv):
         grant = force_grant.read_grant(key)
         if grant and grant.get("mode") == "gate" and grant.get("arg_fp") == fp \
@@ -530,7 +530,7 @@ def gate_grant_usable(tool: dict, mode: dict, argv: list[str], fp: str) -> bool:
 
 def spend_gate_grant(tool: dict, mode: dict, argv: list[str], fp: str) -> bool:
     """Spend a usable gate grant bound to this call, as the real run starts."""
-    import force_grant  # noqa: PLC0415
+    import force_grant
     for key in _gate_grant_keys(argv):
         grant = force_grant.read_grant(key)
         if not grant or grant.get("mode") != "gate" or grant.get("arg_fp") != fp:
@@ -559,7 +559,7 @@ def _proc_read(pid: int, name: str) -> bytes | None:
     """One `/proc/<pid>/<name>` file, or None when it cannot be read."""
     try:
         return (PROC / str(pid) / name).read_bytes()
-    except Exception:  # noqa: BLE001 -- another user's environ, a vanished pid
+    except Exception:  # another user's environ, a vanished pid
         return None
 
 
@@ -619,13 +619,13 @@ def _log_backstop(tool: dict, mode: dict | None, fp: str | None, sid: str, reaso
     with contextlib.suppress(Exception):
         if _test_targets_real_store():  # harmonic-forge#1555 AC2
             return
-        import decision_row  # noqa: PLC0415
+        import decision_row
         end = decision_row.append(store_dir() / "decisions.jsonl", decision_row.row(
             "refused-backstop", tool=tool["path"], mode=mode["name"] if mode else None,
             klass=mode["class"] if mode else None, fp=fp, sid=sid, reason=reason,
             caller=_caller()))
         if mode is not None:  # harmonic-forge#1770: shadow denial budget, never raises
-            import budget  # noqa: PLC0415
+            import budget
             budget.shadow_check(store_dir(), sid, tool["path"], mode["name"], mode["class"], end=end)
 
 
@@ -637,7 +637,7 @@ def consume(tool_path: str, argv: list[str], preflight_cmd: str | None = None,
     spends a usable gate grant bound to this exact call. A tool path the
     registry does not hold refuses (harmonic-forge#1827)."""
     sid = session()
-    import effects  # noqa: PLC0415
+    import effects
     try:
         effects.find_tool(registry(), tool_path)
     except KeyError:

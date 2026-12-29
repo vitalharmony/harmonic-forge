@@ -23,7 +23,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "gate"))
 
-import lane3_marker as marker  # noqa: E402
+import lane3_marker as marker
 
 LEASE_MODULE = '''
 def held(**kwargs):
@@ -91,7 +91,7 @@ class ProcParsingTests(unittest.TestCase):
         """reforge pass-1 cross-family survivor: `python3` is often a symlink
         to `python3.12`/`python3.13`, whose comm is the versioned name. The
         walk skips it and stamps the session, not the transient interpreter."""
-        from unittest import mock  # noqa: PLC0415
+        from unittest import mock
         for interp in ("python3.12", "python3.13", "python3.13.1"):
             with self.subTest(interp=interp):
                 table = {10: (interp, 9), 9: ("bash", 8), 8: (interp, 7),

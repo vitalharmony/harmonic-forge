@@ -26,8 +26,8 @@ HOOKS = Path(__file__).resolve().parent
 ROOT = HOOKS.parents[1]
 sys.path.insert(0, str(HOOKS))
 
-import tasklist_hold as hold  # noqa: E402
-import tasklist_owed as owed  # noqa: E402
+import tasklist_hold as hold
+import tasklist_owed as owed
 
 SESSION = "sess-1126"
 
@@ -849,7 +849,7 @@ class Wiring(unittest.TestCase):
 
     def test_recorder_timeout_exceeds_its_network_budget(self):
         """Preclose epoch 1 pass 2: a hook killed at its timeout writes no marker."""
-        import record_tasklist_post  # noqa: PLC0415
+        import record_tasklist_post
         hooks = json.loads((ROOT / "tools" / "lane" / "lane_hooks.json").read_text())["hooks"]
         timeouts = [h.get("timeout", 60)
                     for event in ("PostToolUse", "PostToolUseFailure")
@@ -941,7 +941,7 @@ class OtherLanePostTests(Base):
 
     def test_a_raising_resolver_is_named_on_stderr(self):
         """AC6 (pass-2 survivor 2)."""
-        import batch_auth  # noqa: PLC0415
+        import batch_auth
         err = io.StringIO()
         with mock.patch.object(batch_auth, "issue_key", side_effect=RuntimeError("boom")), \
                 mock.patch("sys.stderr", err):
@@ -959,7 +959,7 @@ class Park(Base):
 
     def setUp(self):
         super().setUp()
-        import park_grant  # noqa: PLC0415
+        import park_grant
         self.park_grant = park_grant
         self.park_dir = self.tmp / "park"
         patcher = mock.patch.object(park_grant, "PARK_STATE_DIR", self.park_dir)
@@ -967,7 +967,7 @@ class Park(Base):
         self.addCleanup(patcher.stop)
 
     def grant(self, session=SESSION, key=KEY, now=None):
-        from datetime import datetime, timezone  # noqa: PLC0415
+        from datetime import datetime, timezone
         return self.park_grant.write(key, session, f"PARK {key}",
                                      now or datetime.now(timezone.utc))
 
@@ -1026,7 +1026,7 @@ class Park(Base):
         self.assertIn(self.DENIED, reason)
 
     def test_expired_grant_does_not_unlock(self):
-        from datetime import datetime, timedelta, timezone  # noqa: PLC0415
+        from datetime import datetime, timedelta, timezone
         self.entry(1, self.SUBJECT)
         self.grant(now=datetime.now(timezone.utc) - timedelta(hours=1, minutes=1))
         verdict, reason = self.decide("completed")

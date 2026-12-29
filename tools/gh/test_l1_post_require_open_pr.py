@@ -19,7 +19,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import l1_post as L  # noqa: E402
+import l1_post as L
 
 SOURCE = Path(__file__).resolve().parent / "l1_post.py"
 
@@ -448,26 +448,26 @@ class OpensTheMissingPr(unittest.TestCase):
 
 # harmonic-forge#997: `_post_kind` re-reads the thread for the sticky-wicket
 # check; these tests stub `run()` strictly, so the check is stubbed here.
-import unittest.mock as _sticky_mock  # noqa: E402
-import l1_post as _sticky_l1  # noqa: E402
+import unittest.mock as _sticky_mock
+import l1_post as _sticky_l1
 _STICKY_PATCH = _sticky_mock.patch.object(_sticky_l1, "validate_sticky_wicket")
 
 
 # harmonic-forge#1016: shared ci_conclusion stub -- ready-for-l3 reads CI
 # before static_checks; never make a real `gh api` call from a test.
-import unittest.mock as _ci_mock  # noqa: E402
+import unittest.mock as _ci_mock
 _CI_PATCH = _ci_mock.patch.object(_sticky_l1.gate_ci, "ci_conclusion", return_value=("pending", "stub"))
 # harmonic-forge#894 step 4: a pre-merge AE reads CI; never from a test.
 _AE_CI_PATCH = _ci_mock.patch.object(_sticky_l1, "_ae_ci_gate", return_value="ci-green")
 
 
-def setUpModule():  # noqa: N802
+def setUpModule():
     _STICKY_PATCH.start()
     _CI_PATCH.start()
     _AE_CI_PATCH.start()
 
 
-def tearDownModule():  # noqa: N802
+def tearDownModule():
     _STICKY_PATCH.stop()
     _CI_PATCH.stop()
     _AE_CI_PATCH.stop()

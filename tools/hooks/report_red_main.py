@@ -191,13 +191,13 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-from hook_identity import slot_env as _slot_env  # noqa: E402
+from hook_identity import slot_env as _slot_env
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from batch_auth import REPO_PREFIXES, REPO_PREFIXES_ERROR  # noqa: E402
+from batch_auth import REPO_PREFIXES, REPO_PREFIXES_ERROR
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gh"))
-import gate_ci  # noqa: E402
+import gate_ci
 
 STATE_PATH = Path.home() / ".claude" / "state" / "main-ci-status.json"
 

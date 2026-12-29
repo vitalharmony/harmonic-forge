@@ -16,8 +16,8 @@ HERE = Path(__file__).resolve().parent
 FORGE = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(FORGE / "tools" / "gh"))
-import gate  # noqa: E402
-import gate_receipt as R  # noqa: E402
+import gate
+import gate_receipt as R
 
 SESSION = "sess-1291"
 PRECLOSE = str(FORGE / "tools" / "gh" / "preclose_check.py")
@@ -148,7 +148,7 @@ class ReceiptWriters(Store):
                                      *args, "--dry-run"]), 0)
 
     def _preclose_main(self, argv: list[str], complete) -> None:
-        import preclose_check  # noqa: PLC0415
+        import preclose_check
         with mock.patch.object(sys, "argv", [PRECLOSE, *argv]), \
                 mock.patch.object(preclose_check, "complete", complete), \
                 mock.patch.dict(os.environ, {"HF_CALLER_CWD": str(self.repo)}), \
@@ -170,7 +170,7 @@ class ReceiptWriters(Store):
     def test_lane3_readiness_run_unlocks_mark_active(self) -> None:
         """Finding 4: a passed check_lane3_ready run without --mark-active is
         the receipt writer for lane3-begin's --mark-active run."""
-        import check_lane3_ready as C  # noqa: PLC0415
+        import check_lane3_ready as C
         sweep = {"html_url": "u", "body": ""}
         patches = [mock.patch.object(sys, "argv", [str(FORGE / "tools/gh/check_lane3_ready.py")]),
                    mock.patch.object(C, "current_repo", return_value="vitalharmony/harmonic-forge"),
@@ -249,7 +249,7 @@ class SessionlessBackstop(Store):
             return R.consume(self.TOOL, argv[1:], cwd=self.repo, extra="x|main")
 
     def rows(self) -> list[dict]:
-        import json  # noqa: PLC0415
+        import json
         log = self.root / "store" / "decisions.jsonl"
         return [json.loads(r) for r in log.read_text().splitlines()] if log.exists() else []
 
@@ -273,9 +273,9 @@ class SessionlessBackstop(Store):
         self.assertEqual([r["reason"] for r in self.rows()], ["no-session"])
 
     def test_an_oversized_lane_never_hides_the_refusal(self) -> None:
-        import sys as _sys  # noqa: PLC0415
+        import sys as _sys
         _sys.path.insert(0, str(HERE))
-        import gate_report  # noqa: PLC0415
+        import gate_report
         with mock.patch.dict(os.environ, {"LANE": "L" * 70000}):
             self.refuse(session=None)
         self.refuse(session=None)
@@ -307,7 +307,7 @@ class UnregisteredTool(Store):
     at runtime; a registered tool with no precheck mode stays an allow."""
 
     def rows(self) -> list[dict]:
-        import json  # noqa: PLC0415
+        import json
         log = self.root / "store" / "decisions.jsonl"
         return [json.loads(r) for r in log.read_text().splitlines()] if log.exists() else []
 
@@ -392,7 +392,7 @@ class CallerWalk(unittest.TestCase):
 
     def test_the_session_flag_never_carries_the_value(self) -> None:
         """Kill check 9 (D152)."""
-        import json  # noqa: PLC0415
+        import json
         chain = [(100, 1, "claude", b"X=1\0CLAUDE_CODE_SESSION_ID=SECRET-SESSION\0")]
         found = self.walk(self.fake_proc(chain), 100)
         self.assertEqual(found["chain"], [{"comm": "claude", "sid": True}])

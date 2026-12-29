@@ -37,11 +37,11 @@ HELPER_KEY = "credential.https://github.com.helper"
 def credential_helper() -> Path:
     """The helper in the forge root a launcher resolves (harmonic-forge#1566),
     never this file's own checkout when that is a linked worktree."""
-    import sys  # noqa: PLC0415
+    import sys
     hooks = Path(__file__).resolve().parents[1] / "hooks"
     if str(hooks) not in sys.path:
         sys.path.insert(0, str(hooks))
-    import hook_forge_root  # noqa: PLC0415
+    import hook_forge_root
     return hook_forge_root.resolve(__file__) / "tools" / "gh" / "slot_credential_helper"
 
 
@@ -241,10 +241,10 @@ def _restore_helpers(checkout: Path, prior: list[str]) -> None:
 def global_account() -> str | None:
     """The account `slot_credential_helper` serves with no pinned slot and no LANE:
     the one projects.toml account with `lane_slots = true`, else None."""
-    import manifest_slots  # noqa: PLC0415
+    import manifest_slots
     try:
         lane = [name for name, entry in manifest_slots.accounts().items() if entry.get("lane_slots")]
-    except Exception:  # noqa: BLE001 - an unreadable manifest names no account
+    except Exception:  # an unreadable manifest names no account
         return None
     return lane[0] if len(lane) == 1 else None
 

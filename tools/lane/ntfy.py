@@ -59,7 +59,7 @@ def notify(summary: str, topic_file: str | None, title: str = "orphan-reap",
             status = post(topic, summary, title, transport)
             if not 200 <= status < 300:
                 print(f"{label}ntfy not sent: HTTP {status}", file=sys.stderr)
-    except Exception as exc:  # noqa: BLE001 - a missed alert never fails the run
+    except Exception as exc:  # a missed alert never fails the run
         print(f"{label}ntfy not sent: {type(exc).__name__}", file=sys.stderr)
 
 
@@ -91,7 +91,7 @@ def afk_push(key: str, text: str, transport: Transport | None = None,
             return 2, "push not sent: topic file empty"
         try:
             status = post(topic, text, key, transport)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             return 1, f"push not sent: {type(exc).__name__}"
         if not 200 <= status < 300:
             return 1, f"push not sent: HTTP {status}"

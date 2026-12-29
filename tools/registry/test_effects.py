@@ -15,9 +15,9 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parents[0] / "gh"))
 sys.path.insert(0, str(HERE.parents[0] / "precheck"))
 
-import _preflight  # noqa: E402
-import effects  # noqa: E402
-import replay_harness  # noqa: E402
+import _preflight
+import effects
+import replay_harness
 
 REGISTRY = effects.load()
 
@@ -1102,7 +1102,7 @@ class TestExamples(unittest.TestCase):
 
     def test_l1_post_dry_run_is_the_precheck_form(self):
         # AC4: the precheck example carries --dry-run and is not a real run; the match example is.
-        import gate_receipt  # noqa: PLC0415
+        import gate_receipt
         tool_entry = effects.find_tool(REGISTRY, "tools/gh/l1_post.py")
         mode = next(m for m in tool_entry["modes"] if "precheck" in m)
         for argv in mode["examples"]["precheck"]:
@@ -1167,7 +1167,7 @@ class TestExamples(unittest.TestCase):
         import io
         from unittest import mock
 
-        import gate_receipt  # noqa: PLC0415
+        import gate_receipt
         modes = (TestSchema.PRECHECK + "binds = []\n" + TestSchema.GATE
                  + 'examples = {match = [["--x", "1"]], precheck = [["--check"]], not_match = [["--help"]]}\n')
         fx = fixture(tool(modes), {"tools/gh/t.py": OPTIONS_SCRIPT})

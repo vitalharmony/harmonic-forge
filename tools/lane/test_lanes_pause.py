@@ -20,7 +20,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import lanes_pause  # noqa: E402
+import lanes_pause
 
 DESKTOP = Path(__file__).resolve().parent / "desktop"
 #: The real one; every test but RealRun replaces it.

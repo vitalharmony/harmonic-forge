@@ -21,9 +21,9 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "gh"))
 
-import gh_scan_patterns  # noqa: E402
-import never_refuse_posts as nrp  # noqa: E402
-import replay_harness as rh  # noqa: E402
+import gh_scan_patterns
+import never_refuse_posts as nrp
+import replay_harness as rh
 
 NOW = dt.datetime(2026, 11, 19, tzinfo=dt.timezone.utc)
 OLD = NOW - dt.timedelta(days=30)

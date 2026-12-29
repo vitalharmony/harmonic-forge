@@ -18,7 +18,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import post_lane_discussion as P  # noqa: E402
+import post_lane_discussion as P
 
 PLAN_BODY = "## Plan — H618\n\nDo the thing.\n"
 
@@ -26,7 +26,7 @@ PLAN_BODY = "## Plan — H618\n\nDo the thing.\n"
 # harmonic-forge#1920: a real lane-comment post now needs a precheck receipt
 # (`_preflight.require`, the tool-side backstop). These tests exercise what runs
 # after it, so it is stubbed here; test_post_lane_discussion_dry_run.py tests it.
-import _preflight  # noqa: E402
+import _preflight
 _BACKSTOP = unittest.mock.patch.object(_preflight, "require", return_value=None)
 
 

@@ -29,12 +29,12 @@ from unittest import mock
 
 HOOK_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(HOOK_DIR))
-import batch_auth as ba  # noqa: E402
+import batch_auth as ba
 
 sys.path.insert(0, str(HOOK_DIR.parent / "onboard"))
-from test_manifest_overlay import overlay_only_fixture, probe_from  # noqa: E402
+from test_manifest_overlay import overlay_only_fixture, probe_from
 sys.path.insert(0, str(HOOK_DIR.parents[1] / "skills" / "release"))
-import release_profile  # noqa: E402
+import release_profile
 
 
 def consume_ok(command, state_path):
@@ -1287,7 +1287,7 @@ class LockingTests(StateFixture):
             real_save(state, state_path)
 
         results: dict[str, object] = {}
-        landed = lambda *a, **k: True  # noqa: E731
+        landed = lambda *a, **k: True
 
         def run_a():
             with mock.patch.object(ba, "_save", gated_save):
@@ -2760,7 +2760,7 @@ class RepoFlagAnywhereTests(unittest.TestCase):
         # harmonic-forge#1497: a flag before the root is undecided, so no target at all.
         self.assertIsNone(ba.classify_issue_close("gh -R a/b -R c/d issue close 5".split()))
         self.assertIsNone(ba.classify_issue_close("gh issue close 5 -R=o/r".split())[0])
-        runner = lambda *a, **k: self.fail("cwd must not be read")  # noqa: E731
+        runner = lambda *a, **k: self.fail("cwd must not be read")
         for cmd in ("gh -R vitalharmony/a -R vitalharmony/b issue close 5",
                     "gh issue close 5 -R=vitalharmony/hrse"):
             with self.subTest(cmd=cmd):
@@ -2788,7 +2788,7 @@ class RepoFlagAnywhereTests(unittest.TestCase):
                 self.assertEqual(ba._advisory_repo_target(cmd.split()), want)
 
     def test_closed_keys_skips_ambiguous_close_without_reading_cwd(self):
-        runner = lambda *a, **k: self.fail("cwd must not be read")  # noqa: E731
+        runner = lambda *a, **k: self.fail("cwd must not be read")
         # harmonic-forge#1381: `--reason completed` is a closed shape now, so it
         # resolves (asserted below) instead of being skipped as ambiguous.
         self.assertEqual(ba.closed_keys("gh issue close 5 --repo vitalharmony/hrse --reason completed",
@@ -2819,7 +2819,7 @@ class RepoFlagAnywhereTests(unittest.TestCase):
 
     def test_leading_flag_close_never_guesses_repo_from_cwd(self):
         calls = []
-        runner = lambda *a, **k: calls.append(a) or None  # noqa: E731
+        runner = lambda *a, **k: calls.append(a) or None
         for cmd in ("gh --hostname h issue close 5", "gh issue --hostname h close 5"):
             with self.subTest(cmd=cmd):
                 self.assertEqual(ba.closed_keys(cmd, cwd="/tmp", runner=runner), [])
@@ -2933,8 +2933,8 @@ class GhArgvAdoptionTests(StateFixture):
         the call at PreToolUse (deny beats batch_gate's ask, and PostToolUse
         never fires for a denied call). If this test fails, that deny is gone
         and both survivors are live again."""
-        import block_missing_preclose_inspection as preclose  # noqa: PLC0415
-        import record_tasklist_post  # noqa: PLC0415
+        import block_missing_preclose_inspection as preclose
+        import record_tasklist_post
         for cmd in (f"gh -R vitalharmony/hrse pr merge 1202 --squash --match-head-commit {JUDGED}",
                     "gh -R vitalharmony/hrse issue close 395"):
             with self.subTest(cmd=cmd):
@@ -2966,7 +2966,7 @@ class GhArgvAdoptionTests(StateFixture):
         """A URL's number is not an argv word, so cwd never supplies its repo."""
         cmd = "gh issue close https://github.com/other/repo/issues/5"
         self.assertEqual(ba.classify_issue_close(cmd.split()), (None, None))
-        runner = lambda *a, **k: self.fail("cwd must not be read")  # noqa: E731
+        runner = lambda *a, **k: self.fail("cwd must not be read")
         self.assertEqual(ba.closed_keys(cmd, cwd="/tmp", runner=runner), [])
 
 
@@ -2996,8 +2996,8 @@ class DeployTargetTests(unittest.TestCase):
 
     def setUp(self):
         ba._deploy_target()  # puts tools/settings and tools/onboard on sys.path
-        import instance  # noqa: PLC0415
-        import manifest  # noqa: PLC0415
+        import instance
+        import manifest
         self.instance, self.manifest = instance, manifest
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -3037,8 +3037,8 @@ class ImcCloseTests(StateFixture):
     def setUp(self):
         super().setUp()
         sys.path.insert(0, str(HOOK_DIR.parent / "gh"))
-        import gate_ci  # noqa: PLC0415
-        import imc_waiver  # noqa: PLC0415
+        import gate_ci
+        import imc_waiver
         self.imc = imc_waiver
         base = Path(self.tmpdir.name)
         for name, value in (("IMC_STATE_DIR", base / "imc"),):
@@ -3135,7 +3135,7 @@ class ImcCloseTests(StateFixture):
 
     def test_a_merge_grant_record_after_the_close_comment_changes_nothing(self):
         """harmonic-forge#2242: a belt tick can post one between the close comment and the close."""
-        import merge_grant  # noqa: PLC0415
+        import merge_grant
         for body in (merge_grant.ended_body("F1933", "batch", "A", "B"),
                      merge_grant.grant_body("F1933", "batch", "A", "B")):
             self.comments.append({"association": "OWNER", "body": body})
@@ -3282,7 +3282,7 @@ class ImcCloseTests(StateFixture):
             self.assertIn(self.decide()[0], ("allow", "ask"))
 
     def test_afk_defer_passes_an_allow_through(self):
-        import afk_defer  # noqa: PLC0415
+        import afk_defer
         with mock.patch.object(afk_defer.afk_toggle, "is_on", return_value=True), \
                 mock.patch.object(ba, "decide", return_value=("allow", ba.ALLOW_IMC_CLOSE)):
             self.assertIsNone(afk_defer.defer({"tool_name": "Bash",

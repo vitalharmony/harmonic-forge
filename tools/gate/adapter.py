@@ -116,11 +116,11 @@ def call(capability: str, entrypoint_key: str, *, cwd: Path | None = None,
     try:
         module = _import_module(root, entry["module"])
         function = getattr(module, name)
-    except Exception as exc:  # noqa: BLE001 -- every failure is BLOCKED, never a pass
+    except Exception as exc:  # every failure is BLOCKED, never a pass
         return finding(BLOCKED, f"{capability}.{entrypoint_key}: {type(exc).__name__}: {exc}")
     try:
         result = function(**kwargs)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return finding(BLOCKED, f"{capability}.{entrypoint_key} raised {type(exc).__name__}: {exc}")
     if (not isinstance(result, dict) or result.get("status") not in (PASS, FAIL, BLOCKED)
             or not isinstance(result.get("evidence", []), list)):

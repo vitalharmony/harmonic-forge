@@ -75,7 +75,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from shell_parse import strict_segments  # noqa: E402  (harmonic-forge#167)
+from shell_parse import strict_segments  # (harmonic-forge#167)
 
 _ENV_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 

@@ -12,8 +12,8 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import compaction_marker as cm  # noqa: E402
-import compaction_reload_probe as probe  # noqa: E402
+import compaction_marker as cm
+import compaction_reload_probe as probe
 
 
 class Probe(unittest.TestCase):

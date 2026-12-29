@@ -33,7 +33,7 @@ def _registry() -> tuple[str, int]:
         # fixture's instance.toml, which declares baseline_capture.LANE3_POLICY.
         # The helper predicts that launch, so it reads the same value, never the
         # test process's own config (absent in the sandbox and on CI).
-        import baseline_capture  # noqa: PLC0415
+        import baseline_capture
         value = baseline_capture.LANE3_POLICY
     return (value, int(owner.group(1)) if owner and owner.group(1) else 0)
 

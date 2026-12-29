@@ -18,8 +18,8 @@ from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import expand_lane_shorthand as m  # noqa: E402
-import park_grant  # noqa: E402
+import expand_lane_shorthand as m
+import park_grant
 
 SESSION = "sess-1281"
 NOW = datetime(2026, 11, 7, 12, 0, tzinfo=timezone.utc)

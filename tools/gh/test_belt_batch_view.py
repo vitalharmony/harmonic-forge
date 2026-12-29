@@ -14,8 +14,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import belt_batch_view  # noqa: E402
-import watch_lane_posts  # noqa: E402
+import belt_batch_view
+import watch_lane_posts
 
 _NOW = datetime(2026, 9, 10, 12, 0, tzinfo=timezone.utc)
 
