@@ -31,6 +31,12 @@ def scope(n: int) -> str:
     return f"tmux-spawn-0000000{n}-aaaa-bbbb-cccc-000000000000.scope"
 
 
+PAUSED = (0, "All lanes are paused.\n")
+RUNNING = (0, "All lanes are running.\n")
+PAUSE_NOT_KNOWN = (1, lanes_pause.NOT_KNOWN + " Press Pause again.\n")
+RESUME_NOT_KNOWN = (1, lanes_pause.NOT_KNOWN + " Press Resume again.\n")
+
+
 class Killed(Exception):
     """Stands in for the script being killed at a chosen call."""
 
@@ -85,8 +91,8 @@ class Machine:
             if self.tmux_error:
                 return 1, "", self.tmux_error
             # Without -a, tmux lists one session.
-            return 0, "".join(f"{s} {i} {p}\n" for s, i, p in self.panes
-                              if "-a" in argv or s == self.panes[0][0]), ""
+            return 0, "".join(f"{pid}\n" for session, _pane, pid in self.panes
+                              if "-a" in argv or session == self.panes[0][0]), ""
         if argv[0] == "kdialog":
             return self.dialog_code, "", "no display" if self.dialog_code else ""
         if argv[:2] != ["systemctl", "--user"]:
@@ -146,69 +152,74 @@ class PauseCase(unittest.TestCase):
             code = lanes_pause.main(list(args))
         return code, out.getvalue()
 
-    def record(self) -> dict:
-        return json.loads(lanes_pause.record_path().read_text())
+    def record(self) -> set[str]:
+        return set(json.loads(lanes_pause.record_path().read_text()))
 
     # AC 1 -----------------------------------------------------------------
     def test_every_pane_in_every_window_is_paused(self):
         names = {self.machine.lane(session, n) for n, session in enumerate(
             ("lanes", "lanes-advisor", "lanes-lane1b", "alpha", "alpha-advisor", "beta"), 1)}
-        code, out = self.press("pause")
-        self.assertEqual((code, self.machine.frozen()), (0, names))
-        self.assertIn("6 lanes paused since", out)
+        self.assertEqual(self.press("pause"), PAUSED)
+        self.assertEqual(self.machine.frozen(), names)
 
     def test_an_empty_scope_is_skipped(self):
         lane = self.machine.lane("lanes", 1)
         empty = scope(7)
         self.machine.freezer[empty], self.machine.active[empty] = "running", "active"
-        code, _out = self.press("pause")
-        self.assertEqual((code, self.machine.frozen()), (0, {lane}))
+        self.assertEqual(self.press("pause"), PAUSED)
+        self.assertEqual(self.machine.frozen(), {lane})
 
     def test_a_lane_outside_a_tmux_scope_is_reported_and_never_frozen(self):
         self.machine.lane("lanes", 1)
         self.machine.panes.append(("lanes", 1, "50"))
         self.machine.cgroups["50"] = "0::/user.slice/app.slice/app-konsole.scope\n"
-        code, out = self.press("pause")
-        self.assertEqual(code, 1)
-        self.assertIn("NOT paused, still running: lanes pane 2", out)
+        self.assertEqual(self.press("pause"), PAUSE_NOT_KNOWN)
         self.assertFalse([c for c in self.machine.calls if "app-konsole.scope" in c])
 
-    def test_no_lane_running_is_a_clean_result(self):
-        self.machine.tmux_error = "no server running on /run/tmux/1000/default"
-        self.assertEqual(self.press("pause"), (0, "Lanes are not paused.\n"))
-
-    def test_a_tmux_that_does_not_answer_is_not_a_clean_pause(self):
-        for error in ("TimeoutExpired", "error connecting to /run/tmux/1000/default (No such file or directory)"):
-            with self.subTest(error=error):
-                self.machine.tmux_error = error
-                code, out = self.press("pause")
-                self.assertEqual(code, 1)
-                self.assertIn("tmux did not list the lanes", out)
-
     # AC 2 -----------------------------------------------------------------
-    def test_a_partial_pause_names_the_lane_still_running(self):
+    def test_a_partial_pause_is_not_a_pause(self):
         self.machine.lane("lanes", 1)
         self.machine.stuck.add(self.machine.lane("lanes", 2, pane=1))
-        code, out = self.press("pause")
-        self.assertEqual(code, 1)
-        self.assertIn("1 lane paused since", out)
-        self.assertIn("NOT paused, still running: lanes pane 2", out)
+        self.assertEqual(self.press("pause"), PAUSE_NOT_KNOWN)
+        self.assertEqual(self.press("status"), (1, lanes_pause.NOT_KNOWN + "\n"))
+
+    def test_a_pause_that_froze_nothing_says_the_lanes_run(self):
+        self.machine.stuck.add(self.machine.lane("lanes", 1))
+        self.assertEqual(self.press("pause"), (1, "All lanes are running. Press Pause again.\n"))
+
+    def test_a_lane_opened_after_the_pause_is_not_paused(self):
+        self.machine.lane("lanes", 1)
+        self.press("pause")
+        self.machine.lane("lanes", 2, pane=1)
+        self.assertEqual(self.press("status"), (1, lanes_pause.NOT_KNOWN + "\n"))
 
     def test_a_lane_that_closes_during_the_pause_is_not_a_failure(self):
         self.machine.lane("lanes", 1)
         gone = self.machine.lane("lanes", 2, pane=1)
         self.machine.on_call = lambda argv: "freeze" in argv and self.machine.close(gone)
-        code, out = self.press("pause")
-        self.assertEqual(code, 0)
-        self.assertIn("Closed, nothing to pause: lanes pane 2", out)
+        self.assertEqual(self.press("pause"), PAUSED)
+
+    def test_a_tmux_that_does_not_answer_is_not_a_clean_pause(self):
+        """With no lane paused, and with one that Pause can then no longer list."""
+        for error in ("TimeoutExpired", "error connecting to /run/tmux/1000/default (No such file or directory)"):
+            for paused in (False, True):
+                with self.subTest(error=error, paused=paused):
+                    self.machine.__init__()
+                    self.machine.lane("lanes", 1)
+                    if paused:
+                        self.press("pause")
+                    self.machine.tmux_error = error
+                    code, out = self.press("pause")
+                    self.assertEqual(code, 1)
+                    self.assertNotIn(lanes_pause.ALL_PAUSED, out)
+                    if paused:
+                        self.assertEqual(self.press("status"), (1, lanes_pause.NOT_KNOWN + "\n"))
 
     def test_an_unanswered_question_is_never_read_as_an_answer(self):
         """Every verb, with the record good and lost, and each question unanswered."""
         for verb in ("pause", "resume", "status"):
             for lost in (False, True):
                 for question in ("show", "list-units"):
-                    if question == "list-units" and not lost:
-                        continue  # never asked while the record is good
                     with self.subTest(verb=verb, lost=lost, question=question):
                         self.machine.__init__()
                         lanes = {self.machine.lane("lanes", 1), self.machine.lane("lanes", 2, pane=1)}
@@ -218,69 +229,20 @@ class PauseCase(unittest.TestCase):
                         self.machine.silent = {question}
                         code, out = self.press(verb)
                         self.assertEqual(code, 1)
-                        self.assertNotIn("Lanes are not paused.", out)
-                        self.assertNotRegex(out, r"(?m)\d lanes? paused|^(Paused|Running|Frozen):")
-                        self.assertRegex(out, "systemd")
+                        self.assertNotIn("All lanes are", out)
                         # No frozen lane may leave a record that does not name it.
-                        record, problem = lanes_pause.load_record()
-                        self.assertTrue(problem or self.machine.frozen() <= set(record), record)
+                        record = lanes_pause.load_record()
+                        self.assertTrue(record is None or self.machine.frozen() <= record, record)
                         self.machine.silent = set()
-                        self.press("resume")
+                        self.assertEqual(self.press("resume"), RUNNING)
                         self.assertEqual(self.machine.frozen(), set(), lanes)
-
-    def test_a_freeze_whose_result_is_not_known_says_so(self):
-        self.machine.lane("lanes", 1)
-        self.press("pause")
-        self.press("resume")  # leaves a good, empty record
-        self.machine.silent = {"show"}
-        code, out = self.press("pause", "--desktop")
-        self.assertEqual(code, 1)
-        self.assertIn(f"Not known to be paused, {lanes_pause.NO_ANSWER}: lanes pane 1", out)
-        self.assertTrue(self.notify.call_args.args[0].startswith("Not known whether 1 lane is paused."))
-
-    def test_a_lane_no_longer_listed_is_reported_when_its_state_is_not_known(self):
-        self.machine.lane("lanes", 1)
-        self.press("pause")
-        self.machine.panes.clear()
-        self.machine.silent = {"show"}
-        code, out = self.press("pause")
-        self.assertEqual(code, 1)
-        self.assertIn(f"Not known to be paused, {lanes_pause.NO_ANSWER}: lanes pane 1", out)
-
-    def test_an_unknown_state_drops_the_first_pause_time(self):
-        """The lane may have run in between, so its old start time would be a guess."""
-        for listed in (True, False):
-            with self.subTest(listed=listed):
-                self.machine.__init__()
-                lanes_pause.record_path().unlink(missing_ok=True)
-                lane = self.machine.lane("lanes", 1)
-                self.press("pause")
-                if not listed:
-                    self.machine.panes.clear()
-                self.machine.silent = {"show"}
-                self.press("pause")
-                self.assertIsNone(self.record()[lane]["since"])
-                self.machine.silent = set()
-                self.assertIn("1 lane paused, start time unknown.", self.press("status")[1])
-
-    def test_a_new_lane_of_unknown_state_has_a_start_time(self):
-        lane = self.machine.lane("lanes", 1)
-        self.press("pause")
-        self.press("resume")  # leaves a good, empty record
-        self.machine.silent = {"show"}
-        with mock.patch.object(lanes_pause.time, "time", return_value=2000.0):
-            self.press("pause")
-        self.assertEqual(self.record()[lane]["since"], 2000.0)
 
     def test_a_lane_that_hangs_the_freeze_stops_no_other(self):
         hung = self.machine.lane("lanes", 1)
         others = {self.machine.lane("lanes", n, pane=n) for n in (2, 3)}
         self.machine.hung = {hung}
-        code, out = self.press("pause")
-        self.assertEqual((code, self.machine.frozen()), (1, others))
-        self.assertIn("2 lanes paused since", out)
-        self.assertIn("Not known whether 1 lane is paused.", out)
-        self.assertIn(f"Not known to be paused, {lanes_pause.NO_ANSWER}: lanes pane 1", out)
+        self.assertEqual(self.press("pause"), PAUSE_NOT_KNOWN)
+        self.assertEqual(self.machine.frozen(), others)
 
     def test_a_halfway_lane_is_neither_paused_nor_running(self):
         """Every verb, with the record good and lost, for each word systemd uses and for none."""
@@ -298,16 +260,14 @@ class PauseCase(unittest.TestCase):
                         self.machine.freezer[lane] = word
                         code, out = self.press(verb)
                         self.assertEqual(code, 1)
-                        self.assertIn("Not known whether 1 lane is paused.", out)
-                        self.assertRegex(out, "(?m)^Not known to be .*, " + lanes_pause.NO_ANSWER)
-                        self.assertEqual("1 lane paused" in out, verb != "resume")
+                        self.assertTrue(out.startswith(lanes_pause.NOT_KNOWN), out)
                         if verb != "status":
                             self.assertIn(lane, self.record())
                         self.assertEqual(whole in self.machine.frozen(), verb != "resume")
 
     def test_a_pane_that_has_ended_is_no_lane(self):
         lane = self.machine.lane("lanes", 1)
-        self.machine.lane("lanes", 2, pane=1)
+        self.machine.panes.append(("lanes", 1, "2"))
         for ended in (FileNotFoundError(2, "gone"), ProcessLookupError(3, "gone")):
             with self.subTest(error=type(ended).__name__):
                 read = self.machine.cgroup
@@ -318,17 +278,15 @@ class PauseCase(unittest.TestCase):
                     return read(pid)
 
                 with mock.patch.object(lanes_pause, "read_cgroup", cgroup):
-                    code, out = self.press("pause")
-                self.assertEqual((code, self.machine.frozen()), (0, {lane}))
-                self.assertNotIn("lanes pane 2", out)
+                    self.assertEqual(self.press("pause"), PAUSED)
+                self.assertEqual(self.machine.frozen(), {lane})
 
-    def test_a_pane_that_cannot_be_read_is_not_known(self):
-        self.machine.lane("lanes", 1)
-        self.machine.unreadable = {"1"}
-        code, out = self.press("pause")
-        self.assertEqual(code, 1)
-        self.assertTrue(out.startswith("Not known whether 1 lane is paused."), out)
-        self.assertIn("Not known to be paused, its process could not be read (Permission denied): lanes pane 1", out)
+    def test_a_pane_that_cannot_be_read_is_not_paused(self):
+        lane = self.machine.lane("lanes", 1)
+        self.machine.lane("lanes", 2, pane=1)
+        self.machine.unreadable = {"2"}
+        self.assertEqual(self.press("pause"), PAUSE_NOT_KNOWN)
+        self.assertEqual(self.machine.frozen(), {lane})
 
     # AC 3 -----------------------------------------------------------------
     def test_resume_thaws_only_what_pause_froze(self):
@@ -337,9 +295,8 @@ class PauseCase(unittest.TestCase):
         other = self.machine.lane("lanes", 2, pane=1)
         self.machine.freezer[other] = "frozen"
         code, out = self.press("resume")
-        self.assertEqual((code, self.machine.frozen()), (0, {other}))
-        self.assertIn("Lanes are not paused.", out)
-        self.assertEqual(self.record(), {})
+        self.assertEqual((code, self.machine.frozen(), self.record()), (1, {other}, set()))
+        self.assertNotIn(lanes_pause.ALL_RUNNING, out)
         self.assertIn(["systemctl", "--user", "thaw", lane], self.machine.calls)
 
     def test_a_pause_killed_midway_can_be_resumed(self):
@@ -356,9 +313,8 @@ class PauseCase(unittest.TestCase):
         with self.assertRaises(Killed):
             self.press("pause")
         self.machine.on_call = None
-        self.assertEqual(self.machine.frozen(), {lane})
-        self.assertIn(lane, self.record())
-        self.assertEqual(self.press("resume")[0], 0)
+        self.assertEqual((self.machine.frozen(), self.record()), ({lane}, {lane}))
+        self.assertEqual(self.press("resume"), RUNNING)
         self.assertEqual(self.machine.frozen(), set())
 
     def test_a_pause_killed_between_two_freezes_can_be_resumed(self):
@@ -375,55 +331,47 @@ class PauseCase(unittest.TestCase):
         with self.assertRaises(Killed):
             self.press("pause")
         self.machine.on_call = None
-        self.assertEqual((len(self.machine.frozen()), set(self.record())), (1, lanes))
-        self.assertEqual(self.press("resume")[0], 0)
-        self.assertEqual(self.machine.frozen(), set())
+        self.assertEqual((len(self.machine.frozen()), self.record()), (1, lanes))
+        self.assertEqual(self.press("resume"), RUNNING)
 
     def test_a_full_disk_during_resume_still_says_how_the_lanes_are(self):
         for stuck in (False, True):
             with self.subTest(stuck=stuck):
                 self.machine.__init__()
                 lane = self.machine.lane("lanes", 1)
-                self.machine.lane("lanes", 2, pane=1)
+                other = self.machine.lane("lanes", 2, pane=1)
                 self.press("pause")
                 self.machine.stuck = {lane} if stuck else set()
                 with mock.patch.object(lanes_pause.os, "fsync", side_effect=OSError(28, "No space left on device")):
-                    code, out = self.press("resume", "--desktop")
-                self.assertEqual((code, self.machine.frozen()), ((1, {lane}) if stuck else (0, set())))
-                first = "1 lane paused since" if stuck else "Lanes are not paused."
-                self.assertTrue(out.startswith(first), out)
-                self.assertTrue(self.notify.call_args.args[0].startswith(first))
-                self.assertEqual("STILL paused: lanes pane 1" in out, stuck)
-                self.assertIn("The record of paused lanes was not updated: No space left on device.", out)
+                    result = self.press("resume", "--desktop")
+                self.assertEqual(result, RESUME_NOT_KNOWN if stuck else RUNNING)
+                self.assertEqual(self.notify.call_args.args[0], result[1].strip())
+                self.assertEqual(self.record(), {lane, other})
+                self.machine.stuck = set()
+                self.assertEqual(self.press("resume"), RUNNING)
 
     def test_the_record_is_on_disk_before_the_freeze(self):
         lane = self.machine.lane("lanes", 1)
         seen = []
-        self.machine.on_call = lambda argv: "freeze" in argv and seen.append(set(self.record()))
+        self.machine.on_call = lambda argv: "freeze" in argv and seen.append(self.record())
         self.press("pause")
         self.assertEqual(seen, [{lane}])
 
     def test_a_second_pause_keeps_the_first_ones_record(self):
         first = self.machine.lane("lanes", 1)
-        with mock.patch.object(lanes_pause.time, "time", return_value=1000.0):
-            self.press("pause")
+        self.press("pause")
         self.machine.panes.clear()  # the frozen lane's window is no longer listed
         second = self.machine.lane("alpha", 2)
-        with mock.patch.object(lanes_pause.time, "time", return_value=2000.0):
-            code, out = self.press("pause")
-        self.assertEqual(code, 0)
-        self.assertEqual({k: v["since"] for k, v in self.record().items()}, {first: 1000.0, second: 2000.0})
-        self.assertIn("2 lanes paused since " + lanes_pause.clock(1000.0), out)
-        self.press("resume")
+        self.assertEqual(self.press("pause"), PAUSED)
+        self.assertEqual(self.record(), {first, second})
+        self.assertEqual(self.press("resume"), RUNNING)
         self.assertEqual(self.machine.frozen(), set())
 
     def test_a_plain_second_press_changes_nothing(self):
         lane = self.machine.lane("lanes", 1)
-        with mock.patch.object(lanes_pause.time, "time", return_value=1000.0):
-            first = self.press("pause")
-        with mock.patch.object(lanes_pause.time, "time", return_value=2000.0):
-            self.assertEqual(self.press("pause"), first)
-        self.assertEqual((self.machine.frozen(), self.record()[lane]["since"]), ({lane}, 1000.0))
+        for _ in range(2):
+            self.assertEqual(self.press("pause"), PAUSED)
+            self.assertEqual((self.machine.frozen(), self.record()), ({lane}, {lane}))
 
     def test_every_freeze_and_thaw_holds_the_lock(self):
         self.machine.lane("lanes", 1)
@@ -431,15 +379,6 @@ class PauseCase(unittest.TestCase):
         self.press("pause")
         self.press("resume")
         self.assertEqual(self.machine.held, [True] * 4)
-
-    def test_a_lane_that_ran_again_starts_a_new_pause_time(self):
-        lane = self.machine.lane("lanes", 1)
-        with mock.patch.object(lanes_pause.time, "time", return_value=1000.0):
-            self.press("pause")
-        self.machine.freezer[lane] = "running"
-        with mock.patch.object(lanes_pause.time, "time", return_value=2000.0):
-            self.press("pause")
-        self.assertEqual(self.record()[lane]["since"], 2000.0)
 
     def test_a_pause_pressed_during_a_resume_waits_for_it(self):
         lane = self.machine.lane("lanes", 1)
@@ -465,34 +404,28 @@ class PauseCase(unittest.TestCase):
             resume.join(5)
             pause.join(5)
         self.assertTrue(waited, "Pause ran while Resume was still thawing")
-        self.assertEqual(self.machine.frozen(), {lane})
-        self.assertIn(lane, self.record())
+        self.assertEqual((self.machine.frozen(), self.record()), ({lane}, {lane}))
 
     def test_a_scope_that_will_not_thaw_stays_recorded(self):
         stuck = self.machine.lane("lanes", 1)
         self.machine.lane("lanes", 2, pane=1)
         self.press("pause")
         self.machine.stuck.add(stuck)
-        code, out = self.press("resume")
-        self.assertEqual((code, set(self.record())), (1, {stuck}))
-        self.assertIn("STILL paused: lanes pane 1", out)
+        self.assertEqual(self.press("resume"), RESUME_NOT_KNOWN)
+        self.assertEqual(self.record(), {stuck})
         self.machine.stuck.clear()
-        self.assertEqual(self.press("resume")[0], 0)
+        self.assertEqual(self.press("resume"), RUNNING)
         self.assertEqual(self.machine.frozen(), set())
 
     def test_a_lane_closed_while_paused_counts_as_done(self):
         lane = self.machine.lane("lanes", 1)
         self.press("pause")
         self.machine.close(lane)
-        code, out = self.press("resume")
-        self.assertEqual((code, self.record()), (0, {}))
-        self.assertIn("Closed: lanes pane 1", out)
+        self.assertEqual(self.press("resume"), RUNNING)
+        self.assertEqual(self.record(), set())
 
     def test_resume_without_a_usable_record_thaws_every_paused_scope(self):
-        entry = {"lane": "lanes", "since": 1000.0}
-        damaged = ["{not json", "[]", '{"x": 1}'] + [json.dumps({scope(1): bad}) for bad in (
-            {**entry, "since": "soon"}, {**entry, "since": 1e20}, {**entry, "since": float("nan")}, {"lane": "lanes"})]
-        for text in (None, *damaged):
+        for text in (None, "{not json", '{"x": 1}', "[1]", '["ssh.service"]', "\ud800"):
             with self.subTest(record=text):
                 self.machine.__init__()
                 self.machine.lane("lanes", 1)
@@ -501,19 +434,16 @@ class PauseCase(unittest.TestCase):
                 if text is None:
                     lanes_pause.record_path().unlink()
                 else:
-                    lanes_pause.record_path().write_text(text)
-                self.assertIn("2 lanes paused, start time unknown.", self.press("status")[1])
-                code, out = self.press("resume")
-                self.assertEqual((code, self.machine.frozen()), (0, set()))
-                self.assertIn("missing" if text is None else "damaged", out)
+                    lanes_pause.record_path().write_bytes(text.encode("utf-8", "surrogatepass"))
+                self.assertEqual(self.press("status"), PAUSED)
+                self.assertEqual(self.press("resume"), RUNNING)
+                self.assertEqual(self.machine.frozen(), set())
+                self.assertFalse([c for c in self.machine.calls if "ssh.service" in c])
 
     def test_a_lost_record_and_a_stuck_lane_are_not_reported_as_resumed(self):
         self.machine.stuck.add(self.machine.lane("lanes", 1))
         self.machine.freezer[scope(1)] = "frozen"
-        code, out = self.press("resume")
-        self.assertEqual(code, 1)
-        self.assertIn("STILL paused", out)
-        self.assertNotIn("resumed", out)
+        self.assertEqual(self.press("resume"), (1, "All lanes are paused. Press Resume again.\n"))
 
     def test_pause_after_a_lost_record_adds_what_is_already_paused(self):
         old = self.machine.lane("lanes", 1)
@@ -521,22 +451,31 @@ class PauseCase(unittest.TestCase):
         lanes_pause.record_path().unlink()
         self.machine.panes.clear()
         new = self.machine.lane("alpha", 2)
-        _code, out = self.press("pause")
-        self.assertEqual(set(self.record()), {old, new})
-        self.assertIn("2 lanes paused, start time unknown.", out)
+        self.assertEqual(self.press("pause"), PAUSED)
+        self.assertEqual(self.record(), {old, new})
+
+    def test_a_lost_record_and_no_answer_pauses_nothing(self):
+        old = self.machine.lane("lanes", 1)
+        self.press("pause")
+        lanes_pause.record_path().unlink()
+        self.machine.lane("lanes", 2, pane=1)
+        self.machine.silent = {"list-units"}
+        code, out = self.press("pause")
+        self.assertEqual((code, self.machine.frozen()), (1, {old}))
+        self.assertIn("Nothing was paused", out)
+        self.assertFalse(lanes_pause.record_path().exists())
 
     def test_a_second_resume_is_harmless(self):
         self.machine.lane("lanes", 1)
         self.press("pause")
-        self.press("resume")
-        self.assertEqual(self.press("resume"), (0, "Lanes are not paused.\n"))
+        for _ in range(2):
+            self.assertEqual(self.press("resume"), RUNNING)
 
     def test_resume_never_needs_tmux(self):
         self.machine.lane("lanes", 1)
         self.press("pause")
-        self.machine.calls.clear()
-        self.press("resume")
-        self.assertFalse([c for c in self.machine.calls if c[0] == "tmux"])
+        self.machine.tmux_error = "TimeoutExpired"
+        self.assertEqual(self.press("resume"), RUNNING)
 
     # AC 4 -----------------------------------------------------------------
     def test_pause_from_inside_any_pane_is_refused(self):
@@ -560,42 +499,35 @@ class PauseCase(unittest.TestCase):
         self.assertIn("Pause could not finish", out)
 
     # AC 5 -----------------------------------------------------------------
-    def test_status_says_whether_and_since_when(self):
-        self.machine.lane("lanes", 1)
-        self.assertEqual(self.press("status"), (0, "Lanes are not paused.\n"))
-        with mock.patch.object(lanes_pause.time, "time", return_value=1000.0):
-            self.press("pause")
-        self.assertIn("1 lane paused since " + lanes_pause.clock(1000.0), self.press("status")[1])
-        lanes_pause.record_path().write_text("{")
-        self.assertIn("1 lane paused, start time unknown.", self.press("status")[1])
+    def test_status_gives_each_of_the_three_answers(self):
+        lane = self.machine.lane("lanes", 1)
+        self.assertEqual(self.press("status"), RUNNING)
+        self.press("pause")
+        self.assertEqual(self.press("status"), PAUSED)
+        self.machine.freezer[lane] = "thawing"
+        self.assertEqual(self.press("status"), (1, lanes_pause.NOT_KNOWN + "\n"))
 
     def test_status_reports_the_live_state_not_the_record(self):
-        self.machine.lane("lanes", 1)
-        closed = self.machine.lane("lanes", 2, pane=1)
+        lane = self.machine.lane("lanes", 1)
         self.press("pause")
-        self.machine.close(closed)
-        code, out = self.press("status")
-        self.assertEqual(code, 0)
-        self.assertIn("1 lane paused since", out)
-        self.assertIn("Closed: lanes pane 2", out)
+        self.machine.freezer[lane] = "running"
+        self.assertEqual((self.press("status"), self.record()), (RUNNING, {lane}))
 
-    def test_the_phone_notice_carries_the_state_and_names_no_lane(self):
+    def test_the_phone_notice_carries_the_answer(self):
         self.machine.lane("alpha", 1)
-        with mock.patch.object(lanes_pause.time, "time", return_value=1000.0):
-            self.press("pause", "--desktop")
-        text, topic = self.notify.call_args.args
-        self.assertEqual(text, f"1 lane paused since {lanes_pause.clock(1000.0)}.")
-        self.assertEqual(topic, str(self.home / lanes_pause.ntfy.REMINDER_TOPIC_RELPATH))
+        self.press("pause", "--desktop")
+        self.assertEqual(self.notify.call_args.args,
+                         ("All lanes are paused.", str(self.home / lanes_pause.ntfy.REMINDER_TOPIC_RELPATH)))
         self.assertEqual(self.notify.call_args.kwargs["title"], "Lanes")
         self.assertIn("--passivepopup", self.machine.calls[-1])
         self.press("resume", "--desktop")
-        self.assertEqual(self.notify.call_args.args[0], "Lanes are not paused.")
+        self.assertEqual(self.notify.call_args.args[0], "All lanes are running.")
 
     def test_a_failed_pause_opens_an_error_box(self):
         self.machine.stuck.add(self.machine.lane("lanes", 1))
         self.assertEqual(self.press("pause", "--desktop")[0], 1)
         self.assertIn("--error", self.machine.calls[-1])
-        self.assertIn("Pause did not finish", self.notify.call_args.args[0])
+        self.assertIn(self.notify.call_args.args[0], self.machine.calls[-1])
 
     def test_a_full_disk_still_shows_the_failure_and_freezes_nothing(self):
         self.machine.lane("lanes", 1)
@@ -604,7 +536,7 @@ class PauseCase(unittest.TestCase):
         self.assertEqual((code, self.machine.frozen()), (1, set()))
         self.assertIn("Pause could not finish: No space left on device.", out)
         self.assertIn("--error", self.machine.calls[-1])
-        self.assertIn("Pause did not finish", self.notify.call_args.args[0])
+        self.assertIn(self.notify.call_args.args[0], self.machine.calls[-1])
         self.assertEqual([path.suffix for path in lanes_pause.record_path().parent.iterdir()], [".lock"])
 
     def test_a_failed_notice_or_dialog_changes_nothing(self):

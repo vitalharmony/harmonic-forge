@@ -1853,7 +1853,7 @@ count = 1
 [[finding]]
 rule = "push-notify"
 path = "tools/lane/lanes_pause.py"
-text = "ntfy.notify(notice, str(Path.home() / ntfy.REMINDER_TOPIC_RELPATH), title=\"Lanes\", label=\"lanes-pause: \")"
+text = "ntfy.notify(line, str(Path.home() / ntfy.REMINDER_TOPIC_RELPATH), title=\"Lanes\", label=\"lanes-pause: \")"
 count = 1
 
 [[finding]]
