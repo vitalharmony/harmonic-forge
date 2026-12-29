@@ -1897,6 +1897,7 @@ class Evidence(Pipeline):
     """harmonic-forge#1112 AC7."""
 
     def test_item_artifacts_survive_the_item(self):
+        RealBoundary.fresh_claude_home(self)  # no `~/.claude`, no transcripts folder (harmonic-forge#2260)
         self.drive()
         state = te_run.queue_state.load(self.queue)
         item_dir = self.tmp / "runs" / state["run_id"] / "7"
