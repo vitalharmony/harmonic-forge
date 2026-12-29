@@ -22,6 +22,8 @@ globs = [
     "tools/memory/test_fold_enforcement.py",
     "tools/memory/session_start_summary.py",
     "tools/memory/backfill_frontmatter.py",
+    "tools/memory/commit_store.py",
+    "tools/memory/test_commit_store.py",
     "tools/memory/allow_unpromoted.toml",
     "tools/memory/feedback_allowlist.txt",
     "tools/memory/testdata/*",

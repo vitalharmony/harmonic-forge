@@ -23,6 +23,9 @@ install -m 644 "$here/../lane/systemd/forge-tmp-reap.service" \
 # harmonic-forge#1305: the CLI updater's units live beside it in tools/lane/.
 install -m 644 "$here/../lane/systemd/forge-cli-update.service" \
   "$here/../lane/systemd/forge-cli-update.timer" "$dest/"
+# harmonic-forge#1786: the memory store's committer; its units live in tools/memory/.
+install -m 644 "$here/../memory/systemd/forge-memory-commit.service" \
+  "$here/../memory/systemd/forge-memory-commit.timer" "$dest/"
 systemctl --user daemon-reload
-systemctl --user enable --now forge-transcript-backup.timer forge-ci-history.timer forge-thread-extract.timer forge-detector-report.timer forge-orphan-reap.timer forge-llm-usage.timer forge-cli-update.timer forge-tmp-reap.timer
-systemctl --user list-timers --no-pager | grep -E "forge-(transcript-backup|ci-history|thread-extract|detector-report|orphan-reap|llm-usage|cli-update|tmp-reap)"
+systemctl --user enable --now forge-transcript-backup.timer forge-ci-history.timer forge-thread-extract.timer forge-detector-report.timer forge-orphan-reap.timer forge-llm-usage.timer forge-cli-update.timer forge-tmp-reap.timer forge-memory-commit.timer
+systemctl --user list-timers --no-pager | grep -E "forge-(transcript-backup|ci-history|thread-extract|detector-report|orphan-reap|llm-usage|cli-update|tmp-reap|memory-commit)"

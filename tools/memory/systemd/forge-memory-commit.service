@@ -1,0 +1,7 @@
+[Unit]
+Description=Harmonic Forge: commit the memory store's changes (harmonic-forge#1786)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/harmonic-forge/tools/memory/commit_store.py
+TimeoutStartSec=5min

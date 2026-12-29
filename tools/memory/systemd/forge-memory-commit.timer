@@ -1,0 +1,9 @@
+[Unit]
+Description=Commit the memory store hourly (harmonic-forge#1786)
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+
+[Install]
+WantedBy=timers.target
