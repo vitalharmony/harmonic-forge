@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -129,8 +130,9 @@ class NewestRunTests(unittest.TestCase):
 
     TIP, JUDGED = "d" * 40, "e" * 40
 
-    def hrse(self, conclusion="failure", workflow=0, jobs=0):
+    def hrse(self, conclusion="failure", workflow=0, jobs=0, days=0):
         self.calls = []
+        started = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
         def run(cmd):
             url = next(a for a in cmd if a.startswith("repos/"))
@@ -141,7 +143,8 @@ class NewestRunTests(unittest.TestCase):
                 return 0, self.TIP + "\n"
             if "/actions/workflows/ci.yml/runs?" in url:
                 return workflow, json.dumps({"id": 7, "name": "CI", "status": "completed", "event": "schedule",
-                                             "path": ".github/workflows/ci.yml", "head_sha": self.JUDGED}) + "\n"
+                                             "path": ".github/workflows/ci.yml", "head_sha": self.JUDGED,
+                                             "started_at": started}) + "\n"
             if "actions/runs?" in url:
                 return 0, "".join(json.dumps({"id": n, "name": "comment", "status": "completed",
                                               "conclusion": "success"}) + "\n" for n in range(100, 140))
@@ -161,10 +164,12 @@ class NewestRunTests(unittest.TestCase):
         self.assertEqual(len([url for url in self.calls if "protection" not in url]), 2, self.calls)
 
     def test_a_repo_without_that_workflow_is_read_at_its_tip(self):
-        run = self.hrse(workflow=1)
-        head, state, detail = m._read_repo("vitalharmony/hrse", run)
-        self.assertEqual((head, state), (self.TIP, "absent"))
-        self.assertIn("verify", detail)
+        # The second: GitHub still lists a deleted workflow's old runs.
+        for shape in ({"workflow": 1}, {"days": 8}):
+            with self.subTest(shape=shape):
+                head, state, detail = m._read_repo("vitalharmony/hrse", self.hrse(**shape))
+                self.assertEqual((head, state), (self.TIP, "absent"))
+                self.assertIn("verify", detail)
 
     def test_unreadable_jobs_are_unknown_and_the_tip_is_not_read_instead(self):
         run = self.hrse(jobs=1)

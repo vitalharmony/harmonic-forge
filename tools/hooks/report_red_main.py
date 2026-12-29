@@ -62,12 +62,16 @@ checks (`gate_ci.newest_main_conclusion`): two calls. Reading the tip instead
 costs one call for every run on it (hrse's collects dozens), and says nothing
 for a repo whose CI does not run on a push: hrse's runs once a day, so its tip
 usually has no `verify` at all. A repo where that workflow does not exist, or
-has no finished run on `main`, is read at its tip.
+has no finished run on `main` that started in the last 7 days, or whose newest
+one did not run the required checks, is read at its tip.
 
 The run may be on an older commit than the tip, and the report names that
 commit. So:
 
-- hrse's report can come up to a day after a bad merge.
+- hrse's report waits for its next scheduled run to finish. That is usually
+  about a day; GitHub can start one late or skip one, so it can be longer.
+- For up to 7 days after a repo deletes that workflow, or moves the check out
+  of it, its last run there still answers. After that the tip is read.
 - While CI is still running on the tip, the previous finished commit is
   judged. A push is reported at the first session start after its CI finishes.
 - A red run that a newer green one follows is not reported.

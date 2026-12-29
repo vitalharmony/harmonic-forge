@@ -72,6 +72,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 # The shared visible-text reader lives beside this module (harmonic-forge#1103).
@@ -798,8 +799,11 @@ def newest_main_conclusion(repo: str, required: set[str], run=None
 
     Two calls, however many runs the tip carries. None when no single declared
     workflow produces every required check, or its runs cannot be listed, or
-    none has finished: the caller then reads the tip. Once a run is found, a
-    failed read of its jobs is `unknown`, never None."""
+    none that finished started in the last 7 days, or that run did not run
+    every required check: the caller then reads the tip. GitHub keeps listing
+    the runs of a workflow that was deleted or no longer runs on `main`, so
+    without the limit an old one answers for good. A failed read of the run's
+    jobs is `unknown`, never None."""
     run = run or _run
     producers = {REQUIRED_CHECK_PRODUCERS.get(name) for name in required}
     if len(producers) != 1 or None in producers:
@@ -818,9 +822,10 @@ def newest_main_conclusion(repo: str, required: set[str], run=None
         listed = [json.loads(line) for line in (out or "").splitlines() if line.strip()]
         wf = next(wf for wf in listed if wf["event"] != "pull_request")  # newest first
         run_id, sha = int(wf["id"]), wf["head_sha"][:40]
+        stale = datetime.now(timezone.utc) - datetime.fromisoformat(wf["started_at"]) > timedelta(days=7)
     except (StopIteration, ValueError, KeyError, TypeError):
         return None
-    if not sha:
+    if stale or not sha:
         return None
     code, out = run(["gh", "api", "--paginate",
                      f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100&filter=latest",
@@ -829,7 +834,8 @@ def newest_main_conclusion(repo: str, required: set[str], run=None
         return sha, "unknown", f"could not read the jobs of run {run_id} for {sha[:8]}: {out.strip()[:200]}"
     try:
         jobs = [_with_run(json.loads(line), wf) for line in (out or "").splitlines() if line.strip()]
-        return sha, *_judge_runs(jobs or [_jobless(wf, run_id)], sha, required)
+        state, detail = _judge_runs(jobs or [_jobless(wf, run_id)], sha, required)
+        return None if state == "absent" else (sha, state, detail)
     except (ValueError, KeyError, TypeError):
         return sha, "unknown", f"unparseable job payload for {sha[:8]}"
 

@@ -15,6 +15,7 @@ import os
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from unittest import mock
 from pathlib import Path
 
@@ -1671,9 +1672,11 @@ class NewestMainRunTests(unittest.TestCase):
 
     OLD, NEW = "a" * 40, "b" * 40
 
-    def wf(self, run_id, sha, event="schedule", **more):
+    def wf(self, run_id, sha, event="schedule", days=0, **more):
+        started = datetime.now(timezone.utc) - timedelta(days=days)
         return {"id": run_id, "name": "ci", "status": "completed", "conclusion": "success", "event": event,
-                "path": ".github/workflows/ci.yml", "head_sha": sha, **more}
+                "path": ".github/workflows/ci.yml", "head_sha": sha,
+                "started_at": started.strftime("%Y-%m-%dT%H:%M:%SZ"), **more}
 
     def read(self, listed, jobs, required=frozenset({"verify"})):
         """`listed`: the runs, newest first, or raw text, or None for a 404.
@@ -1689,11 +1692,18 @@ class NewestMainRunTests(unittest.TestCase):
             url = next(a for a in cmd if a.startswith("repos/"))
             self.calls.append(url)
             if "/actions/workflows/ci.yml/runs?" in url:
-                self.assertIn("branch=main", url)
-                self.assertIn("status=completed", url)
-                self.assertIn("per_page=100", url)
+                # The whole command: a fake that reads only the URL passes a broken --jq.
+                self.assertEqual(cmd, [
+                    "gh", "api",
+                    "repos/o/r/actions/workflows/ci.yml/runs?branch=main&status=completed&per_page=100", "--jq",
+                    ".workflow_runs[] | {id, name, status, conclusion, event, path, head_sha, "
+                    "started_at: .run_started_at}"])
                 return answer(listed)
-            return answer(jobs[int(url.split("/runs/")[1].split("/")[0])])
+            run_id = int(url.split("/runs/")[1].split("/")[0])
+            self.assertEqual(cmd, ["gh", "api", "--paginate",
+                                   f"repos/o/r/actions/runs/{run_id}/jobs?per_page=100&filter=latest",
+                                   "--jq", ".jobs[]"])
+            return answer(jobs[run_id])
 
         return gate_ci.newest_main_conclusion("o/r", set(required), run=run)
 
@@ -1722,20 +1732,33 @@ class NewestMainRunTests(unittest.TestCase):
     def test_no_answer_when_there_is_no_run_to_judge(self):
         no_sha, no_id, no_event = self.wf(1, self.OLD), self.wf(1, self.OLD), self.wf(1, self.OLD)
         del no_sha["head_sha"], no_id["id"], no_event["event"]
-        for listed in (None, [], "not json", "[1]", "7", [no_sha], [no_id], [no_event], [self.wf(1, None)],
+        no_start = self.wf(1, self.OLD, started_at=None)
+        for listed in (None, [], "not json", "[1]", "7", [no_sha], [no_id], [no_event], [no_start], [self.wf(1, None)],
                        [self.wf(1, "")], [self.wf(None, self.OLD)], [self.wf(1, self.OLD, event="pull_request")]):
             with self.subTest(listed=listed):
                 self.assertIsNone(self.read(listed, {}))
                 self.assertEqual(len(self.calls), 1)
+
+    def test_a_run_older_than_a_week_gives_no_answer(self):
+        """GitHub still lists the runs of a deleted or unused workflow. hrse's
+        daily run has left a 48-hour gap, so a few days old still answers."""
+        for days, answers in ((3, True), (6, True), (8, False), (400, False)):
+            with self.subTest(days=days):
+                got = self.read([self.wf(1, self.OLD, days=days)], {1: self.verify("failure")})
+                self.assertEqual(got and got[:2], (self.OLD, "red") if answers else None)
+                self.assertEqual(len(self.calls), 2 if answers else 1)
 
     def test_a_run_whose_jobs_cannot_be_read_is_unknown_never_no_answer(self):
         for jobs in (None, "not json", "7"):
             with self.subTest(jobs=jobs):
                 self.assertEqual(self.read([self.wf(1, self.OLD)], {1: jobs})[:2], (self.OLD, "unknown"))
 
-    def test_a_run_with_no_jobs_never_ran_the_required_check(self):
+    def test_a_run_without_the_required_check_gives_no_answer(self):
         broken = self.wf(1, self.OLD, conclusion="startup_failure")
-        self.assertEqual(self.read([broken], {1: []})[:2], (self.OLD, "absent"))
+        other = [{"name": "lint", "status": "completed", "conclusion": "success"}]
+        for jobs in ([], other):
+            with self.subTest(jobs=jobs):
+                self.assertIsNone(self.read([broken], {1: jobs}))
 
     def test_nothing_is_read_without_one_declared_workflow(self):
         for required in (set(), {"other"}, {"verify", "other"}):
