@@ -51,6 +51,18 @@ if "--only" in sys.orig_argv:
     time.sleep(600)
 """
 
+#: Holds a folder in the home cache until it is stopped. It can ignore SIGINT, set in the test
+#: because discovery imports this file in the runner too.
+HOLDS_A_CACHE_FOLDER = """import os, pathlib, signal, tempfile, time, unittest
+class T(unittest.TestCase):
+    def test_a(self):
+        if %r:
+            signal.signal(signal.SIGINT, signal.SIG_IGN)
+        with tempfile.TemporaryDirectory(dir=pathlib.Path(os.environ["HOME"], ".cache")):
+            (pathlib.Path(%r) / str(os.getpid())).touch()
+            time.sleep(60)
+"""
+
 #: Stands in for `run_tests.py` as the child: it writes the count that `COUNTS` gives its module.
 STUB_CHILD = """import os, sys
 module, path = sys.argv[2], sys.argv[4]
@@ -203,6 +215,39 @@ class RunnerCopy(unittest.TestCase):
         self.assertEqual(alive, [])
         self.assertEqual(list(self.scratch.iterdir()), [])
 
+    def interrupt(self, ignored: bool) -> tuple[int, list[int], list[Path]]:
+        """Ctrl-C on a run of one held test file: its exit, the children alive, the cache's content."""
+        cache, held = self.folder(".cache"), self.folder("held")
+        (self.tools / "rules" / "test_one.py").write_text(HOLDS_A_CACHE_FOLDER % (ignored, str(held)))
+        # Its own session, so the group's signal cannot reach this suite. A suite started in the
+        # background can hand down SIGINT as ignored, so the default is put back.
+        runner = subprocess.Popen(
+            [sys.executable, str(self.tools / "run_tests.py")], cwd=self.work, env=self.env(),
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+            preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+        self.addCleanup(runner.wait)
+        self.addCleanup(runner.kill)
+        limit = time.monotonic() + 60
+        while not list(held.iterdir()) and time.monotonic() < limit:
+            time.sleep(0.01)
+        children = [int(path.name) for path in held.iterdir()]
+        self.assertEqual(len(children), 1)
+        os.killpg(runner.pid, signal.SIGINT)
+        code = runner.wait(20)  # less than the fixture sleeps
+        alive = [pid for pid in children if Path(f"/proc/{pid}").exists()]
+        for pid in alive:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)
+        return code, alive, list(cache.iterdir())
+
+    def test_ctrl_c_lets_the_children_clean_up(self) -> None:
+        self.assertEqual(self.interrupt(ignored=False), (-signal.SIGINT, [], []))
+        self.assertEqual(list(self.scratch.iterdir()), [])
+
+    def test_ctrl_c_ends_a_child_that_ignores_it(self) -> None:
+        code, alive, _left = self.interrupt(ignored=True)
+        self.assertEqual((code, alive), (-signal.SIGINT, []))
+
     def test_only_needs_a_count_file(self) -> None:
         done = self.start("--only", "test_one")
         self.assertEqual(done.returncode, 2)
@@ -246,6 +291,26 @@ class Counts(unittest.TestCase):
         code, total, said = self.run_with("m1=1,m2=3")
         self.assertEqual((code, total), (2, 4))
         self.assertIn("m1 ran 1 tests, and discovery found 2", said)
+
+    def test_an_error_in_the_runner_is_a_broken_run(self) -> None:
+        """`te_run.py` reads exit 1 as failing tests, and would keep half a base run as whole."""
+        real, started = subprocess.Popen, []
+
+        def second_start_fails(*args, **kwargs):
+            if started:
+                raise BlockingIOError("planted: no more processes")
+            started.append(real(*args, **kwargs))
+            return started[0]
+
+        with mock.patch.object(parallel_tests.subprocess, "Popen", second_start_fails):
+            code, _total, said = self.run_with("m1=2,m2=2")
+        self.assertEqual(code, 2, said)
+        self.assertIn("planted: no more processes", said)
+        self.assertIsNotNone(started[0].returncode)  # killed and reaped, not left running
+
+        with mock.patch.object(parallel_tests.Child, "show", side_effect=OSError("planted: disk")):
+            code, _total, said = self.run_with("m1=2,m2=2")
+        self.assertEqual(code, 2, said)
 
     def test_a_missing_count_fails_the_run(self) -> None:
         code, _total, said = self.run_with("m1=none,m2=2")

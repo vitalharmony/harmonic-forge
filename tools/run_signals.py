@@ -31,7 +31,8 @@ C call that never checks signals is not stopped by SIGTERM or SIGHUP until that
 call returns; SIGKILL then ends it and leaves its root for #1653's reaper.
 After a SIGKILL the parallel run's children each finish their own file. Where the
 kernel has no `/proc/<pid>/task/<tid>/children`, children are not stopped. A process
-a child started can outlive it.
+a child started can outlive it and write the run folder back; #1653's reaper
+removes that.
 
 Kept out of `run_tests.py`, which is already over R-0006's 300-line cap.
 """

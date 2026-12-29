@@ -14,7 +14,10 @@ Two unittest patterns pass one by one and fail the count check here: `setUpClass
 `SkipTest`, and a test class imported into a second test file. A third, a `load_tests` that
 chooses by discovery's file pattern, may choose other tests here. The suite uses none of them.
 
-When the runner is stopped by a signal, `run_signals.py` stops the children.
+When SIGTERM or SIGHUP stops the runner, `run_signals.py` stops the children. Ctrl-C reaches
+the children too, and they get a few seconds to clean up. SIGINT sent to the runner's pid alone
+waits that long and then kills them, so their folders outside the run folder, and processes
+they started, can remain.
 """
 
 from __future__ import annotations
@@ -24,6 +27,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 import unittest
 from pathlib import Path
 
@@ -38,6 +42,8 @@ SLOW_FIRST: tuple[str, ...] = (
     "test_preclose_passes", "test_lane1_rebase", "test_te_run",
 )
 POLL_SECONDS = 0.02
+#: How long the children get to clean up after Ctrl-C.
+INTERRUPT_SECONDS = 5
 
 
 def tests_by_module(suite: unittest.TestSuite) -> collections.Counter[str]:
@@ -113,8 +119,8 @@ def run(runner: Path, suite: unittest.TestSuite, root: Path, jobs: int = JOBS) -
     problems: list[str] = []
     total = started = 0
     broke = False
-    folder = Path(tempfile.mkdtemp(prefix="parallel-", dir=root))
     try:
+        folder = Path(tempfile.mkdtemp(prefix="parallel-", dir=root))
         while waiting or running:
             while waiting and len(running) < jobs:
                 running.append(Child(runner, waiting.popleft(), folder))
@@ -128,6 +134,14 @@ def run(runner: Path, suite: unittest.TestSuite, root: Path, jobs: int = JOBS) -
                 total += child.ran() or 0
                 problems += child.problems(expected[child.module])
                 broke = broke or child.broke(expected[child.module])
+    except KeyboardInterrupt:  # a terminal interrupts the children too: let them clean up
+        limit = time.monotonic() + INTERRUPT_SECONDS
+        while time.monotonic() < limit and any(child.process.poll() is None for child in running):
+            time.sleep(POLL_SECONDS)
+        raise
+    except Exception:  # the runner's own error: Python would exit 1, which means a test failed
+        traceback.print_exc()
+        broke = True
     finally:
         for child in running:
             child.process.kill()  # SIGTERM waits for a C call to return
