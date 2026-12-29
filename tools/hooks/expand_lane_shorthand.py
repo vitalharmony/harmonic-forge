@@ -1229,8 +1229,8 @@ def _authorize_park(prompt, session_id, lane, now, dry_run=False):
         return (f"PARK REFUSED for {key}: LANE is not set, and PARK applies only to a lane "
                 "session's task list. No grant written.")
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import tasklist_owed  # noqa: PLC0415
-    if not tasklist_owed.KEY_RE.match(key):
+    import repos  # noqa: PLC0415
+    if not repos.key_match(key):
         return f"PARK REFUSED for {key}: no repo prefix matches it. No grant written."
     if key[1] == "0":
         # A task-list entry carries the issue number as written (`H2621`), and the hold

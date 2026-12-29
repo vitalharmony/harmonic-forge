@@ -78,11 +78,14 @@ that cannot be used denies, with the reason (reforge epoch 3). The one
 exception is `issue_in_later` (rule 8): its failed read allows, because the
 hold above still covers the active case. A TaskUpdate
 that rewrites a subject to the same text still clears its marker: PostToolUse
-sees only the call, not the subject it replaced (epoch 4 residual). A K/Y/D key (the
-harmonicarchitect account) is never read under the ambient credentials: an
-open K/Y/D entry is denied, naming the account (`rules/lane-shorthand.md`: an
-empty result is never absence), and a `<KEY> — closed` entry may be completed
-on the lane's own word, because its state cannot be read here.
+sees only the call, not the subject it replaced (epoch 4 residual). A key whose
+repo `projects.toml` puts on another account (`repos.cross_account`) is never read
+under the ambient credentials: an open entry for it is denied, naming the account
+(`rules/lane-shorthand.md`: an empty result is never absence), and a
+`<KEY> — closed` entry may be completed on the lane's own word, because its state
+cannot be read here. When `projects.toml` cannot be read, any capital letter and
+digits count as a key: an open entry for one needs its owner, as every key's does,
+and an update that would take the last one off the list is denied, naming the file.
 
 The deny is JSON on stdout with exit 0, because HRSE2 wraps every forge hook
 in `|| true` (AC0, probed on Claude Code 2.1.305).
@@ -99,6 +102,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import operator_queue  # noqa: E402
+import repos  # noqa: E402
 import tasklist_owed as owed  # noqa: E402
 from turn_question import asks_a_question, last_assistant_text  # noqa: E402
 
@@ -109,7 +113,6 @@ SHAPE = ("<KEY> — <last action> · waiting on <who> <step>, with metadata.owne
 OWNERS = owed.OWNERS
 OWNER_RULE = ("metadata.owner must be one of " + ", ".join(OWNERS)
               + " (and owner bg needs a non-empty string metadata.bg_ref naming the job)")
-OTHER_ACCOUNT = {"K", "Y", "D"}
 # Well under the hooks' 10 s timeout (preclose pass 2, F): a read Claude Code
 # kills prints nothing, which would let the update through; a timeout here
 # raises and the caller denies.
@@ -129,7 +132,7 @@ def _closed_subject(key: str, subject: str) -> bool:
 def _repo_for(prefix: str) -> str | None:
     import batch_auth  # noqa: PLC0415
     for repo, value in batch_auth.REPO_PREFIXES.items():
-        if value == prefix:
+        if value.upper() == prefix:
             return repo
     return None
 
@@ -146,8 +149,9 @@ def read_issue(key: str, timeout: float) -> tuple[bool, str]:
     """`(closed, updated_at)` from one live read, `updated_at` "" when the read
     did not return it. Raises RuntimeError when the state cannot be established."""
     prefix, number = key[0], key[1:]
-    if prefix in OTHER_ACCOUNT:
-        raise RuntimeError(f"{key} is on the harmonicarchitect account; its state is "
+    if repos.cross_account(prefix):
+        account = repos.prefix_table()[prefix][1]
+        raise RuntimeError(f"{key} is on the {account} account; its state is "
                            "not read under the ambient credentials")
     repo = _repo_for(prefix)
     if not repo:
@@ -170,7 +174,7 @@ def issue_in_later(key: str) -> bool:
     milestone. One read returns state and milestone together. Raises
     RuntimeError when that cannot be established; the caller allows (AC3)."""
     prefix, number = key[0], key[1:]
-    if prefix in OTHER_ACCOUNT:
+    if repos.cross_account(prefix):
         raise RuntimeError(f"{key} is on another account; its milestone is "
                            "not read under the ambient credentials")
     repo = _repo_for(prefix)
@@ -297,14 +301,14 @@ def pretooluse_decide(payload: dict) -> tuple[str, str]:
     parked = _park_decide(session, key, applied.get("status"))
     if parked is not None:
         return parked
-    if key[0] in OTHER_ACCOUNT and _closed_subject(key, stored):
+    if repos.cross_account(key[0]) and _closed_subject(key, stored):
         return "allow", ""
     try:
         closed = issue_closed(key)
     except RuntimeError as exc:
         reason = (f"{key}'s state could not be read ({exc}), so its last task-list "
                   f"entry stays. Update it to \"{SHAPE}\" instead.")
-        if key[0] in OTHER_ACCOUNT:
+        if repos.cross_account(key[0]):
             # harmonic-forge#1678 (reforge, operator D74): name the existing way out,
             # the closed-subject allow above, guarded so a real open issue is never
             # closed by inference. Static text only: this deny never predicts what

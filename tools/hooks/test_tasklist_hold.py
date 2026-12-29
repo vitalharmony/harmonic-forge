@@ -176,7 +176,7 @@ class PreToolUse(Base):
 
     def test_vitalharmony_unreadable_deny_never_names_the_closed_rename(self):
         """harmonic-forge#1678 reforge pass 1: the closed-rename way out is for
-        an OTHER_ACCOUNT key only. An F key whose read fails gets the plain
+        another account's key only. An F key whose read fails gets the plain
         deny, since its completion after a rename still needs a live read."""
         self.entry(1, "F1112 — drafting")
         failed = subprocess.CompletedProcess([], 1, "", "HTTP 502")
@@ -198,6 +198,18 @@ class PreToolUse(Base):
         verdict, reason = hold.pretooluse_decide(self.update(1, "completed"))
         self.assertEqual(verdict, "deny")
         self.assertIn("harmonicarchitect", reason)
+
+    def test_a_leasepal_key_is_another_accounts(self):
+        """harmonic-forge#2033 AC2: a `P` key is never read under this login."""
+        self.entry(1, "P9 — closed")
+        self.entry(2, "P8 — L2D posted")
+        with mock.patch.object(hold.subprocess, "run") as run:
+            self.assertEqual(hold.pretooluse_decide(self.update(1, "completed"))[0], "allow")
+            verdict, reason = hold.pretooluse_decide(self.update(2, "completed"))
+        run.assert_not_called()
+        self.assertEqual(verdict, "deny")
+        self.assertIn("P8 is on the leasepal account", reason)
+        self.assertIn('rename it to "P8 — closed"', reason)
 
     def test_other_account_unreadable_deny_names_the_closed_rename(self):
         """harmonic-forge#1678 (reforge, D74): the deny names the closed-subject
@@ -890,13 +902,14 @@ class OtherLanePostTests(Base):
         self.assertFalse(self.stale())
         self.assertEqual(owed.markers(SESSION), [])
 
-    def test_a_k_key_records_nothing(self):
-        """AC4."""
-        self.entry(1, "K65 — handoff posted · waiting on Lane 2", "pending",
-                   mtime=self._posted() - 60)
-        with mock.patch.object(owed, "key_for", return_value="K65"):
-            self.assertFalse(self.stale())
-        self.assertEqual(owed.markers(SESSION), [])
+    def test_another_accounts_key_records_nothing(self):
+        """AC4, and harmonic-forge#2033 for `P`."""
+        for key in ("K65", "P65"):
+            self.entry(1, f"{key} — handoff posted · waiting on Lane 2", "pending",
+                       mtime=self._posted() - 60)
+            with self.subTest(key=key), mock.patch.object(owed, "key_for", return_value=key):
+                self.assertFalse(self.stale())
+                self.assertEqual(owed.markers(SESSION), [])
 
     def test_an_unreadable_task_list_never_raises(self):
         """AC6."""
@@ -1320,6 +1333,14 @@ class LaterRead(unittest.TestCase):
         with mock.patch.object(hold.subprocess, "run", side_effect=bad_bytes):
             with self.assertRaises(RuntimeError):
                 hold.issue_in_later("F1999")
+
+    def test_another_accounts_milestone_is_never_read(self):
+        """harmonic-forge#2033 AC2."""
+        for key in ("K8", "P8"):
+            with self.subTest(key=key), mock.patch.object(hold.subprocess, "run") as run, \
+                    self.assertRaisesRegex(RuntimeError, "another account"):
+                hold.issue_in_later(key)
+            run.assert_not_called()
 
     def test_both_reads_fit_under_the_hook_timeout(self):
         self.assertLess(hold.LATER_TIMEOUT + hold.GH_TIMEOUT, 10)

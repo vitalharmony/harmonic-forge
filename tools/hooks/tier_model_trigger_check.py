@@ -63,9 +63,9 @@ HOOKS_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(HOOKS_DIR))
 import expand_lane_shorthand  # noqa: E402
 import model_tier_gate  # noqa: E402
+import repos  # noqa: E402
 import route_floor_marker  # noqa: E402
 import session_model  # noqa: E402
-import tasklist_owed  # noqa: E402
 
 _MAX_TIER_READS = 6
 # Per board read. `_MAX_TIER_READS * _READ_TIMEOUT_SECONDS` stays under the
@@ -428,7 +428,7 @@ def _only_a_park_line(prompt: str) -> bool:
     if park is None:
         return False
     key = park.group(1).upper()
-    if key[1] == "0" or not tasklist_owed.KEY_RE.match(key):
+    if key[1] == "0" or not repos.key_match(key):
         return False
     return not any(line.strip() for line in prompt.splitlines()[1:])
 

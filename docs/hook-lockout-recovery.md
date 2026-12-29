@@ -28,7 +28,7 @@ them will not help.
 |---|---|
 | `python3` is missing from the hook shell's `PATH` | every keyed handler fails to start, on every tool |
 | A shared module on forge main is broken (`shell_parse.py` or `block_lane1_status_claims.py`, which other hooks import) | nearly every hook that imports it exits non-zero; `block_raw_board_scan.py` instead catches the ImportError and allows every call (see § Exceptions) |
-| `tasklist_hold.py` is missing, or a module it imports is broken (`tasklist_owed.py`, `turn_question.py` or `session_model.py`) | every TaskUpdate is refused, and in a lane session every TaskCreate too (harmonic-forge#1613) |
+| `tasklist_hold.py` is missing, or a module it imports is broken (`tasklist_owed.py`, `repos.py`, `turn_question.py` or `session_model.py`) | every TaskUpdate is refused, and in a lane session every TaskCreate too (harmonic-forge#1613) |
 | One hook crashes on a particular input | only calls of that shape are refused; `tools/hooks/test_hook_crash_contract.py` exists to catch this before merge |
 | A hook times out | the call is refused after the handler's `timeout`. A network-bound hook can time out on a GitHub stall: `block_missing_preclose_inspection.py` makes 7 s `gh` reads plus a 12 s fetch under a 25 s timeout, so a stall refuses a close or merge (the safe direction; retry once GitHub answers) |
 
