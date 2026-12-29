@@ -378,6 +378,10 @@ class IdentityGuard(OverlayCase):
         repo = self.repo("app", APP_URL)
         write_overlay(repo, overlay_text(extra='token_exception = "x"\n'))
         self.raises(repo, base, "token_exception")
+        for key, value in (("board_path", "/app"), ("audience", "client")):
+            with self.subTest(key):
+                write_overlay(repo, overlay_text(extra=f'{key} = "{value}"\n'))
+                self.raises(repo, base, f"`{key}` belongs in projects.toml")
         for key in ("worktree_dir", "path"):
             with self.subTest(key):
                 write_overlay(repo, overlay_text(extra=f'{key} = "/x"\n'))

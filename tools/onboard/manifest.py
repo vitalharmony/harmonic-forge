@@ -64,6 +64,8 @@ class Project:
     token_exception: str | None = None  # harmonic-forge#805
     workspace: str | None = None  # harmonic-forge#917
     min_version: str | None = None  # harmonic-forge#1527: vX.Y.Z; `doctor` reports it
+    board_path: str | None = None  # harmonic-forge#1878: the status-hub page
+    audience: str | None = None  # harmonic-forge#1878: who the page is for
     protocol: Protocol | None = None
 
     @property

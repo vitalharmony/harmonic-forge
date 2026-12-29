@@ -65,6 +65,13 @@
 # protocol        Repo-specific scalar inputs to the portable lane procedure.
 # min_version     The oldest forge core the repo needs, `vX.Y.Z`
 #                 (harmonic-forge#1527). `doctor` reports an install that is older.
+# board_path      The project's page on the status hub (harmonic-forge#1878): one
+#                 lowercase segment such as `/leasepal`, unique across entries.
+#                 Absent means no board. Not the GitHub board, which is
+#                 `board_owner` and `board_number`. Set here only; refused in
+#                 `.claude/forge.toml`.
+# audience        Who that page is for: `operator-only` or `client`. Required with
+#                 `board_path`. Set here only; refused in `.claude/forge.toml`.
 #
 # ## .claude/forge.toml (harmonic-forge#1527)
 #
@@ -73,8 +80,9 @@
 # main checkout's `.claude/forge.toml`. It merges per key over the entry here,
 # and is read by two consumers only: the lane launcher's account lookup and
 # `ci_plan`. Every gate, hook, credential slot, belt workspace and global lookup
-# (BATCH prefixes, the belt, the sweep) reads this file alone. Machine-local and
-# instance keys are refused there, a repo registered here keeps its `account`,
+# (BATCH prefixes, the belt, the sweep) reads this file alone. Machine-local,
+# instance and operator (`token_exception`, `board_path`, `audience`) keys are
+# refused there, a repo registered here keeps its `account`,
 # `name`, `prefix` and `workspace`, and the overlay must name its checkout's real
 # origin. The merge rule, discovery and guards are in the resolver's docstring,
 # `tools/onboard/manifest_overlay.py`.
