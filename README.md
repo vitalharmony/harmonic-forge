@@ -8,9 +8,10 @@ process; they inherit this one and override only where they genuinely differ.
 
 > *The platform IS the product.*
 
-**Status:** v0.4.0 ([notes](release-notes/v0.4.0.md),
+**Status:** v0.5.0 ([notes](release-notes/v0.5.0.md),
 [roadmap](docs/ROADMAP.md)). The protocol is in daily production use across two
-active projects; distribution tooling and per-project rollout are still landing.
+active projects, and one command installs it into an app repo; support for other
+coding agents and IDE panels is still landing.
 **License:** [MIT](LICENSE) · **Public by design** — see [Why this repo is public](#why-this-repo-is-public).
 
 ---
@@ -245,7 +246,7 @@ git -C ~/harmonic-forge switch --detach vX.Y.Z
 
 From then on, in your project's directory, `python3 ~/harmonic-forge/tools/onboard/upgrade.py` moves
 the platform to the newest release, says what changed, and ends with the command that goes back.
-Add `--verify-only` to look first. It works from the first release after v0.4.0. After each move, run
+Add `--verify-only` to look first. It works from v0.5.0. After each move, run
 the second command of step 4, because a release can add rules to link.
 
 Of the files these steps create or change, commit only `.claude/platform-skills.toml`,

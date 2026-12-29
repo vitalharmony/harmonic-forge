@@ -23,7 +23,7 @@ before its issues are filed (R-0485), and it gets one row here.
 
 | Capability | What ships, by release |
 |---|---|
-| Harmonic Forge Learning and modules (F2153) | 0.5: guards for the costliest repeat mistakes, and a core that runs without learning. 0.6: a module can be switched on and off. 0.9: lessons are stored and approved by the operator, then delivered to every new session. |
+| Harmonic Forge Learning and modules (F2153) | 0.5: a core that runs without learning (the pilot guards for the costliest repeat mistakes were dropped, F1791). 0.6: a module can be switched on and off. 0.9: lessons are stored and approved by the operator, then delivered to every new session. |
 
 ## 0.3 — precheck enforcement
 
@@ -52,6 +52,10 @@ on SemVer tags.
 
 Committed core (10, approved 2026-12-25): F2149, F2146, F2140, F1533, F2143,
 F1534, F1535, F1536, F1597, F1598. The release can close when they are done.
+
+**Shipped 2026-12-29** as `v0.5.0` ([release notes](../release-notes/v0.5.0.md)):
+69 issues closed in milestone 0.5 (55 completed, 14 not planned), the whole
+committed core among the completed.
 
 ## 0.6 — measure and slim
 
