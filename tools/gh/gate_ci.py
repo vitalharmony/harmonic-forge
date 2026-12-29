@@ -799,11 +799,11 @@ def newest_main_conclusion(repo: str, required: set[str], run=None
 
     Two calls, however many runs the tip carries. None when no single declared
     workflow produces every required check, or its runs cannot be listed, or
-    none that finished started in the last 7 days, or that run did not run
-    every required check: the caller then reads the tip. GitHub keeps listing
-    the runs of a workflow that was deleted or no longer runs on `main`, so
-    without the limit an old one answers for good. A failed read of the run's
-    jobs is `unknown`, never None."""
+    none that finished started in the last 7 days, or that run has no verdict
+    on the required checks (one never ran, or was skipped): the caller then
+    reads the tip. GitHub keeps listing the runs of a workflow that was deleted
+    or no longer runs on `main`, so without the limit an old one answers for
+    good. A failed read of the run's jobs is `unknown`, never None."""
     run = run or _run
     producers = {REQUIRED_CHECK_PRODUCERS.get(name) for name in required}
     if len(producers) != 1 or None in producers:
@@ -835,7 +835,8 @@ def newest_main_conclusion(repo: str, required: set[str], run=None
     try:
         jobs = [_with_run(json.loads(line), wf) for line in (out or "").splitlines() if line.strip()]
         state, detail = _judge_runs(jobs or [_jobless(wf, run_id)], sha, required)
-        return None if state == "absent" else (sha, state, detail)
+        # `unknown` here is a job that was read and neither passed nor failed.
+        return None if state in ("absent", "unknown") else (sha, state, detail)
     except (ValueError, KeyError, TypeError):
         return sha, "unknown", f"unparseable job payload for {sha[:8]}"
 

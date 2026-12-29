@@ -63,7 +63,7 @@ costs one call for every run on it (hrse's collects dozens), and says nothing
 for a repo whose CI does not run on a push: hrse's runs once a day, so its tip
 usually has no `verify` at all. A repo where that workflow does not exist, or
 has no finished run on `main` that started in the last 7 days, or whose newest
-one did not run the required checks, is read at its tip.
+one did not run the required checks, or skipped them, is read at its tip.
 
 The run may be on an older commit than the tip, and the report names that
 commit. So:

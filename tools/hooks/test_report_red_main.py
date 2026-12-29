@@ -159,13 +159,16 @@ class NewestRunTests(unittest.TestCase):
         self.assertEqual(m._read_repo("vitalharmony/hrse", self.hrse()), (self.JUDGED, "red", "verify:failure"))
 
     def test_ac2_two_calls_after_the_required_checks_however_many_runs_the_tip_has(self):
-        run = self.hrse()
-        m._read_repo("vitalharmony/hrse", run)
-        self.assertEqual(len([url for url in self.calls if "protection" not in url]), 2, self.calls)
+        for conclusion, state in (("failure", "red"), ("success", "green")):
+            with self.subTest(conclusion=conclusion):
+                got = m._read_repo("vitalharmony/hrse", self.hrse(conclusion))
+                self.assertEqual(got, (self.JUDGED, state, f"verify:{conclusion}"))
+                self.assertEqual(len([url for url in self.calls if "protection" not in url]), 2, self.calls)
 
     def test_a_repo_without_that_workflow_is_read_at_its_tip(self):
-        # The second: GitHub still lists a deleted workflow's old runs.
-        for shape in ({"workflow": 1}, {"days": 8}):
+        # The second: GitHub still lists a deleted workflow's old runs. The
+        # third: `verify` moved, and the one left behind is skipped on `main`.
+        for shape in ({"workflow": 1}, {"days": 8}, {"conclusion": "skipped"}):
             with self.subTest(shape=shape):
                 head, state, detail = m._read_repo("vitalharmony/hrse", self.hrse(**shape))
                 self.assertEqual((head, state), (self.TIP, "absent"))

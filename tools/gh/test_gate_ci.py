@@ -1713,7 +1713,8 @@ class NewestMainRunTests(unittest.TestCase):
 
     def test_the_newest_run_answers_in_two_calls(self):
         runs = [self.wf(2, self.NEW), self.wf(1, self.OLD)]
-        for conclusion, state in (("failure", "red"), ("success", "green"), ("cancelled", "red")):
+        for conclusion, state in (("failure", "red"), ("success", "green"), ("cancelled", "red"),
+                                  ("timed_out", "red"), ("action_required", "red"), ("neutral", "green")):
             with self.subTest(conclusion=conclusion):
                 sha, got, detail = self.read(runs, {2: self.verify(conclusion), 1: self.verify("success")})
                 self.assertEqual((sha, got, detail), (self.NEW, state, f"verify:{conclusion}"))
@@ -1756,7 +1757,8 @@ class NewestMainRunTests(unittest.TestCase):
     def test_a_run_without_the_required_check_gives_no_answer(self):
         broken = self.wf(1, self.OLD, conclusion="startup_failure")
         other = [{"name": "lint", "status": "completed", "conclusion": "success"}]
-        for jobs in ([], other):
+        # A skipped job is in the list and never ran; `stale` and None are no verdict either.
+        for jobs in ([], other, self.verify("skipped"), self.verify("stale"), self.verify(None)):
             with self.subTest(jobs=jobs):
                 self.assertIsNone(self.read([broken], {1: jobs}))
 
