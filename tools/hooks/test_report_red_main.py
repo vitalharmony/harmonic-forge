@@ -123,6 +123,62 @@ class PrHeadStatusTests(unittest.TestCase):
         self.assertEqual(m._read_repo("vitalharmony/hrse", run)[1], "red")
 
 
+class NewestRunTests(unittest.TestCase):
+    """harmonic-forge#2059: hrse's shape. The tip carries many runs and no
+    `verify`; the scheduled run on an older commit has one."""
+
+    TIP, JUDGED = "d" * 40, "e" * 40
+
+    def hrse(self, conclusion="failure", workflow=0, jobs=0):
+        self.calls = []
+
+        def run(cmd):
+            url = next(a for a in cmd if a.startswith("repos/"))
+            self.calls.append(url)
+            if "protection" in url:
+                return 0, json.dumps(["verify"])
+            if url.endswith("commits/main"):
+                return 0, self.TIP + "\n"
+            if "/actions/workflows/ci.yml/runs?" in url:
+                return workflow, json.dumps({"id": 7, "name": "CI", "status": "completed", "event": "schedule",
+                                             "path": ".github/workflows/ci.yml", "head_sha": self.JUDGED}) + "\n"
+            if "actions/runs?" in url:
+                return 0, "".join(json.dumps({"id": n, "name": "comment", "status": "completed",
+                                              "conclusion": "success"}) + "\n" for n in range(100, 140))
+            if "/runs/7/jobs" in url:
+                return jobs, json.dumps({"name": "verify", "status": "completed", "conclusion": conclusion}) + "\n"
+            return 0, json.dumps({"name": "note", "status": "completed", "conclusion": "success"}) + "\n"
+
+        return run
+
+    def test_ac1_a_red_scheduled_run_is_reported_with_its_own_commit(self):
+        self.assertEqual(m.check_repo("vitalharmony/hrse", run=self.hrse()), (self.JUDGED, "verify:failure"))
+        self.assertEqual(m._read_repo("vitalharmony/hrse", self.hrse()), (self.JUDGED, "red", "verify:failure"))
+
+    def test_ac2_two_calls_after_the_required_checks_however_many_runs_the_tip_has(self):
+        run = self.hrse()
+        m._read_repo("vitalharmony/hrse", run)
+        self.assertEqual(len([url for url in self.calls if "protection" not in url]), 2, self.calls)
+
+    def test_a_repo_without_that_workflow_is_read_at_its_tip(self):
+        run = self.hrse(workflow=1)
+        head, state, detail = m._read_repo("vitalharmony/hrse", run)
+        self.assertEqual((head, state), (self.TIP, "absent"))
+        self.assertIn("verify", detail)
+
+    def test_unreadable_jobs_are_unknown_and_the_tip_is_not_read_instead(self):
+        run = self.hrse(jobs=1)
+        self.assertEqual(m._read_repo("vitalharmony/hrse", run)[:2], (self.JUDGED, "unknown"))
+        self.assertFalse([url for url in self.calls if "commits/main" in url or "actions/runs?" in url])
+
+    def test_an_explicit_commit_is_the_one_judged(self):
+        run = self.hrse()
+        with mock.patch.object(m.gate_ci, "ci_conclusion", return_value=("red", "verify:failure")) as judged:
+            self.assertEqual(m.check_repo("vitalharmony/hrse", run=run, sha=self.TIP), (self.TIP, "verify:failure"))
+        self.assertEqual(judged.call_args.args[1], self.TIP)
+        self.assertFalse([url for url in self.calls if "workflows" in url])
+
+
 class CheckAllTests(unittest.TestCase):
     def setUp(self):
         self.tmpdir = tempfile.TemporaryDirectory()

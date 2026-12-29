@@ -790,6 +790,50 @@ def ci_conclusion(repo: str, sha: str, run=None,
     return _judge_runs(runs, sha, required, visible_bad_out)
 
 
+def newest_main_conclusion(repo: str, required: set[str], run=None
+                           ) -> tuple[str, str, str] | None:
+    """`(head_sha, state, detail)` of the newest finished run of the workflow
+    that produces `required`, on `main` (harmonic-forge#2059). For a reporter,
+    never a gate: the run may be on an older commit than the tip.
+
+    Two calls, however many runs the tip carries. None when no single declared
+    workflow produces every required check, or its runs cannot be listed, or
+    none has finished: the caller then reads the tip. Once a run is found, a
+    failed read of its jobs is `unknown`, never None."""
+    run = run or _run
+    producers = {REQUIRED_CHECK_PRODUCERS.get(name) for name in required}
+    if len(producers) != 1 or None in producers:
+        return None
+    workflow = producers.pop().rsplit("/", 1)[-1]
+    # A pull request from a fork's own `main` is listed too. A full page, so a
+    # burst of those cannot hide the newest run that counts.
+    code, out = run(["gh", "api",
+                     f"repos/{repo}/actions/workflows/{workflow}/runs"
+                     "?branch=main&status=completed&per_page=100",
+                     "--jq", ".workflow_runs[] | {id, name, status, conclusion, event, path, head_sha, "
+                             "started_at: .run_started_at}"])
+    if code != 0:
+        return None
+    try:
+        listed = [json.loads(line) for line in (out or "").splitlines() if line.strip()]
+        wf = next(wf for wf in listed if wf["event"] != "pull_request")  # newest first
+        run_id, sha = int(wf["id"]), wf["head_sha"][:40]
+    except (StopIteration, ValueError, KeyError, TypeError):
+        return None
+    if not sha:
+        return None
+    code, out = run(["gh", "api", "--paginate",
+                     f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100&filter=latest",
+                     "--jq", ".jobs[]"])
+    if code != 0:
+        return sha, "unknown", f"could not read the jobs of run {run_id} for {sha[:8]}: {out.strip()[:200]}"
+    try:
+        jobs = [_with_run(json.loads(line), wf) for line in (out or "").splitlines() if line.strip()]
+        return sha, *_judge_runs(jobs or [_jobless(wf, run_id)], sha, required)
+    except (ValueError, KeyError, TypeError):
+        return sha, "unknown", f"unparseable job payload for {sha[:8]}"
+
+
 def _with_run(job: dict, wf: dict) -> dict:
     """A job record carrying its workflow run's status and event, which
     `_judge_runs`' pending predicate reads (harmonic-forge#894 C4)."""
