@@ -170,7 +170,7 @@ class CheckPreflightTest(_Fixture):
             self.assertEqual(self.run_main(), 1)
         self.assertIn("harmonic-forge#1291", err.getvalue())
 
-    def test_package_json_only_conflict_is_version_only(self):
+    def test_a_package_json_conflict_is_listed_with_no_label(self):
         """pass 1 survivor 2: merge-tree's messages are not conflict paths."""
         (self.impl / "package.json").write_text('{\n  "version": "1.0.1"\n}\n')
         sh(self.impl, "add", "package.json"); sh(self.impl, "commit", "-qm", "branch version")
@@ -179,19 +179,8 @@ class CheckPreflightTest(_Fixture):
         sh(self.repo, "fetch", "-q", "origin")
         code, out = self.check()
         self.assertEqual(code, 0, out)
-        self.assertIn("conflicts: package.json (version-only)", out)
+        self.assertIn("[lane1-rebase --check] conflicts: package.json", out.splitlines())
         self.assertNotIn("Auto-merging", out)
-
-    def test_a_dependency_conflict_in_package_json_is_not_version_only(self):
-        """pass 2 survivor 2: judged on the blanked contents, never the name."""
-        (self.impl / "package.json").write_text('{\n  "version": "1.0.1",\n  "dep": "a"\n}\n')
-        sh(self.impl, "add", "package.json"); sh(self.impl, "commit", "-qm", "branch version")
-        sh(self.impl, "push", "-q", "origin", BRANCH)
-        self.advance_main("package.json", '{\n  "version": "1.0.2",\n  "dep": "b"\n}\n')
-        sh(self.repo, "fetch", "-q", "origin")
-        code, out = self.check()
-        self.assertEqual(code, 0, out)
-        self.assertIn("conflicts: package.json (not version-only)", out)
 
     def test_a_main_move_after_check_needs_a_new_check(self):
         """pass 2 survivor 1: the receipt is bound to origin/main's SHA too."""
@@ -1232,18 +1221,13 @@ class SpecAndRetestAdmissionTests(_Fixture):
 PKG = "frontend/package.json"
 
 
-def pkg(version, dep="1.0.0", private="true"):
-    return ('{\n  "name": "app",\n'
-            f'  "private": {private},\n'
-            f'  "version": "{version}",\n  "type": "module",\n'
-            '  "scripts": {\n    "dev": "vite",\n    "build": "vite build",\n'
-            '    "lint": "eslint ."\n  },\n'
-            f'  "dependencies": {{\n    "a": "{dep}"\n  }}\n}}\n')
+def pkg(version):
+    return f'{{\n  "name": "app",\n  "version": "{version}",\n  "type": "module"\n}}\n'
 
 
-class VersionConflictTests(_Fixture):
-    """harmonic-forge#1035: a conflict confined to package.json's top-level
-    version resolves to origin/main's version plus one patch."""
+class _ConflictFixture(_Fixture):
+    """A branch and a main that can each change any file. No tests of its own:
+    test_baseline_render.py borrows its helpers."""
 
     def setUp(self):
         super().setUp()
@@ -1282,179 +1266,47 @@ class VersionConflictTests(_Fixture):
             code = self.run_main()
         return code, out.getvalue(), err.getvalue()
 
-    def head_version(self):
-        return json.loads(sh(self.origin, "show", f"refs/heads/{BRANCH}:{PKG}"))["version"]
-
     def assert_refused(self, code, err):
         self.assertEqual(code, 2, err)
         self.assertEqual(self.origin_branch(), self.branch_sha)
         self.assertEqual(self.local_branch(), self.branch_sha)
         self.assertFalse(self.prep_left())
 
-    def test_a_version_only_conflict_resolves_and_pushes(self):
-        self.on_branch({"code.py": "x = 1\n", PKG: pkg("2.9.41")}, "feature + Auto-bump")
-        self.on_main({"main.txt": "m\n", PKG: pkg("2.9.42")})
-        code, out, err = self.run_captured()
-        self.assertEqual(code, 0, err)
-        self.assertEqual(self.head_version(), "2.9.43")
-        self.assertEqual(sh(self.origin, "show", f"refs/heads/{BRANCH}:code.py"), "x = 1")
-        self.assertEqual(out.splitlines()[-1], "version-resolved=2.9.43")
-        self.assertTrue(out.splitlines()[-2].startswith("new="))
-        self.assertEqual(self.local_branch(), self.origin_branch())
+class VersionConflictTests(_ConflictFixture):
+    """harmonic-forge#2261: a version-line conflict stops like any other."""
 
-    def test_b_two_bumps_resolve_to_same_target_second_dropped(self):
+    def assert_stops_on(self, path):
+        code, out, err = self.run_captured()
+        self.assert_refused(code, err)
+        self.assertIn(f"  {path}\n", err)
+        self.assertEqual(out, "")
+
+    def test_a_package_json_version_conflict_stops(self):
         self.on_branch({"code.py": "x = 1\n", PKG: pkg("2.9.41")}, "feature + bump")
-        self.on_branch({PKG: pkg("2.9.42")}, "second bump")
-        self.on_main({PKG: pkg("2.9.42")})
-        code, out, err = self.run_captured()
-        self.assertEqual(code, 0, err)
-        self.assertEqual(self.head_version(), "2.9.43")
-        own = sh(self.origin, "rev-list", "--count", f"main..refs/heads/{BRANCH}")
-        self.assertEqual(own, "1")
-        self.assertIn("version-resolved=2.9.43", out)
+        self.on_main({"main.txt": "m\n", PKG: pkg("2.9.42")})
+        self.assert_stops_on(PKG)
 
-    def test_c_dependency_change_exits_2(self):
-        self.on_branch({PKG: pkg("2.9.41", dep="2.0.0")}, "bump + dep")
-        self.on_main({PKG: pkg("2.9.42")})
-        self.assert_refused(*self.run_captured()[::2])
+    def test_a_package_lock_version_conflict_stops(self):
+        lock = "frontend/package-lock.json"
+        self.on_main({lock: pkg("2.9.40")})
+        sh(self.impl, "fetch", "-q", "origin")
+        sh(self.impl, "reset", "-q", "--hard", "origin/main")
+        self.on_branch({lock: pkg("2.9.41")}, "bump")
+        self.on_main({lock: pkg("2.9.42")})
+        self.assert_stops_on(lock)
 
-    def test_d_second_conflicting_path_exits_2(self):
-        self.on_branch({"feature.txt": "branch\n", PKG: pkg("2.9.41")}, "bump + feature")
-        self.on_main({"feature.txt": "main\n", PKG: pkg("2.9.42")})
-        code, _, err = self.run_captured()
-        self.assert_refused(code, err)
-        self.assertIn("feature.txt", err)
-
-    def test_d2_second_version_only_json_not_named_package_json_exits_2(self):
-        self.on_main({"app.json": pkg("2.9.40")})
-        sh(self.impl, "pull", "-q", "--rebase", "origin", "main")
-        sh(self.impl, "push", "-q", "-f", "origin", f"HEAD:{BRANCH}")
-        self.on_branch({"app.json": pkg("2.9.41"), PKG: pkg("2.9.41")}, "bump both")
-        self.on_main({"app.json": pkg("2.9.42"), PKG: pkg("2.9.42")})
-        code, _, err = self.run_captured()
-        self.assert_refused(code, err)
-        self.assertIn("app.json", err)
-
-    def test_e_non_semver_version_exits_2(self):
-        self.on_branch({PKG: pkg("next")}, "bump")
-        self.on_main({PKG: pkg("2.9.42")})
-        self.assert_refused(*self.run_captured()[::2])
-
-    def test_f_clean_rebase_prints_no_version_line(self):
+    def test_a_failed_rebase_that_reports_no_path_stops(self):
         self.on_branch({"code.py": "x = 1\n"}, "feature")
         self.on_main({"main.txt": "m\n"})
-        code, out, err = self.run_captured()
-        self.assertEqual(code, 0, err)
-        self.assertNotIn("version-resolved=", out)
+        real_git = lane1_rebase.git
 
-    def test_g_bump_then_other_conflict_exits_2(self):
-        self.on_branch({PKG: pkg("2.9.41")}, "bump only")
-        self.on_branch({"feature.txt": "branch\n"}, "feature")
-        self.on_main({"feature.txt": "main\n", PKG: pkg("2.9.42")})
-        code, _, err = self.run_captured()
-        self.assert_refused(code, err)
-        self.assertIn("feature.txt", err)
+        def failing_rebase(cwd, *args, **kwargs):
+            if args == ("rebase", "origin/main"):
+                return subprocess.CompletedProcess(args, 1, "", "could not start")
+            return real_git(cwd, *args, **kwargs)
 
-    def test_h_minor_bump_on_branch_exits_2(self):
-        self.on_main({PKG: pkg("2.9.46")})
-        sh(self.impl, "fetch", "-q", "origin")
-        self.on_branch({PKG: pkg("2.10.0")}, "minor bump")
-        # Base the conflict: main moves again after the branch forked.
-        self.on_main({PKG: pkg("2.9.47")})
-        code, _, err = self.run_captured()
-        self.assert_refused(code, err)
-        self.assertIn("2.10.0", err)
-        self.assertIn("2.9.47", err)
-
-
-    def test_c2_bool_vs_int_is_a_difference_exits_2(self):
-        # preclose F1035 pass 1 #2: Python's `True == 1` must not resolve.
-        self.on_branch({PKG: pkg("2.9.41", private="1")}, "bump + private=1")
-        self.on_main({PKG: pkg("2.9.42")})
-        code, _, err = self.run_captured()
-        self.assert_refused(code, err)
-        self.assertIn("differs beyond the top-level version", err)
-
-    def test_c3_out_of_range_numbers_differ_exits_2(self):
-        # preclose F1035 pass 2 #1: 1e400 and 1e401 both parse to Infinity.
-        self.on_branch({PKG: pkg("2.9.41", private="1e401")}, "bump + 1e401")
-        self.on_main({PKG: pkg("2.9.42", private="1e400")})
-        code, _, err = self.run_captured()
-        self.assert_refused(code, err)
-        self.assertIn("differs beyond the top-level version", err)
-
-    def test_c4_string_vs_number_differs_exits_2(self):
-        # post-verdict F1035 survivor: "1" and 1 must not compare equal.
-        self.on_branch({PKG: pkg("2.9.41", private='"1"')}, 'bump + "1"')
-        self.on_main({PKG: pkg("2.9.42", private="1")})
-        code, _, err = self.run_captured()
-        self.assert_refused(code, err)
-        self.assertIn("differs beyond the top-level version", err)
-
-    def test_c5_whitespace_only_difference_exits_2(self):
-        # Operator ruling on #1035: plain text compare, formatting included.
-        self.on_branch({PKG: pkg("2.9.41").replace('"name": "app"', '"name":  "app"')},
-                       "bump + reformat")
-        self.on_main({PKG: pkg("2.9.42")})
-        code, _, err = self.run_captured()
-        self.assert_refused(code, err)
-        self.assertIn("differs beyond the top-level version", err)
-
-    def test_c6_inline_top_version_plus_nested_version_exits_2(self):
-        # post-verdict F1035 survivor 1: the line regex finds the nested
-        # "version", not the inline top-level one; T must never land there.
-        def nested(top, inner):
-            return (f'{{"name": "app", "version": "{top}",\n  "engines": {{\n'
-                    f'    "version": "{inner}"\n  }}\n}}\n')
-        self.on_main({PKG: nested("2.9.40", "1.0.0")})
-        sh(self.impl, "pull", "-q", "--rebase", "origin", "main")
-        sh(self.impl, "push", "-q", "-f", "origin", f"HEAD:{BRANCH}")
-        self.on_branch({PKG: nested("2.9.40", "1.0.1")}, "nested bump")
-        self.on_main({PKG: nested("2.9.40", "1.0.2")})
-        code, _, err = self.run_captured()
-        self.assert_refused(code, err)
-        self.assertIn("not exactly one top-level version line per side", err)
-
-    def test_c7_crlf_vs_lf_differs_exits_2(self):
-        # post-verdict F1035 survivor 2: text mode translated CRLF away.
-        self.on_branch({PKG: pkg("2.9.41").replace("\n", "\r\n")}, "bump + CRLF")
-        self.on_main({PKG: pkg("2.9.42")})
-        code, _, err = self.run_captured()
-        self.assert_refused(code, err)
-        self.assertIn("differs beyond the top-level version", err)
-
-    def _resolve_then_crash(self):
-        self.on_branch({"code.py": "x = 1\n", PKG: pkg("2.9.41")}, "feature + bump")
-        self.on_main({PKG: pkg("2.9.42")})
-        with mock.patch.object(lane1_rebase, "move_local_ref",
-                               side_effect=RuntimeError("crash after push")):
-            with self.assertRaises(RuntimeError):
-                self.run_main()
-        pushed = self.origin_branch()
-        self.assertNotEqual(pushed, self.branch_sha)
-        self.assertEqual(self.local_branch(), self.branch_sha)
-        return pushed
-
-    def test_i_crash_rerun_after_resolution_exits_3(self):
-        # Sticky-wicket PATCH (F1035): nothing persists across runs, so the
-        # resolved commit is not patch-equivalent to local: fail closed.
-        pushed = self._resolve_then_crash()
-        code, _, err = self.run_captured()
-        self.assertEqual(code, 3, err)
-        self.assertEqual(self.origin_branch(), pushed)
-        self.assertEqual(self.local_branch(), self.branch_sha)
-
-
-LOCK = "frontend/package-lock.json"
-
-
-def lock(version, dep="1.0.0"):
-    return ('{\n  "name": "app",\n'
-            f'  "version": "{version}",\n  "lockfileVersion": 3,\n'
-            '  "packages": {\n    "": {\n      "name": "app",\n'
-            f'      "version": "{version}"\n    }},\n'
-            '    "node_modules/a": {\n'
-            f'      "version": "{dep}"\n    }}\n  }}\n}}\n')
+        with mock.patch.object(lane1_rebase, "git", side_effect=failing_rebase):
+            self.assert_stops_on("(none reported)")
 
 
 def _generate(prep):
@@ -1464,7 +1316,7 @@ def _generate(prep):
     Path(prep, "gen.txt").write_text("".join(f"{n}\n" for n in srcs))
 
 
-class RegenerateTests(VersionConflictTests):
+class RegenerateTests(_ConflictFixture):
     """harmonic-forge#1057: declared generated files take main's side during
     the rebase and are regenerated once after it."""
 
@@ -1578,15 +1430,25 @@ class RegenerateTests(VersionConflictTests):
         self.assertEqual(sh(self.origin, "show", "--name-only", "--format=",
                             f"refs/heads/{BRANCH}"), "gen.txt")
 
-    def test_r9_version_and_generated_conflict_at_one_stop(self):
+    def test_r9_version_and_generated_conflict_at_one_stop_exits_2(self):
         self.on_branch({"src1.txt": "a\n", "gen.txt": "src1.txt\n", PKG: pkg("2.9.41")},
                        "feature + bump")
         self.on_main({"src2.txt": "b\n", "gen.txt": "src2.txt\n", PKG: pkg("2.9.42")})
-        code, out, err = self.run_captured()
-        self.assertEqual(code, 0, err)
-        self.assertEqual(self.head_version(), "2.9.43")
-        self.assertEqual(self.gen_on_origin(), "src1.txt\nsrc2.txt")
-        self.assertIn("version-resolved=2.9.43", out)
+        code, _, err = self.run_captured()
+        self.assert_refused(code, err)
+        self.assertIn(PKG, err)
+        self.assertEqual(self.calls, [])
+
+    def test_r18_a_later_undeclared_conflict_exits_2_and_runs_no_task(self):
+        """Commit one conflicts only in a declared file, commit two only outside."""
+        self.on_branch({"gen.txt": "src1.txt\n"}, "declared")
+        self.on_branch({"feature.txt": "branch\n"}, "undeclared")
+        self.on_main({"gen.txt": "src2.txt\n", "feature.txt": "main\n"})
+        code, _, err = self.run_captured()
+        self.assert_refused(code, err)
+        self.assertIn("  feature.txt\n", err)
+        self.assertNotIn("gen.txt", err)
+        self.assertEqual(self.calls, [])
 
     def test_r11_branch_deletes_declared_file_main_modifies_exits_2(self):
         self.on_main({"gen.txt": "v1\n"})
@@ -1694,65 +1556,6 @@ class RegenerateTests(VersionConflictTests):
         code, _, err = self.run_captured()
         self.assertEqual(code, 3, err)
         self.assertEqual(self.origin_branch(), pushed)
-
-
-class LockVersionTests(VersionConflictTests):
-    """harmonic-forge#1057 gap 1: package-lock.json's two version keys."""
-
-    def setUp(self):
-        super().setUp()
-        self.on_main({LOCK: lock("2.9.40")})
-        sh(self.impl, "fetch", "-q", "origin")
-        sh(self.impl, "reset", "-q", "--hard", "origin/main")
-        sh(self.impl, "push", "-q", "-f", "origin", f"HEAD:{BRANCH}")
-
-    def lock_on_origin(self):
-        return json.loads(sh(self.origin, "show", f"refs/heads/{BRANCH}:{LOCK}"))
-
-    def test_l1_lock_and_package_version_conflict_resolve_to_one_target(self):
-        self.on_branch({"code.py": "x = 1\n", PKG: pkg("2.9.41"), LOCK: lock("2.9.41")}, "bump")
-        self.on_main({PKG: pkg("2.9.42"), LOCK: lock("2.9.42")})
-        code, out, err = self.run_captured()
-        self.assertEqual(code, 0, err)
-        data = self.lock_on_origin()
-        # The lock keeps origin/main's version (preclose): T is package.json's.
-        self.assertEqual((data["version"], data["packages"][""]["version"]), ("2.9.42", "2.9.42"))
-        self.assertEqual(data["packages"]["node_modules/a"]["version"], "1.0.0")
-        self.assertEqual(self.head_version(), "2.9.43")
-
-    def test_l2_lock_dependency_difference_exits_2(self):
-        self.on_branch({PKG: pkg("2.9.41"), LOCK: lock("2.9.41", dep="2.0.0")}, "bump + dep")
-        self.on_main({PKG: pkg("2.9.42"), LOCK: lock("2.9.42")})
-        self.assert_refused(*self.run_captured()[::2])
-
-
-    def test_l4_lagging_lock_does_not_veto_a_package_json_resolution(self):
-        # hrse's real shape (F1057 preclose): the auto-bump never updates the lock.
-        self.on_main({LOCK: lock("2.9.28")})
-        sh(self.impl, "fetch", "-q", "origin")
-        sh(self.impl, "reset", "-q", "--hard", "origin/main")
-        sh(self.impl, "push", "-q", "-f", "origin", f"HEAD:{BRANCH}")
-        self.on_branch({"code.py": "x = 1\n", PKG: pkg("2.9.41"), LOCK: lock("2.9.28", dep="2.0.0")},
-                       "bump + dependency")
-        self.on_main({PKG: pkg("2.9.42")})
-        code, out, err = self.run_captured()
-        self.assertEqual(code, 0, err)
-        self.assertEqual(self.head_version(), "2.9.43")
-        self.assertIn("version-resolved=2.9.43", out)
-
-
-    def test_l5_malformed_lock_exits_2(self):
-        bad = '{\n  "name": "app",\n  "version": "2.9.41",\n  "packages": []\n}\n'
-        main_bad = bad.replace("2.9.41", "2.9.42")
-        self.on_branch({PKG: pkg("2.9.41"), LOCK: bad}, "bump")
-        self.on_main({PKG: pkg("2.9.42"), LOCK: main_bad})
-        self.assert_refused(*self.run_captured()[::2])
-
-    def test_l3_lock_root_versions_disagree_exits_2(self):
-        bad = lock("2.9.41").replace('"version": "2.9.41"\n    }', '"version": "2.9.39"\n    }')
-        self.on_branch({PKG: pkg("2.9.41"), LOCK: bad}, "bump")
-        self.on_main({PKG: pkg("2.9.42"), LOCK: lock("2.9.42")})
-        self.assert_refused(*self.run_captured()[::2])
 
 
 class RegenerateConfigTests(unittest.TestCase):

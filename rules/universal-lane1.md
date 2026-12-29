@@ -387,11 +387,9 @@ unedited Lane 3 non-PASS gate report followed by an intact, unedited
 other gate result exits 4 (an edited one only a rework answers), and a
 discussion is no transition unless it is a gate report. On exit 0, post `ready-for-l3` on the printed SHA in the
 same action (R-0338). On exit 2 or 3, post `--kind rework --rework-kind rebase` naming the
-conflicting paths or the two SHAs. A conflict confined to `package.json`'s
-top-level `"version"` is not exit 2: the tool sets it to `origin/main`'s
-version plus one patch and prints `version-resolved=` (harmonic-forge#1035);
-a MAJOR or MINOR difference is still exit 2, and a re-run after a crash that
-followed a resolution exits 3 (reset the local branch to `origin/<branch>`). On 4 or 5, act on the named reason; never
+conflicting paths or the two SHAs. A conflict on a `package.json` version line
+is exit 2. A re-run after a crash that followed a regeneration or a rendered
+baseline exits 3 (reset the local branch to `origin/<branch>`). On 4 or 5, act on the named reason; never
 `--no-verify`. An AE on the old SHA carries forward under R-0209 only once a
 Lane 3 PASS or FAIL report on a SHA gated under it sits between the AE and the
 `ready-for-l3` (harmonic-forge#1694): an AE no gate has run under (the
