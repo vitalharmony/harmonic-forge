@@ -9,6 +9,7 @@ against docs/PRIORITIES.md.
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
@@ -472,7 +473,8 @@ class IntersectionTests(unittest.TestCase):
     def test_the_heading_names_the_actual_scope(self) -> None:
         """Heading and content must agree -- the defect the original finding named."""
         text = self.out([self.record("H1", scope=["a.py"])])
-        self.assertIn("harmonic-forge", text.splitlines()[1])
+        self.assertIn("2.8", text.splitlines()[1])
+        self.assertNotIn("harmonic-forge", text.splitlines()[1])
 
     def test_batch_label_immediately_precedes_the_fence(self) -> None:
         """Proving both strings exist somewhere is not proving the label
@@ -543,7 +545,7 @@ class RenderTests(unittest.TestCase):
         other = self.record("H9", tooling="label", scope=["z.py"])
         other["milestone"] = "3.0"
         text = self.render([self.record("H1", tooling="label", scope=["a.py"])], blanks=[other])
-        self.assertNotIn("H9", text.split("## Ready to batch")[1])
+        self.assertNotIn("H9", text.split("## Ready to batch")[1].split("\n## ")[0])
 
     def test_forge_section_is_always_shown(self) -> None:
         self.assertIn("its own 0.y series", self.render([self.record("H1")]))
@@ -1034,6 +1036,98 @@ class LaneStateRenderTests(RenderTests):
         text = self.render([], blanks=[self.record("H9")],
                            forge=[self.record("F1", repo="vitalharmony/harmonic-forge")])
         self.assertEqual(text.count("| no handoff]"), 2)
+
+
+class ProductSectionTests(RenderTests):
+    """harmonic-forge#1877: one block per product, forge's current release only."""
+
+    FORGE = "vitalharmony/harmonic-forge"
+
+    def forge_record(self, key, milestone, **kwargs):
+        record = self.record(key, repo=self.FORGE, **kwargs)
+        record["milestone"] = milestone
+        return record
+
+    def block(self, text, product):
+        return text.split(f"## Product — {product} — ")[1].split("\n## ")[0]
+
+    def rows(self, block):
+        return [l.split()[1] for l in block.splitlines() if l.startswith("- ")]
+
+    def batch(self, block):
+        return [l for l in block.splitlines() if l.startswith("BATCH ")]
+
+    def test_forge_lists_its_current_release_only_and_counts_the_rest(self):
+        forge = [self.forge_record("F1", "0.5", theme="Tooling"),
+                 self.forge_record("F2", "0.5", theme="Mobile"),
+                 self.forge_record("F3", "0.5"),
+                 self.forge_record("F4", "0.10"), self.forge_record("F5", "0.9"),
+                 self.forge_record("F6", "Later"), self.forge_record("F7", None)]
+        del forge[2]["fields"]["Theme"]
+        text = self.render([], forge=forge)
+        self.assertIn("## Product — Forge — 0.5\n", text)
+        block = self.block(text, "Forge")
+        self.assertEqual(self.rows(block), [f"harmonic-forge/F{n}" for n in (3, 2, 1)])
+        self.assertEqual([l for l in block.splitlines() if l.startswith("### ")][:3],
+                         ["### No theme", "### Mobile", "### Tooling"])
+        self.assertIn("\n0.9: 1 open\n0.10: 1 open\nLater: 1 open\nNo milestone: 1 open\n", block)
+        self.assertNotIn("0.5: ", block)
+
+    def test_an_empty_release_is_not_the_current_one(self):
+        text = self.render([], forge=[self.forge_record("F1", "0.10"),
+                                      self.forge_record("F2", "0.9")])
+        self.assertIn("## Product — Forge — 0.9\n", text)
+
+    def test_no_numbered_release_gives_none_and_no_rows(self):
+        forge = [self.forge_record("F1", "Later", tooling="label", scope=["a.py"]),
+                 self.forge_record("F2", None, tooling="label", scope=["b.py"])]
+        text = self.render([], forge=forge)
+        self.assertIn("## Product — Forge — none\n", text)
+        block = self.block(text, "Forge")
+        self.assertIn("Later: 1 open\nNo milestone: 1 open", block)
+        self.assertEqual(self.rows(block), [])
+        self.assertIn("_None._", block)
+        self.assertIn("_Nothing qualifies._", block)
+
+    def test_each_product_has_its_own_rollup_and_batch(self):
+        text = self.render(
+            [self.record("H1", tooling="label", scope=["a.py"])],
+            forge=[self.forge_record("F2", "0.5", tooling="label", scope=["b.py"]),
+                   self.forge_record("F3", "0.9", tooling="label", scope=["c.py"])])
+        for product, row, keys in (("CymaGraph", "H1", "H1"),
+                                   ("Forge", "harmonic-forge/F2", "F2")):
+            block = self.block(text, product)
+            self.assertEqual(block.count("### (t) roll-up"), 1)
+            self.assertEqual(block.count("### Ready to batch"), 1)
+            rollup = block.split("### (t) roll-up")[1].split("### Ready to batch")[0]
+            self.assertEqual(self.rows(rollup), [row])
+            self.assertEqual(self.batch(block), [f"BATCH {keys}"])
+        self.assertEqual(text.count("### Ready to batch"), 2)
+        self.assertNotIn("F3", text.replace("harmonic-forge#", ""))
+
+    def test_a_dependency_in_a_later_release_keeps_an_issue_out_of_the_batch(self):
+        text = self.render([], forge=[
+            self.forge_record("F1", "0.5", tooling="label", scope=["a.py"],
+                              deps=[("harmonic-forge#2", "linked")]),
+            self.forge_record("F2", "0.9")])
+        self.assertEqual(self.batch(self.block(text, "Forge")), [])
+
+    def test_the_line_grammar_hrse_parses(self):
+        """vitalharmony/hrse#3055: the hrse renderer reads these literals."""
+        text = self.render(
+            [self.record("H1", deps=[("hrse#2", "linked")])],
+            blanks=[self.record("H9")],
+            forge=[self.forge_record("F3", "0.5", tooling="label", scope=["a.py"])])
+        headings = re.findall(r"^## Product — (CymaGraph|Forge) — (\S+)\s*$", text, re.M)
+        self.assertEqual(headings, [("CymaGraph", "2.8"), ("Forge", "0.5")])
+        lines = text.splitlines()
+        for prefix, count in (("### Ready to batch", 2), ("### (t) roll-up", 2),
+                              ("## No milestone set", 1)):
+            self.assertEqual(sum(l.startswith(prefix) for l in lines), count, prefix)
+        self.assertIn("- H1 [Todo | Tier: fast | no handoff] title H1", lines)
+        self.assertIn("    - depends on hrse#2 `linked`", lines)
+        self.assertIn("- harmonic-forge/F3 **(t)** [Todo | Tier: fast | no handoff] title F3"
+                      " _(forge — its own 0.y series)_", lines)
 
 
 class LaneStateCostTests(unittest.TestCase):
