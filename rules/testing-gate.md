@@ -6,7 +6,6 @@ for the UI-only variant.
 | Metric | Threshold | Enforced by |
 |---|---|---|
 | Test pass rate | 100% | Devin AA — hard block on commit |
-| Line coverage | ≥ 80% | Devin AA — hard block on commit |
 | Test spec approval | HITL (Tech Lead) | Required before test execution begins |
 | Max auto-fix retries | 3 | Escalates to Tech Lead on failure |
 

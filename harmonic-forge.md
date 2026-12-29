@@ -104,7 +104,7 @@ harmonic-forge/
 │   ├── universal-agent.md          # universal directives (all projects)
 │   ├── backend-python.md           # universal backend guardrails
 │   ├── frontend-typescript.md      # universal frontend guardrails
-│   ├── testing-gate.md             # Lane 3 gate spec + coverage thresholds
+│   ├── testing-gate.md             # Lane 3 gate spec
 │   └── frontend-ui-golden-path.md  # Greg's variant — visual regression + smoke
 ├── templates/
 │   ├── lane1-handoff.md            # Lane 1 → 2 structured handoff template

@@ -392,8 +392,7 @@ harmonic-forge#317's capability-tier work.*
   `data-migration`'s sweep has to its own filing-time gap (hrse#871).
 <!-- /R-0361 -->
 <!-- R-0172 -->
-- Blocked from committing until 100% of tests pass at the required coverage
-  threshold.
+- Blocked from committing until 100% of tests pass.
 <!-- /R-0172 -->
 <!-- R-0173 -->
 - **Lane 3 never fixes application code, ever, under any circumstance —

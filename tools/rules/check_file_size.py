@@ -37,7 +37,8 @@ ASK = """\
     2. Why is it better kept together than split?
   "It belongs together because ..." is a complete answer.
   Removing comments is not an answer. A file split only to stay under the
-  threshold is worse than one coherent file."""
+  threshold is worse than one coherent file.
+  The standard: rules/code-standard.md in the forge checkout."""
 
 
 class NoBase(Exception):

@@ -33,6 +33,7 @@ that session had no directive entrypoint at all.
 | `rules/universal-lane1.md` | Lane 1 role requirements and the handoff format. |
 | `rules/universal-claude.md` | Claude-Code-CLI mechanics specifically. |
 | `rules/testing-gate.md` | What a verification claim has to be backed by. |
+| `rules/code-standard.md` | What good code is, and the proof each level of work needs. Linked into no session. |
 | `rules/lane-shorthand.md` | Lane shorthand (`L2S`/`L3F`/`H<N>`/`F<N>`), `BATCH`, and EOQ for chat and belt events. |
 | `rules/lane-tooling-reference.md` | Reference for `lane_state.py`'s derived states, moved out of `lane-shorthand.md` (harmonic-forge#909). Linked into no session. |
 
