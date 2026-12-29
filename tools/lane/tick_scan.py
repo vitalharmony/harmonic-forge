@@ -197,11 +197,7 @@ def main(argv: list[str] | None = None) -> int:
     if not lane:
         print("tick-scan: LANE is unset; no lane owns this task list")
         return 0
-    try:
-        lines = scan(store, lane)
-    except Exception as exc:  # noqa: BLE001 -- a tick never crashes (harmonic-forge#2033)
-        lines = [f"tick-scan: the task list could not be scanned: {type(exc).__name__}: {exc}"]
-    for line in lines:
+    for line in scan(store, lane):
         print(line)
     return 0
 

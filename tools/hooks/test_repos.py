@@ -23,8 +23,11 @@ HOOKS = Path(__file__).resolve().parent
 sys.path.insert(0, str(HOOKS))
 sys.path.insert(0, str(HOOKS.parent / "lane"))
 
+import batch_auth  # noqa: E402
 import expand_lane_shorthand as shorthand  # noqa: E402
+import operator_queue  # noqa: E402
 import park_grant  # noqa: E402
+import reconcile_tasklist  # noqa: E402
 import repos  # noqa: E402
 import require_probed_operator_commands as probed  # noqa: E402
 import tasklist_hold as hold  # noqa: E402
@@ -65,11 +68,12 @@ class Case(unittest.TestCase):
         path.write_text(text, encoding="utf-8")
         os.environ["FORGE_PROJECTS_MANIFEST"] = str(path)
 
-    def entry(self, task_id: int, subject: str, owner: str | None = "lane1") -> None:
+    def entry(self, task_id: int, subject: str, owner: str | None = "lane1",
+              status: str = "pending") -> None:
         folder = self.tmp / "tasks" / SESSION
         folder.mkdir(parents=True, exist_ok=True)
         (folder / f"{task_id}.json").write_text(json.dumps({
-            "id": str(task_id), "subject": subject, "status": "pending",
+            "id": str(task_id), "subject": subject, "status": status,
             "metadata": {"owner": owner} if owner else {}}))
 
     def update(self, task_id: int, **tool_input) -> str | None:
@@ -83,6 +87,14 @@ class Case(unittest.TestCase):
         if not out.getvalue():
             return None
         return json.loads(out.getvalue())["hookSpecificOutput"]["permissionDecisionReason"]
+
+    def reconcile(self) -> tuple[list[str], str]:
+        """The idle tick's findings, and what it wrote to stderr."""
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            found = reconcile_tasklist.findings(
+                {"prompt": operator_queue.loop_prompt(), "session_id": SESSION})
+        return found, err.getvalue()
 
 
 class Reader(Case):
@@ -122,39 +134,116 @@ class Reader(Case):
         self.assertIn("no repo prefix", shorthand.authorize_park("PARK X4", SESSION, "1"))
 
 
-class UnreadableManifest(Case):
+class AnotherAccountsNewLetter(Case):
+    """AC1: a letter added to the manifest is left unread by every read, so a list
+    copied back into any of them fails here, however it is written."""
+
     def setUp(self) -> None:
         super().setUp()
-        self.manifest("[[project\n")
+        self.manifest(project("Z", "acme/app", "someone"))
+        patcher = mock.patch.object(batch_auth, "REPO_PREFIXES", {"acme/app": "Z"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.entry(1, "Z4 — drafting")
 
-    def test_an_update_to_a_keyed_entry_is_refused_naming_the_error(self) -> None:
-        """An unreadable manifest is never read as another account's key, which
-        would let any `— closed` entry leave the list unread."""
+    def test_its_state_and_milestone_are_not_read(self) -> None:
+        with self.assertRaisesRegex(RuntimeError, "Z4 is on the someone account"):
+            hold.read_issue("Z4", 1)
+        with self.assertRaisesRegex(RuntimeError, "Z4 is on another account"):
+            hold.issue_in_later("Z4")
+
+    def test_another_lanes_post_records_nothing(self) -> None:
+        self.assertFalse(owed.record_if_stale("acme/app", 4, "handoff", "2099-01-01T00:00:00Z", SESSION))
+        self.assertEqual(owed.markers(SESSION), [])
+
+    def test_the_idle_tick_does_not_read_it(self) -> None:
+        self.assertEqual(self.reconcile(), ([], ""))
+        self.reads.assert_not_called()
+
+
+class LowercaseLetter(Case):
+    def test_it_names_the_same_repo_and_key_everywhere(self) -> None:
+        """The validator accepts `prefix = "z"`; a task entry is always written `Z4`."""
+        self.manifest(project("z", "acme/app", "acme"))
+        with mock.patch.object(batch_auth, "REPO_PREFIXES", {"acme/app": "z"}):
+            self.assertEqual(owed.entry_key({"subject": "Z4 — x"}), "Z4")
+            self.assertEqual(hold._repo_for("Z"), "acme/app")
+            self.assertEqual(owed.key_for("acme/app", 4), "Z4")
+
+
+class UnreadableManifest(Case):
+    """A hook that only needs to know an entry names an issue works as it did before
+    the manifest was read; what depends on the account is refused, naming the file."""
+
+    #: How the file can be unusable. None: there is no file.
+    BAD = {"missing": None, "malformed": b"[[project\n", "not utf-8": b"# caf\xe9\n",
+           "invalid": project("Z", "acme/app", "a").encode() * 2}
+
+    def broken(self):
+        for name, content in self.BAD.items():
+            with self.subTest(manifest=name):
+                path = self.tmp / f"projects-{name.replace(' ', '-')}.toml"
+                if content is not None:
+                    path.write_bytes(content)
+                os.environ["FORGE_PROJECTS_MANIFEST"] = str(path)
+                yield path.name
+
+    def test_a_key_is_known_by_its_shape_and_its_account_is_not_guessed(self) -> None:
+        for name in self.broken():
+            self.assertEqual(owed.entry_key({"subject": "Q2 — x"}), "Q2")
+            self.assertIsNone(owed.entry_key({"subject": "memory fold"}))
+            for ask in (repos.prefix_table, lambda: repos.cross_account("F")):
+                with self.assertRaisesRegex(RuntimeError, re.escape(name)):
+                    ask()
+
+    def test_the_last_entry_for_a_key_stays_and_the_refusal_names_the_file(self) -> None:
         self.entry(1, "F1 — closed")
-        self.assertIn("could not check this update", self.update(1, status="completed") or "")
-        self.assertIn("projects-", self.update(1, status="completed") or "")
+        for name in self.broken():
+            for change in ({"status": "completed"}, {"status": "deleted"}, {"subject": "memory fold"}):
+                self.assertIn(name, self.update(1, **change) or "")
 
-    def test_an_entry_with_no_key_still_updates(self) -> None:
+    def test_every_other_update_is_allowed(self) -> None:
+        self.entry(1, "F1 — drafting")
         self.entry(2, "memory fold")
-        self.assertIsNone(self.update(2, status="completed"))
+        self.entry(3, "F3 — closed", status="completed")
+        for _ in self.broken():
+            self.assertIsNone(self.update(1, subject="F1 — posted"))
+            self.assertIsNone(self.update(2, status="completed"))
+            self.assertIsNone(self.update(3, status="deleted"))
 
-    def test_park_refuses_and_writes_no_grant(self) -> None:
-        receipt = shorthand.authorize_park("PARK F1", SESSION, "1")
-        self.assertIn("the PARK check failed", receipt)
-        self.assertIn("No grant written", receipt)
-        self.assertEqual(list(self.tmp.glob("park/**/*.json")), [])
+    def test_park_still_grants(self) -> None:
+        """The operator's own line is the way past the hold while the file is broken."""
+        for _ in self.broken():
+            self.assertIn("PARK: F1's open", shorthand.authorize_park("PARK F1", SESSION, "1"))
 
-    def test_the_tick_prints_one_line_and_exits_0(self) -> None:
-        self.entry(1, "F1 — drafting", owner=None)
-        out = io.StringIO()
-        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": SESSION}), \
-                mock.patch.object(tick_scan, "raise_catalog_failures", return_value=[]), \
-                contextlib.redirect_stdout(out):
-            self.assertEqual(tick_scan.main(), 0)
-        lines = out.getvalue().splitlines()
-        self.assertEqual(len(lines), 1, lines)
-        self.assertTrue(lines[0].startswith("tick-scan: the task list could not be scanned: "),
-                        lines)
+    def test_work_under_a_park_line_is_still_checked(self) -> None:
+        for _ in self.broken():
+            self.assertTrue(tier._only_a_park_line("PARK F1"))
+            self.assertFalse(tier._only_a_park_line("PARK F1\nImplement F1169"))
+
+    def test_an_entry_with_no_owner_hides_no_ready_work(self) -> None:
+        self.entry(1, "F1 — next: review")
+        self.entry(2, "F2 — x", owner=None)
+        for _ in self.broken():
+            with mock.patch.object(hold.operator_queue, "yielding", return_value=False):
+                verdict, reason = hold.stop_decide({"hook_event_name": "Stop", "session_id": SESSION})
+            self.assertEqual(verdict, "block")
+            self.assertIn("F1 — next: review", reason)
+            out = io.StringIO()
+            with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": SESSION}), \
+                    mock.patch.object(tick_scan, "raise_catalog_failures", return_value=[]), \
+                    contextlib.redirect_stdout(out):
+                self.assertEqual(tick_scan.main(), 0)
+            self.assertIn("owed-own-queue F1", out.getvalue())
+
+    def test_the_idle_tick_still_names_a_completed_entry(self) -> None:
+        self.entry(1, "F3 — closed", status="completed")
+        self.entry(2, "F4 — x")
+        for name in self.broken():
+            found, noted = self.reconcile()
+            self.assertEqual(len(found), 1, found)
+            self.assertIn("F3 — closed — completed and still on the list", found[0])
+            self.assertIn(name, noted)
 
 
 def copied_lists(source: str, letters: set[str]) -> list[str]:

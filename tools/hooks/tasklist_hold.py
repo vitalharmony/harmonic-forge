@@ -83,8 +83,9 @@ repo `projects.toml` puts on another account (`repos.cross_account`) is never re
 under the ambient credentials: an open entry for it is denied, naming the account
 (`rules/lane-shorthand.md`: an empty result is never absence), and a
 `<KEY> — closed` entry may be completed on the lane's own word, because its state
-cannot be read here. When `projects.toml` cannot be read, an update to an entry
-that starts with a key's shape is denied.
+cannot be read here. When `projects.toml` cannot be read, any capital letter and
+digits count as a key, and an update that would take the last open entry for one off
+the list is denied, naming the file.
 
 The deny is JSON on stdout with exit 0, because HRSE2 wraps every forge hook
 in `|| true` (AC0, probed on Claude Code 2.1.305).
@@ -131,7 +132,7 @@ def _closed_subject(key: str, subject: str) -> bool:
 def _repo_for(prefix: str) -> str | None:
     import batch_auth  # noqa: PLC0415
     for repo, value in batch_auth.REPO_PREFIXES.items():
-        if value == prefix:
+        if value.upper() == prefix:
             return repo
     return None
 

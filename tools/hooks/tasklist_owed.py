@@ -74,7 +74,7 @@ def key_for(repo: str, issue: int | str) -> str | None:
     if key is None and batch_auth.REPO_PREFIXES_ERROR:  # harmonic-forge#1596: never silent
         print(f"[tasklist_owed] no key for {repo}#{issue}: projects.toml could not be read "
               f"({batch_auth.REPO_PREFIXES_ERROR})", file=sys.stderr)
-    return key
+    return key.upper() if key else None
 
 
 def read_entries(session: str, tasks_dir: Path | None = None) -> list[dict]:

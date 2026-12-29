@@ -75,10 +75,13 @@ def _newest_other_lane_post(repo: str, number: str, written: float, lane: str,
 
 def _check_key(session: str, key: str, written: float, lane: str, deadline: float) -> str | None:
     """The finding for one open key, after recording its marker, or None."""
+    import repos  # noqa: PLC0415
     import tasklist_hold as hold  # noqa: PLC0415
     import tasklist_owed as owed  # noqa: PLC0415
 
     try:
+        if repos.cross_account(key[0]):
+            return None
         closed, updated_at = hold.read_issue(key, _left(deadline))
         if closed:
             if not owed.record(key, "issue closed", session):
@@ -105,7 +108,6 @@ def findings(payload: dict, now: float | None = None) -> list[str]:
     import operator_queue  # noqa: PLC0415  (a session with no LANE reads nothing)
     if payload.get("prompt") != operator_queue.loop_prompt():
         return []
-    import repos  # noqa: PLC0415
     import tasklist_owed as owed  # noqa: PLC0415
     from yield_to_operator import WAIT_SECONDS  # noqa: PLC0415
 
@@ -130,7 +132,7 @@ def findings(payload: dict, now: float | None = None) -> list[str]:
     keys = {owed.entry_key(e) for e in entries if e.get("status") in owed.OPEN_STATUSES}
     # A key's last write is its newest open entry's, as `record_if_stale` reads it.
     written = {key: max(e["_mtime"] for e in owed.open_entries(entries, key))
-               for key in sorted(k for k in keys if k and not repos.cross_account(k[0]))}
+               for key in sorted(filter(None, keys))}
     if written:
         with ThreadPoolExecutor(PARALLEL_READS) as pool:
             found += filter(None, pool.map(
