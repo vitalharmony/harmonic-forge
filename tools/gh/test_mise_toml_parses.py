@@ -12,6 +12,7 @@ per-repo because each repo has its own `mise.toml`.
 """
 from __future__ import annotations
 
+import re
 import tomllib
 import unittest
 from pathlib import Path
@@ -73,6 +74,8 @@ class PrecheckWiringTests(unittest.TestCase):
         # repeat it. harmonic-forge#1950: the docs gate is also its own
         # `docs-check` task, the operator's direct run of the same command.
         check_path = "\n".join(self.tasks[t]["run"] for t in ("precheck", "check", "ci-check"))
+        # harmonic-forge#332: a failure message may name its command, which is not a second run of it.
+        check_path = re.sub(r'echo "\[PRECHECK\] FAILED:[^"]*"', "", check_path)
         for step in self.STEPS:
             self.assertEqual(check_path.count(step), 1, step)
             self.assertIn(step, run)

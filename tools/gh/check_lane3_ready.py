@@ -17,6 +17,7 @@ later run on a different machine or a resumed clone.
 """
 
 import argparse
+import hashlib  # noqa: F401  (re-exported: the tests reach it here)
 import json
 import os
 import re

@@ -83,6 +83,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lane"))
 # harmonic-forge#1736 AC3: the envelope validators live in one shared module,
 # read back here under their old names, so preclose's behavior is unchanged.
 from xf_envelope import (
+    claude_verify_trace as _claude_verify_trace,  # noqa: F401  (re-exported: the tests reach it here)
     digest as envelope_digest,
     normalized_issue as _normalized_issue,
     records as _envelope_records,
