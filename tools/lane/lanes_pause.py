@@ -42,7 +42,6 @@ SCOPE = re.compile(r"tmux-spawn-[0-9a-f-]+\.scope")
 #: No call may hold the lock for ever: a frozen program can leave a caller waiting.
 CALL_SECONDS = 20
 DIALOG_SECONDS = 10
-CLOSED = ("inactive", "failed")
 UNKNOWN = "unknown"
 ALL_PAUSED = "All lanes are paused."
 ALL_RUNNING = "All lanes are running."
@@ -92,19 +91,17 @@ def lane_scopes() -> tuple[set[str], bool]:
 
 
 def states(scopes: list[str]) -> dict[str, str]:
-    """{scope: running | frozen | closed}, or UNKNOWN: systemd did not say, or the
-    lane is halfway (`freezing`, `thawing`). Only this function reads systemd's words."""
+    """{scope: running | frozen}, or UNKNOWN: systemd did not say, or the lane is
+    halfway (`freezing`, `thawing`). systemd says `running` for a scope that is gone.
+    Only this function reads systemd's words."""
     found = dict.fromkeys(scopes, UNKNOWN)
     if not scopes:
         return found
-    _, out, _ = run(["systemctl", "--user", "show", "-p", "Id,ActiveState,FreezerState", *scopes])
+    _, out, _ = run(["systemctl", "--user", "show", "-p", "Id,FreezerState", *scopes])
     for block in out.split("\n\n"):
         fields = dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
-        if fields.get("Id") in found:
-            # A scope that is gone still reads FreezerState=running.
-            state = "closed" if fields.get("ActiveState") in CLOSED else fields.get("FreezerState")
-            if state in ("running", "frozen", "closed"):
-                found[fields["Id"]] = state
+        if fields.get("Id") in found and fields.get("FreezerState") in ("running", "frozen"):
+            found[fields["Id"]] = fields["FreezerState"]
     return found
 
 
@@ -116,7 +113,7 @@ def stopped_scopes() -> dict[str, str] | None:
     if code:
         return None
     names = [word for line in out.splitlines() for word in line.split()[:1] if SCOPE.fullmatch(word)]
-    return {name: state for name, state in states(names).items() if state not in ("running", "closed")}
+    return {name: state for name, state in states(names).items() if state != "running"}
 
 
 def answer() -> str:
@@ -191,7 +188,7 @@ def resume(keep: tuple[int, ...]) -> tuple[int, str]:
         run(["systemctl", "--user", "thaw", scope], keep=keep)
     after = states(sorted(record))
     try:
-        save_record({scope for scope in record if after[scope] not in ("running", "closed")})
+        save_record({scope for scope in record if after[scope] != "running"})
     except OSError:
         pass  # The old record stays. It names every lane still paused, and thawing a running one does nothing.
     now = answer()

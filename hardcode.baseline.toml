@@ -1943,7 +1943,7 @@ count = 1
 [[finding]]
 rule = "systemd"
 path = "tools/lane/lanes_pause.py"
-text = "_, out, _ = run([\"systemctl\", \"--user\", \"show\", \"-p\", \"Id,ActiveState,FreezerState\", *scopes])"
+text = "_, out, _ = run([\"systemctl\", \"--user\", \"show\", \"-p\", \"Id,FreezerState\", *scopes])"
 count = 1
 
 [[finding]]

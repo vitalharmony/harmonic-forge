@@ -1220,13 +1220,13 @@ path = "tools/lane/lanes_pause.py"
   exact = true
   examples = {match = [["status"]], not_match = [["status", "--desktop"], ["pause"]]}
   class = "read"
-  cite = ["tools/lane/lanes_pause.py:202", "tools/lane/lanes_pause.py:207-208"]
+  cite = ["tools/lane/lanes_pause.py:200", "tools/lane/lanes_pause.py:204-205"]
   [[tool.mode]]
   name = "pause, resume, --desktop"
   match = []
   class = "external-publish"
   gap = "no dry run; freezes or thaws the systemd scope of every tmux pane and writes the pause record; --desktop also sends the operator one phone notice"
-  cite = ["tools/lane/lanes_pause.py:177", "tools/lane/lanes_pause.py:191", "tools/lane/lanes_pause.py:157", "tools/lane/lanes_pause.py:225"]
+  cite = ["tools/lane/lanes_pause.py:174", "tools/lane/lanes_pause.py:188", "tools/lane/lanes_pause.py:154", "tools/lane/lanes_pause.py:222"]
   provenance = "operator-chat"
 
 [[tool]]
