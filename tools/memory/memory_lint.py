@@ -25,6 +25,9 @@ against a frozen fixture and the live store is reported on but never gated.
 
 The promotion checks (8 and 9) are learning's, in `memory_promotion.py`, and run
 here only while learning is on (harmonic-forge#2158).
+
+Check 10 warns about a long or stacked resume note and never gates: losing a note
+is worse than a long one (harmonic-forge#2159).
 """
 from __future__ import annotations
 
@@ -48,6 +51,8 @@ NON_MEMORY_FILES = frozenset({"MEMORY.md", "README.md"})
 #: budget rather than a style preference.
 MAX_INDEX_LINES = 200
 WARN_FRACTION = 0.80
+#: What R-0489 allows a resume note, in characters.
+MAX_RESUME_CHARS = 8000
 
 
 def memory_files(store: Path) -> list[Path]:
@@ -332,6 +337,32 @@ def check_index_cap(store: Path) -> tuple[list[str], list[str]]:
 
 
 # ---------------------------------------------------------------------------
+# Check 10 — the current resume notes (report-only, never exit 1)
+# ---------------------------------------------------------------------------
+
+_CURRENT_STATE_RE = re.compile(r"^## +current state", re.IGNORECASE | re.MULTILINE)
+
+
+def check_resume_notes(store: Path) -> list[str]:
+    """R-0489, for each note that a `MEMORY.md` line calls LATEST. A missing note is check 2's."""
+    warnings: list[str] = []
+    for line in _index_text(store).splitlines():
+        name = next((link for link in _memory_links(line) if "resume" in link), None)
+        if name is None or not re.search(r"\bLATEST\b", line):
+            continue
+        try:
+            text = (store / name).read_text(encoding="utf-8")
+        except (OSError, ValueError):
+            continue
+        if len(text) > MAX_RESUME_CHARS:
+            warnings.append(f"{name}: {len(text)} characters, over the {MAX_RESUME_CHARS} a resume note gets")
+        sections = len(_CURRENT_STATE_RE.findall(text))
+        if sections > 1:
+            warnings.append(f"{name}: {sections} current-state sections; keep one, rewritten at each save")
+    return warnings
+
+
+# ---------------------------------------------------------------------------
 # Check 7 — staleness (report-only, never exit 1)
 # ---------------------------------------------------------------------------
 
@@ -428,6 +459,7 @@ def run(store: Path, gate: bool, today: date | None = None) -> int:
         ("Check 6 — index load cap (warning)", cap_warnings),
         ("Check 4 — issue references (report-only)", issue_refs),
         ("Check 7 — staleness (report-only)", check_staleness(store)),
+        ("Check 10 — resume notes (report-only)", check_resume_notes(store)),
     ]
     if _learning_on():
         import memory_promotion  # learning's side, loaded only when it is on

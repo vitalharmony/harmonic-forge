@@ -403,6 +403,51 @@ class IndexCap(unittest.TestCase):
             self.assertTrue(any("lines" in w for w in warnings), warnings)
 
 
+class ResumeNotes(unittest.TestCase):
+    """harmonic-forge#2159: the note a `MEMORY.md` line calls LATEST is short and has one state."""
+
+    HEAD = "---\nname: %s\ndescription: d\nmetadata:\n  type: project\n---\n\n## Current state\n"
+    LATEST = "- [Note](%s) — LATEST for this lane\n"
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.store = Path(tmp.name) / "s"
+        shutil.copytree(CLEAN, self.store)
+
+    def plant(self, name: str, *, length: int = 0, more: str = "", line: str = LATEST) -> str:
+        """A note of exactly `length` characters when given, in multi-byte text, linked from the index."""
+        text = self.HEAD % name.removesuffix(".md") + more
+        (self.store / name).write_text(text + "é" * max(0, length - len(text)), encoding="utf-8")
+        index = self.store / "MEMORY.md"
+        index.write_text(index.read_text(encoding="utf-8") + line % name, encoding="utf-8")
+        return name
+
+    def test_a_long_note_and_a_stacked_note_each_warn(self) -> None:
+        self.plant("project_resume_long.md", length=8001)
+        self.plant("project_resume_two.md", more="\n## CURRENT STATE, older\n")
+        warnings = lint.check_resume_notes(self.store)
+        self.assertEqual(len(warnings), 2, warnings)
+        self.assertIn("project_resume_long.md: 8001 characters", warnings[0])
+        self.assertIn("project_resume_two.md: 2 current-state sections", warnings[1])
+
+    def test_a_note_at_the_limit_does_not_warn(self) -> None:
+        self.plant("project_resume_good.md", length=8000)
+        self.assertEqual(lint.check_resume_notes(self.store), [])
+
+    def test_a_note_not_called_latest_is_not_checked(self) -> None:
+        self.plant("project_resume_old.md", length=9000, line="- [Note](%s) — superseded\n")
+        self.assertEqual(lint.check_resume_notes(self.store), [])
+
+    def test_the_warning_never_changes_the_exit_code(self) -> None:
+        self.plant("project_resume_long.md", length=9000)
+        for args in ((), ("--gate",)):
+            with self.subTest(args=args):
+                done = _run("--store", str(self.store), *args)
+                self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+                self.assertIn("project_resume_long.md: 9000 characters", done.stdout)
+
+
 class ExitContract(unittest.TestCase):
     """TC8, plus the half of the contract the handoff states but does not test."""
 
@@ -895,15 +940,15 @@ class LearningOff(unittest.TestCase):
     def test_only_checks_8_and_9_follow_the_switch(self) -> None:
         for store in (CLEAN, AGING):
             on = self._checks(self._report(store, "operator")[1])
-            self.assertEqual(sorted(k[:7] for k in on),
-                             ["Check 1", "Check 2", "Check 3", "Check 4", "Check 4", "Check 5",
+            self.assertEqual(sorted(k.split(" — ")[0] for k in on),
+                             ["Check 1", "Check 10", "Check 2", "Check 3", "Check 4", "Check 4", "Check 5",
                               "Check 6", "Check 6", "Check 7", "Check 8", "Check 9"])
             for value in ("learning", "belt", "none"):
                 with self.subTest(store=store.name, value=value):
                     code, lines = self._report(store, value)
                     learning = value == "learning"
                     self.assertEqual(self._checks(lines), on if learning else
-                                     {k: v for k, v in on.items() if k[:7] not in ("Check 8", "Check 9")})
+                                     {k: v for k, v in on.items() if k.split(" — ")[0] not in ("Check 8", "Check 9")})
                     self.assertEqual(any("Checks 8 and 9 (promotion) are off" in x for x in lines), not learning)
                     self.assertEqual(code, 1 if learning and store == AGING else 0)
 

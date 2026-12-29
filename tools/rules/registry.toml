@@ -2913,6 +2913,14 @@ hooks = [
 ]
 
 [[rule]]
+id = "R-0489"
+file = "rules/lane-tooling-reference.md"
+anchor = "resume"
+statement = "A resume note holds one `## Current state` section, rewritten in full at each save and never appended to, in about 8,000 characters at most; it keeps \"Waiting on Marc\", carried forward and checked live, and dropped history worth keeping goes to a separate file marked superseded (harmonic-forge#2159)."
+text_sha = "d559a1d98a91dbf9"
+hooks = []
+
+[[rule]]
 id = "R-0425"
 file = "rules/universal-agent.md"
 anchor = "verification-gate"
