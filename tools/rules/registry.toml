@@ -2792,8 +2792,8 @@ hooks = []
 id = "R-0407"
 file = "3-lane-protocol.md"
 anchor = "header"
-statement = "Every lane session reads this file in full, and `universal-lane1/claude/agent.md`, before its first protocol action. A protocol question is never answered from a pointer or from memory."
-text_sha = "43674eefa8f761b3"
+statement = "Before its first protocol action a lane session reads, in full, every lane: `3-lane-protocol.md`, `rules/universal-agent.md`, `rules/universal-claude.md`; Lane 1 also: `rules/universal-lane1.md`; Lane 3 also: `rules/testing-gate.md`; a session inside the platform repo also: `docs/agent-foundation.md`. `CORPUS` in `tools/hooks/compaction_marker.py` is the list. A protocol question is never answered from memory."
+text_sha = "5ba9b09042491e93"
 hooks = []
 
 [[rule]]

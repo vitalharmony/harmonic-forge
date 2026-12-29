@@ -107,15 +107,15 @@ class CorpusFile:
 #:
 #: Nothing else in this module may list corpus paths. `corpus_for()` derives the
 #: injection from this and the module docstring points here rather than
-#: repeating it -- that duplication is what harmonic-forge#464 removed.
+#: repeating it -- that duplication is what harmonic-forge#464 removed. R-0407
+#: states the same list for a reader, and a test holds the two together.
 #:
 #: Line counts are deliberately not recorded: they were a third hand-maintained
 #: fact in the old docstring block and would go stale the same way.
 CORPUS: tuple[CorpusFile, ...] = (
     CorpusFile("3-lane-protocol.md", Routing.ALWAYS),
     CorpusFile("rules/universal-agent.md", Routing.ALWAYS),
-    # Every lane, unconditionally. Lane 2 and Lane 3 accept either Claude Code
-    # or Codex (`rules/universal-lane1.md` § Current lane assignment), so this
+    # Every lane, unconditionally. A lane may be Claude Code or Codex, so this
     # is a deliberate choice rather than an oversight: `universal-lane1.md`
     # defers to this file for tool-use safeguards, the memory system and the
     # concrete advisory-invocation mechanism, and the cost of naming one
