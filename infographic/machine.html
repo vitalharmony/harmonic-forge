@@ -1,0 +1,385 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Harmonic Forge</title>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700;800&amp;family=Manrope:wght@400;600;800&amp;family=JetBrains+Mono:wght@500;700&amp;display=swap">
+<style>
+body{margin:0;background:#EEF0FA}
+@keyframes goldflow{to{stroke-dashoffset:-148}}
+.gold-spark{animation:goldflow 3s linear infinite}
+a{color:#23264F}a:hover{color:#4B4FD1}
+</style>
+</helmet>
+<div style="position: relative; width: 3600px; height: 3000px; background: #EEF0FA; color: #23264F; font-family: 'Manrope', 'Helvetica Neue', sans-serif; font-size: 16px; line-height: 1.4; overflow: hidden">
+
+<sc-if value="{{showGolden}}" hint-placeholder-val="{{ true }}">
+<svg width="3600" height="3000" viewBox="0 0 3600 3000" style="position: absolute; left: 0px; top: 0px; width: 3600px; height: 3000px; pointer-events: none">
+<defs><filter id="gold-glow" x="-5%" y="-20%" width="110%" height="140%"><feGaussianBlur stdDeviation="16"/></filter></defs>
+<path d="M 330 640 L 3470 640 L 3470 1400 L 720 1400" fill="none" stroke="#FFC21A" stroke-width="70" stroke-opacity="0.45" stroke-linecap="round" stroke-linejoin="round" filter="url(#gold-glow)"/>
+<path d="M 330 640 L 3470 640 L 3470 1400 L 720 1400" fill="none" stroke="#FFD34D" stroke-width="18" stroke-opacity="0.55" stroke-linecap="round" stroke-linejoin="round"/>
+<path class="gold-spark" d="M 330 640 L 3470 640 L 3470 1400 L 720 1400" fill="none" stroke="#FFF6CF" stroke-width="9" stroke-dasharray="4 70" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
+</sc-if>
+
+<svg width="3600" height="3000" viewBox="0 0 3600 3000" style="position: absolute; left: 0px; top: 0px; width: 3600px; height: 3000px">
+<defs>
+<marker id="m-flow" orient="auto" markerWidth="4" markerHeight="4" refX="2" refY="2"><path d="M0 0 L4 2 L0 4 Z" fill="#23264F"/></marker>
+<marker id="m-fail" orient="auto" markerWidth="4" markerHeight="4" refX="2" refY="2"><path d="M0 0 L4 2 L0 4 Z" fill="#D2402A"/></marker>
+<marker id="m-learn" orient="auto" markerWidth="4" markerHeight="4" refX="2" refY="2"><path d="M0 0 L4 2 L0 4 Z" fill="#8A57D1"/></marker>
+<marker id="m-te" orient="auto" markerWidth="4" markerHeight="4" refX="2" refY="2"><path d="M0 0 L4 2 L0 4 Z" fill="#D2577C"/></marker>
+</defs>
+<g stroke="#DDE0F3" stroke-width="2"><path d="M 0 900 L 1800 0 M 0 1800 L 3600 0 M 0 2700 L 3600 900 M 900 3000 L 3600 1650 M 0 0 L 3600 1800 M 0 900 L 3600 2700 M 0 1800 L 2400 3000 M 1200 0 L 3600 1200"/></g>
+
+<g fill="none" stroke-linecap="round" stroke-linejoin="round">
+<path d="M 450 2100 L 92 2100 L 92 450 L 1560 450 L 1560 344" stroke="#8A57D1" stroke-width="8" stroke-dasharray="16 12" marker-end="url(#m-learn)"/>
+<path d="M 520 1400 L 300 1400 L 300 1960 L 600 1960 L 600 2015" stroke="#8A57D1" stroke-width="8" stroke-dasharray="16 12" marker-end="url(#m-learn)"/>
+<path d="M 1100 640 L 1100 2100 L 1290 2100" stroke="#D2577C" stroke-width="8" stroke-dasharray="16 12" marker-end="url(#m-te)"/>
+<path d="M 1600 2100 L 1990 2100" stroke="#D2577C" stroke-width="8" marker-end="url(#m-te)"/>
+<path d="M 2300 2100 L 2690 2100" stroke="#D2577C" stroke-width="8" marker-end="url(#m-te)"/>
+<path d="M 2850 2025 L 2850 1960 L 2620 1960 L 2620 1412" stroke="#D2577C" stroke-width="8" marker-end="url(#m-te)"/>
+<path d="M 3000 1325 L 3000 1250 L 2845 1250 L 2845 700 L 2722 700" stroke="#D2402A" stroke-width="8" stroke-dasharray="16 12" marker-end="url(#m-fail)"/>
+<path d="M 480 640 L 698 640" stroke="#23264F" stroke-width="8" marker-end="url(#m-flow)"/>
+<path d="M 1010 640 L 1238 640" stroke="#23264F" stroke-width="8" marker-end="url(#m-flow)"/>
+<path d="M 1550 640 L 1828 640" stroke="#23264F" stroke-width="8" marker-end="url(#m-flow)"/>
+<path d="M 2140 640 L 2398 640" stroke="#23264F" stroke-width="8" marker-end="url(#m-flow)"/>
+<path d="M 2710 640 L 2968 640" stroke="#23264F" stroke-width="8" marker-end="url(#m-flow)"/>
+<path d="M 3280 640 L 3470 640 L 3470 1400 L 3162 1400" stroke="#23264F" stroke-width="8" marker-end="url(#m-flow)"/>
+<path d="M 2850 1400 L 2412 1400" stroke="#23264F" stroke-width="8" marker-end="url(#m-flow)"/>
+<path d="M 2100 1400 L 1662 1400" stroke="#23264F" stroke-width="8" marker-end="url(#m-flow)"/>
+<path d="M 1350 1400 L 932 1400" stroke="#23264F" stroke-width="8" marker-end="url(#m-flow)"/>
+<path d="M 1460 600 L 1636 490" stroke="#8C90B5" stroke-width="4" stroke-dasharray="6 8"/>
+</g>
+<circle cx="1100" cy="640" r="16" fill="#FFFFFF" stroke="#D2577C" stroke-width="6"/>
+
+<g stroke="#23264F" stroke-width="3" stroke-linejoin="round">
+<polygon points="180,640 330,715 330,771 180,696" fill="#6E66B3"/><polygon points="480,640 330,715 330,771 480,696" fill="#554D96"/><polygon points="330,565 480,640 330,715 180,640" fill="#A9A3D6"/>
+<polygon points="710,640 860,715 860,771 710,696" fill="#9396AE"/><polygon points="1010,640 860,715 860,771 1010,696" fill="#777A93"/><polygon points="860,565 1010,640 860,715 710,640" fill="#C9CCDD"/>
+<polygon points="1250,640 1400,715 1400,771 1250,696" fill="#4B4FD1"/><polygon points="1550,640 1400,715 1400,771 1550,696" fill="#363AA8"/><polygon points="1400,565 1550,640 1400,715 1250,640" fill="#7E82F0"/>
+<polygon points="1630,470 1700,505 1700,535 1630,500" fill="#D9DBEB"/><polygon points="1770,470 1700,505 1700,535 1770,500" fill="#BFC2D9"/><polygon points="1700,435 1770,470 1700,505 1630,470" fill="#FFFFFF"/>
+<polygon points="1840,640 1990,715 1990,771 1840,696" fill="#1FA39A"/><polygon points="2140,640 1990,715 1990,771 2140,696" fill="#15786F"/><polygon points="1990,565 2140,640 1990,715 1840,640" fill="#5CC9BF"/>
+<polygon points="2410,640 2560,715 2560,771 2410,696" fill="#6D71DE"/><polygon points="2710,640 2560,715 2560,771 2710,696" fill="#5256BE"/><polygon points="2560,565 2710,640 2560,715 2410,640" fill="#A6A9F5"/>
+<polygon points="2980,640 3130,715 3130,771 2980,696" fill="#F5C04F"/><polygon points="3280,640 3130,715 3130,771 3280,696" fill="#D19B2A"/><polygon points="3130,565 3280,640 3130,715 2980,640" fill="#FFE3A3"/>
+<polygon points="2850,1400 3000,1475 3000,1531 2850,1456" fill="#F2A93B"/><polygon points="3150,1400 3000,1475 3000,1531 3150,1456" fill="#C9831F"/><polygon points="3000,1325 3150,1400 3000,1475 2850,1400" fill="#FFD27A"/>
+<polygon points="2100,1400 2250,1475 2250,1531 2100,1456" fill="#3FAE73"/><polygon points="2400,1400 2250,1475 2250,1531 2400,1456" fill="#2C8A59"/><polygon points="2250,1325 2400,1400 2250,1475 2100,1400" fill="#8EDBB0"/>
+<polygon points="1350,1400 1500,1475 1500,1531 1350,1456" fill="#4AA3D6"/><polygon points="1650,1400 1500,1475 1500,1531 1650,1456" fill="#2F82B3"/><polygon points="1500,1325 1650,1400 1500,1475 1350,1400" fill="#9BD3F2"/>
+<polygon points="720,1110 548,1398 892,1398" fill="#FFE7A3" fill-opacity="0.5" stroke="none"/>
+<polygon points="520,1400 720,1500 720,1570 520,1470" fill="#F2B632"/><polygon points="920,1400 720,1500 720,1570 920,1470" fill="#C98A12"/><polygon points="720,1300 920,1400 720,1500 520,1400" fill="#FFE7A3"/>
+<polygon points="450,2100 600,2175 600,2231 450,2156" fill="#9A6BDB"/><polygon points="750,2100 600,2175 600,2231 750,2156" fill="#7A4CB8"/><polygon points="600,2025 750,2100 600,2175 450,2100" fill="#C8A7F0"/>
+<polygon points="3190,2080 3300,2135 3300,2175 3190,2120" fill="#7F8DAA"/><polygon points="3410,2080 3300,2135 3300,2175 3410,2120" fill="#63708C"/><polygon points="3300,2025 3410,2080 3300,2135 3190,2080" fill="#B8C4D9"/>
+<polygon points="1300,2100 1450,2175 1450,2231 1300,2156" fill="#E06A8C"/><polygon points="1600,2100 1450,2175 1450,2231 1600,2156" fill="#BF4A6E"/><polygon points="1450,2025 1600,2100 1450,2175 1300,2100" fill="#F7B3C6"/>
+<polygon points="2000,2100 2150,2175 2150,2231 2000,2156" fill="#E06A8C"/><polygon points="2300,2100 2150,2175 2150,2231 2300,2156" fill="#BF4A6E"/><polygon points="2150,2025 2300,2100 2150,2175 2000,2100" fill="#F7B3C6"/>
+<polygon points="2700,2100 2850,2175 2850,2231 2700,2156" fill="#E06A8C"/><polygon points="3000,2100 2850,2175 2850,2231 3000,2156" fill="#BF4A6E"/><polygon points="2850,2025 3000,2100 2850,2175 2700,2100" fill="#F7B3C6"/>
+</g>
+
+<g stroke="#23264F" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round">
+<polygon points="247,604.5 357,659.5 357,681.5 247,626.5" fill="#A4764A"/><polygon points="413,631.5 357,659.5 357,681.5 413,653.5" fill="#8A5F38"/><polygon points="303,576.5 413,631.5 357,659.5 247,604.5" fill="#C99A6B"/>
+<path d="M 292 610 L 292 600 M 352 615 L 352 605" stroke-width="4"/>
+<polygon points="268,596 318,621 318,575 268,550" fill="#23264F"/>
+<polygon points="272,592 286,599 286,569 272,562" fill="#7E82F0" stroke="none"/><polygon points="286,599 300,606 300,576 286,569" fill="#5CC9BF" stroke="none"/><polygon points="300,606 314,613 314,583 300,576" fill="#FFD27A" stroke="none"/>
+<polygon points="328,601 378,626 378,580 328,555" fill="#23264F"/>
+<polygon points="332,597 374,618 374,588 332,567" fill="#C8A7F0" stroke="none"/>
+<path d="M 337 577 L 368 592 M 337 585 L 362 597 M 337 593 L 356 602" stroke="#FFFFFF" stroke-width="2"/>
+<path d="M 318 708 Q 340 678 362 708 Z" fill="#4B4FD1"/><circle cx="340" cy="676" r="12" fill="#5A3E2B"/>
+<polygon points="780,560 860,600 860,637 836,625" fill="#B9BCD1"/><polygon points="860,600 940,560 884,625 860,637" fill="#9396AE"/>
+<polygon points="860,520 940,560 860,600 780,560" fill="#6B6E88"/>
+<polygon points="860,528 924,560 860,592 796,560" fill="#4E5170" stroke="none"/>
+<polygon points="818,548 844,561 844,531 818,518" fill="#FFFFFF"/><text x="831" y="545" text-anchor="middle" font-family="Sora, sans-serif" font-size="15" font-weight="800" fill="#23264F" stroke="none">H</text>
+<polygon points="862,532 888,545 888,515 862,502" fill="#FFFFFF"/><text x="875" y="529" text-anchor="middle" font-family="Sora, sans-serif" font-size="15" font-weight="800" fill="#23264F" stroke="none">F</text>
+<polygon points="900,512 926,525 926,495 900,482" fill="#FFFFFF"/><text x="913" y="509" text-anchor="middle" font-family="Sora, sans-serif" font-size="15" font-weight="800" fill="#23264F" stroke="none">K</text>
+<polygon points="836,494 862,507 862,477 836,464" fill="#FFFFFF"/><text x="849" y="491" text-anchor="middle" font-family="Sora, sans-serif" font-size="15" font-weight="800" fill="#23264F" stroke="none">I</text>
+<path d="M 860 640 L 860 660" stroke-width="5"/>
+<path d="M 1345 607 L 1350 642 M 1425 647 L 1428 676" stroke-width="5"/>
+<polygon points="1330,600 1440,655 1475,610 1365,555" fill="#2F5FD0"/>
+<path d="M 1357.5 613.8 L 1392.5 568.8 M 1385 627.5 L 1420 582.5 M 1412.5 641.3 L 1447.5 596.3 M 1341.6 585.2 L 1451.6 640.2 M 1353.1 570.3 L 1463.1 625.3" stroke="#9FC0FF" stroke-width="1.5"/>
+<path d="M 1372 596 L 1398 609 L 1408 596 L 1382 583 Z M 1398 609 L 1404 620" stroke="#FFFFFF" stroke-width="2.5" fill="none"/>
+<polygon points="1410,622 1440,637 1425,606" fill="#FFE38A"/>
+<path d="M 1436 598 L 1462 585" stroke="#F2A93B" stroke-width="7"/><path d="M 1462 585 L 1470 581" stroke="#23264F" stroke-width="4"/>
+<polygon points="1431,640 1471,660 1471,672 1431,652" fill="#E3E5FF"/><polygon points="1499,646 1471,660 1471,672 1499,658" fill="#C9CCF5"/><polygon points="1459,626 1499,646 1471,660 1431,640" fill="#FFFFFF"/>
+<path d="M 1445 641 L 1475 656 M 1452 637 L 1480 651" stroke="#4B4FD1" stroke-width="2"/>
+<polygon points="1652,430 1700,454 1700,494 1652,470" fill="#E3E5F2"/><polygon points="1748,430 1700,454 1700,494 1748,470" fill="#C9CCE2"/>
+<polygon points="1652,430 1700,454 1700,378" fill="#4B4FD1"/><polygon points="1700,454 1748,430 1700,378" fill="#363AA8"/>
+<g transform="matrix(1 -0.5 0 1 1724 463)"><ellipse cx="0" cy="0" rx="12" ry="8" fill="#FFFFFF"/><circle cx="0" cy="0" r="4.5" fill="#23264F" stroke="none"/></g>
+<ellipse cx="1965" cy="640" rx="46" ry="23" fill="#0F5C55"/>
+<ellipse cx="1965" cy="630" rx="46" ry="23" fill="none" stroke="#0F5C55" stroke-width="12" stroke-dasharray="10 8"/>
+<ellipse cx="1965" cy="630" rx="40" ry="20" fill="#E9FBF8"/><ellipse cx="1965" cy="630" rx="12" ry="6" fill="#1FA39A"/>
+<ellipse cx="1915" cy="668" rx="20" ry="10" fill="none" stroke="#15786F" stroke-width="8" stroke-dasharray="6 5"/><ellipse cx="1915" cy="666" rx="16" ry="8" fill="#BFF0EA"/>
+<ellipse cx="2058" cy="655" rx="18" ry="9" fill="#23264F"/>
+<path d="M 2058 650 L 2072 600 L 2030 578" fill="none" stroke="#23264F" stroke-width="13"/><path d="M 2058 650 L 2072 600 L 2030 578" fill="none" stroke="#F08A3C" stroke-width="7"/>
+<circle cx="2072" cy="600" r="8" fill="#FFFFFF"/><path d="M 2030 578 L 2016 572 M 2030 578 L 2022 590" stroke-width="5"/>
+<polygon points="2500,640 2560,670 2560,600 2500,570" fill="#FFFFFF"/>
+<path d="M 2508 580 L 2552 602" stroke="#5256BE" stroke-width="6"/>
+<path d="M 2508 594 L 2540 610 M 2508 606 L 2548 626 M 2508 618 L 2536 632 M 2508 630 L 2546 649" stroke-width="4" stroke="#3FAE73"/>
+<path d="M 2508 612 L 2530 623" stroke-width="4" stroke="#D2402A"/>
+<circle cx="2602" cy="642" r="22" fill="#E8F3FF" fill-opacity="0.9" stroke-width="6"/><path d="M 2618 658 L 2640 678" stroke-width="9"/>
+<circle cx="2588" cy="590" r="15" fill="#3FAE73"/><path d="M 2581 590 L 2586 596 L 2596 584" stroke="#FFFFFF" stroke-width="3.5" fill="none"/>
+<polygon points="3060,640 3110,665 3140,650 3090,625" fill="#FFFFFF"/><path d="M 3078 641 L 3108 656 M 3088 637 L 3116 651" stroke="#9A6212" stroke-width="2"/>
+<polygon points="3088,662 3138,687 3168,672 3118,647" fill="#FFF4D6"/><path d="M 3106 663 L 3136 678 M 3116 659 L 3144 673" stroke="#9A6212" stroke-width="2"/>
+<polygon points="3130,608 3170,628 3170,640 3130,620" fill="#B8331F"/><polygon points="3210,608 3170,628 3170,640 3210,620" fill="#8E2A18"/><polygon points="3170,588 3210,608 3170,628 3130,608" fill="#D2402A"/>
+<rect x="3163" y="572" width="14" height="36" fill="#8A5A1A"/><ellipse cx="3170" cy="570" rx="15" ry="8" fill="#A9702A"/>
+<polygon points="2962,1381 3038,1419 3038,1339 2962,1301" fill="#FFD27A" fill-opacity="0.45" stroke="none"/>
+<polygon points="2926,1285 2950,1297 2950,1387 2926,1375" fill="#C9831F"/><polygon points="2974,1285 2950,1297 2950,1387 2974,1375" fill="#9C6414"/><polygon points="2950,1273 2974,1285 2950,1297 2926,1285" fill="#FFE3A3"/>
+<polygon points="3026,1335 3050,1347 3050,1437 3026,1425" fill="#C9831F"/><polygon points="3074,1335 3050,1347 3050,1437 3074,1425" fill="#9C6414"/><polygon points="3050,1323 3074,1335 3050,1347 3026,1335" fill="#FFE3A3"/>
+<polygon points="2928,1270 3052,1332 3052,1346 2928,1284" fill="#F2A93B"/><polygon points="3072,1322 3052,1332 3052,1346 3072,1336" fill="#C9831F"/><polygon points="2948,1260 3072,1322 3052,1332 2928,1270" fill="#FFE3A3"/>
+<g transform="translate(3000 1240) scale(0.55) translate(-590 -62)"><path d="M 590 62 L 626 75 L 623 112 Q 613 140 590 152 Q 567 140 557 112 L 554 75 Z" fill="#FFFFFF" stroke-width="6"/><path d="M 573 106 L 586 119 L 609 92" fill="none" stroke="#1E8A5A" stroke-width="10"/></g>
+<path d="M 2930 1422 L 2930 1444" stroke-width="5"/>
+<rect x="2916" y="1350" width="28" height="74" rx="8" fill="#23264F"/>
+<circle cx="2930" cy="1366" r="8" fill="#7FD1FF" stroke="none"/><circle cx="2930" cy="1387" r="8" fill="#FFD27A" stroke="none"/><circle cx="2930" cy="1408" r="8" fill="#FF8A7A" stroke="none"/>
+<text x="2930" y="1370" text-anchor="middle" font-family="Sora, sans-serif" font-size="10" font-weight="800" fill="#23264F" stroke="none">R</text><text x="2930" y="1391" text-anchor="middle" font-family="Sora, sans-serif" font-size="10" font-weight="800" fill="#23264F" stroke="none">W</text><text x="2930" y="1412" text-anchor="middle" font-family="Sora, sans-serif" font-size="10" font-weight="800" fill="#23264F" stroke="none">P</text>
+<polygon points="2150,1330 2250,1380 2250,1450 2150,1400" fill="#3FAE73"/><polygon points="2350,1330 2250,1380 2250,1450 2350,1400" fill="#2C8A59"/><polygon points="2250,1280 2350,1330 2250,1380 2150,1330" fill="#CFEFDC"/>
+<g transform="matrix(1 -0.5 0 1 2300 1395)"><circle cx="0" cy="0" r="27" fill="#E9F7EF" stroke-width="4"/><circle cx="0" cy="0" r="7" fill="#2C8A59"/><path d="M 0 -18 V 18 M -18 0 H 18" stroke-width="3"/></g>
+<g transform="matrix(1 0.5 -1 0.5 2250 1330)"><path d="M -18 -18 L -18 18 M -18 -6 Q -18 0 18 0" fill="none" stroke="#1E7A4C" stroke-width="5"/><circle cx="-18" cy="-18" r="6" fill="#FFFFFF"/><circle cx="-18" cy="18" r="6" fill="#FFFFFF"/><circle cx="18" cy="0" r="6" fill="#FFFFFF"/></g>
+<polygon points="1418,1302 1474,1330 1474,1426 1418,1398" fill="#2B3150"/><polygon points="1522,1306 1474,1330 1474,1426 1522,1402" fill="#1C2038"/><polygon points="1466,1278 1522,1306 1474,1330 1418,1302" fill="#4A5277"/>
+<path d="M 1424 1321 L 1468 1343 M 1424 1341 L 1468 1363 M 1424 1361 L 1468 1383 M 1424 1381 L 1468 1403" stroke="#3A4166" stroke-width="8"/>
+<g fill="#5CE0A0" stroke="none"><circle cx="1460" cy="1339" r="2.8"/><circle cx="1460" cy="1359" r="2.8"/><circle cx="1460" cy="1379" r="2.8"/><circle cx="1460" cy="1399" r="2.8"/></g>
+<polygon points="1528,1404 1578,1429 1578,1385 1528,1360" fill="#23264F"/>
+<polyline points="1534,1393 1546,1391 1556,1402 1568,1394 1574,1401" fill="none" stroke="#5CE0A0" stroke-width="3"/>
+<g transform="translate(-150 700)">
+<polygon points="676,1357 756,1397 756,1447 676,1407" fill="#9A6BDB"/><polygon points="824,1363 756,1397 756,1447 824,1413" fill="#7A4CB8"/><polygon points="744,1323 824,1363 756,1397 676,1357" fill="#E3D2FA"/>
+<polygon points="730,1352 770,1372 770,1350 730,1330" fill="#5E3A99"/>
+<polygon points="712,1316 734,1327 734,1301 712,1290" fill="#FFFFFF"/><text x="723" y="1316" text-anchor="middle" font-family="Sora, sans-serif" font-size="16" font-weight="800" fill="#D2402A" stroke="none">!</text>
+<g transform="matrix(1 -0.5 0 1 795 1398)"><circle cx="0" cy="0" r="15" fill="#E3D2FA" stroke="#5E3A99" stroke-width="7" stroke-dasharray="5 4"/></g>
+<polygon points="654,1426 698,1448 698,1458 654,1436" fill="#6B3FB0"/><polygon points="726,1434 698,1448 698,1458 726,1444" fill="#FFFFFF"/><polygon points="682,1412 726,1434 698,1448 654,1426" fill="#8A57D1"/>
+<circle cx="760" cy="1290" r="15" fill="#FFE38A"/><path d="M 754 1306 L 766 1306 M 755 1312 L 765 1312" stroke-width="3"/><path d="M 740 1272 L 734 1266 M 780 1272 L 786 1266 M 760 1266 L 760 1258" stroke="#F2A93B" stroke-width="3"/>
+</g>
+<g transform="translate(3300 2080) scale(0.75) translate(-600 -2100)">
+<polygon points="522,2054 550,2068 550,2094 522,2080" fill="#E3E7F2"/><polygon points="578,2054 550,2068 550,2094 578,2080" fill="#C5CCDD"/><polygon points="550,2040 578,2054 550,2068 522,2054" fill="#FFFFFF"/>
+<polygon points="528,2034 550,2045 550,2065 528,2054" fill="#E3E7F2"/><polygon points="572,2034 550,2045 550,2065 572,2054" fill="#C5CCDD"/><polygon points="550,2023 572,2034 550,2045 528,2034" fill="#FFFFFF"/>
+<polygon points="553,2047 569,2039 569,2047 553,2055" fill="#D97757" stroke="none"/><path d="M 550 2023 L 550 2012" stroke-width="3"/><circle cx="550" cy="2009" r="4" fill="#D97757"/>
+<polygon points="572,2079 600,2093 600,2119 572,2105" fill="#E3E7F2"/><polygon points="628,2079 600,2093 600,2119 628,2105" fill="#C5CCDD"/><polygon points="600,2065 628,2079 600,2093 572,2079" fill="#FFFFFF"/>
+<polygon points="578,2059 600,2070 600,2090 578,2079" fill="#E3E7F2"/><polygon points="622,2059 600,2070 600,2090 622,2079" fill="#C5CCDD"/><polygon points="600,2048 622,2059 600,2070 578,2059" fill="#FFFFFF"/>
+<polygon points="603,2072 619,2064 619,2072 603,2080" fill="#3A3A3A" stroke="none"/><path d="M 600 2048 L 600 2037" stroke-width="3"/><circle cx="600" cy="2034" r="4" fill="#3A3A3A"/>
+<polygon points="622,2104 650,2118 650,2144 622,2130" fill="#E3E7F2"/><polygon points="678,2104 650,2118 650,2144 678,2130" fill="#C5CCDD"/><polygon points="650,2090 678,2104 650,2118 622,2104" fill="#FFFFFF"/>
+<polygon points="628,2084 650,2095 650,2115 628,2104" fill="#E3E7F2"/><polygon points="672,2084 650,2095 650,2115 672,2104" fill="#C5CCDD"/><polygon points="650,2073 672,2084 650,2095 628,2084" fill="#FFFFFF"/>
+<polygon points="653,2097 669,2089 669,2097 653,2105" fill="#4C8BF5" stroke="none"/><path d="M 650 2073 L 650 2062" stroke-width="3"/><circle cx="650" cy="2059" r="4" fill="#4C8BF5"/>
+<text x="536" y="2084" text-anchor="middle" font-family="Sora, sans-serif" font-size="12" font-weight="800" fill="#23264F" stroke="none">C</text><text x="586" y="2109" text-anchor="middle" font-family="Sora, sans-serif" font-size="12" font-weight="800" fill="#23264F" stroke="none">X</text><text x="636" y="2134" text-anchor="middle" font-family="Sora, sans-serif" font-size="12" font-weight="800" fill="#23264F" stroke="none">G</text>
+</g>
+<g transform="matrix(1 0.5 0 1 630 1335)">
+<rect x="0" y="-160" width="180" height="160" rx="6" fill="#FFFFFF" stroke-width="3"/>
+<rect x="0" y="-160" width="180" height="24" rx="6" fill="#23264F"/>
+<circle cx="12" cy="-148" r="3.5" fill="#FF8A7A" stroke="none"/><circle cx="23" cy="-148" r="3.5" fill="#FFD27A" stroke="none"/><circle cx="34" cy="-148" r="3.5" fill="#5CE0A0" stroke="none"/>
+<text x="110" y="-143" text-anchor="middle" font-family="Sora, sans-serif" font-size="13" font-weight="800" fill="#FFFFFF" stroke="none">CymaGraph</text>
+<path d="M 40 -105 L 92 -118 L 142 -96 L 120 -52 L 64 -62 L 40 -105 M 92 -118 L 120 -52 M 64 -62 L 30 -28 M 120 -52 L 156 -34 M 142 -96 L 156 -34" fill="none" stroke="#9AA0C8" stroke-width="2.5"/>
+<circle cx="92" cy="-118" r="12" fill="#4B4FD1" stroke-width="2"/>
+<circle cx="40" cy="-105" r="9" fill="#F2A93B" stroke-width="2"/>
+<circle cx="142" cy="-96" r="9" fill="#3FAE73" stroke-width="2"/>
+<circle cx="120" cy="-52" r="11" fill="#8A57D1" stroke-width="2"/>
+<circle cx="64" cy="-62" r="8" fill="#5CC9BF" stroke-width="2"/>
+<circle cx="30" cy="-28" r="7" fill="#F2A93B" stroke-width="2"/>
+<circle cx="156" cy="-34" r="7" fill="#4B4FD1" stroke-width="2"/>
+</g>
+<path d="M 650 1345 L 650 1365 M 790 1415 L 790 1435" stroke-width="6"/>
+<polygon points="1376,2063 1456,2103 1456,2137 1376,2097" fill="#5B6B8C"/><polygon points="1504,2079 1456,2103 1456,2137 1504,2113" fill="#46536F"/><polygon points="1424,2039 1504,2079 1456,2103 1376,2063" fill="#8796B5"/>
+<path d="M 1380 2075 L 1456 2113 L 1500 2091" stroke="#2E3850" stroke-width="2" fill="none"/>
+<path d="M 1418 2060 C 1418 2036, 1462 2058, 1462 2082" fill="none" stroke-width="6"/>
+<g transform="translate(1528 2118) rotate(-62) scale(0.8)"><rect x="-6" y="0" width="12" height="52" rx="6" fill="#B7BCC9"/><path d="M -16 -4 a 16 16 0 1 1 32 0 l -8 4 h -16 z" fill="#B7BCC9"/></g>
+<path d="M 2082 2104 Q 2090 2084 2098 2104 Z" fill="#7E82F0"/><circle cx="2090" cy="2078" r="9" fill="#7E82F0"/>
+<path d="M 2112 2088 Q 2120 2068 2128 2088 Z" fill="#5CC9BF"/><circle cx="2120" cy="2062" r="9" fill="#5CC9BF"/>
+<path d="M 2152 2082 Q 2160 2062 2168 2082 Z" fill="#FFD27A"/><circle cx="2160" cy="2056" r="9" fill="#FFD27A"/>
+<path d="M 2192 2088 Q 2200 2068 2208 2088 Z" fill="#F08A3C"/><circle cx="2200" cy="2062" r="9" fill="#F08A3C"/>
+<path d="M 2214 2104 Q 2222 2084 2230 2104 Z" fill="#C8A7F0"/><circle cx="2222" cy="2078" r="9" fill="#C8A7F0"/>
+<ellipse cx="2156" cy="2116" rx="58" ry="29" fill="#BF4A6E"/><ellipse cx="2156" cy="2106" rx="58" ry="29" fill="#FFFFFF"/>
+<polygon points="2130,2108 2160,2123 2184,2111 2154,2096" fill="#F7B3C6"/><path d="M 2142 2106 L 2164 2117 M 2150 2102 L 2172 2113" stroke="#BF4A6E" stroke-width="2"/>
+<circle cx="2176" cy="2094" r="12" fill="#E8F3FF" fill-opacity="0.85" stroke-width="4"/><path d="M 2185 2103 L 2196 2114" stroke-width="5"/>
+<polygon points="2778,2081 2850,2117 2850,2141 2778,2105" fill="#2B3150"/><polygon points="2922,2081 2850,2117 2850,2141 2922,2105" fill="#1C2038"/><polygon points="2850,2045 2922,2081 2850,2117 2778,2081" fill="#4A5277"/>
+<path d="M 2832 2072 L 2868 2090" stroke="#0E1122" stroke-width="7"/>
+<path d="M 2850 2081 L 2874 2028" stroke="#B7BCC9" stroke-width="7"/><circle cx="2874" cy="2026" r="12" fill="#FF6B5B"/>
+<g transform="matrix(1 -0.5 0 1 2880 2116)"><circle cx="-12" cy="0" r="6" fill="#5CE0A0" stroke="none"/><circle cx="10" cy="0" r="6" fill="#FF6B5B" stroke="none"/></g>
+<rect x="2816" y="1226" width="58" height="48" rx="6" fill="#FFFFFF" stroke="#D2402A" stroke-width="4"/>
+<rect x="2836" y="1234" width="18" height="32" rx="4" fill="#F4D9D4" stroke="#D2402A" stroke-width="2"/>
+<rect x="2838" y="1252" width="14" height="12" rx="2" fill="#D2402A" stroke="none"/>
+</g>
+
+<rect x="120" y="2720" width="3360" height="44" rx="22" fill="#23264F"/>
+</svg>
+
+<sc-if value="{{showGolden}}" hint-placeholder-val="{{ true }}">
+<div style="position: absolute; left: 144px; top: 534px; width: 52px; height: 52px; box-sizing: border-box; border: 5px solid #FFC21A; border-radius: 26px; box-shadow: 0 0 22px #FFD34D"></div>
+<div style="position: absolute; left: 674px; top: 534px; width: 52px; height: 52px; box-sizing: border-box; border: 5px solid #FFC21A; border-radius: 26px; box-shadow: 0 0 22px #FFD34D"></div>
+<div style="position: absolute; left: 1214px; top: 534px; width: 52px; height: 52px; box-sizing: border-box; border: 5px solid #FFC21A; border-radius: 26px; box-shadow: 0 0 22px #FFD34D"></div>
+<div style="position: absolute; left: 1804px; top: 534px; width: 52px; height: 52px; box-sizing: border-box; border: 5px solid #FFC21A; border-radius: 26px; box-shadow: 0 0 22px #FFD34D"></div>
+<div style="position: absolute; left: 2374px; top: 534px; width: 52px; height: 52px; box-sizing: border-box; border: 5px solid #FFC21A; border-radius: 26px; box-shadow: 0 0 22px #FFD34D"></div>
+<div style="position: absolute; left: 2944px; top: 534px; width: 52px; height: 52px; box-sizing: border-box; border: 5px solid #FFC21A; border-radius: 26px; box-shadow: 0 0 22px #FFD34D"></div>
+<div style="position: absolute; left: 3164px; top: 1294px; width: 52px; height: 52px; box-sizing: border-box; border: 5px solid #FFC21A; border-radius: 26px; box-shadow: 0 0 22px #FFD34D"></div>
+<div style="position: absolute; left: 2064px; top: 1294px; width: 52px; height: 52px; box-sizing: border-box; border: 5px solid #FFC21A; border-radius: 26px; box-shadow: 0 0 22px #FFD34D"></div>
+<div style="position: absolute; left: 1314px; top: 1294px; width: 52px; height: 52px; box-sizing: border-box; border: 5px solid #FFC21A; border-radius: 26px; box-shadow: 0 0 22px #FFD34D"></div>
+<div style="position: absolute; left: 464px; top: 1284px; width: 52px; height: 52px; box-sizing: border-box; border: 5px solid #FFC21A; border-radius: 26px; box-shadow: 0 0 22px #FFD34D"></div>
+<div style="position: absolute; left: 1420px; top: 1170px; width: 620px; box-sizing: border-box; padding: 12px 18px; background: #FFF8E1; border: 3px solid #FFC21A; border-radius: 14px; box-shadow: 0 0 28px rgba(255, 194, 26, 0.45); display: flex; flex-direction: column; gap: 4px">
+<div style="display: flex; gap: 12px; align-items: baseline"><span style="font-family: 'Sora', sans-serif; font-size: 13px; font-weight: 800; letter-spacing: 0.14em; color: #9A6212">THE GOLDEN PATH</span><span style="font-family: 'Sora', sans-serif; font-size: 18px; font-weight: 800">Nothing fails: stations 1 → 10, ending in the product</span></div>
+<div style="font-size: 14px; line-height: 1.4">One of each on the issue thread: <b>handoff · L2D · ready-for-l3 · test spec · AE + sweep · L3P · close</b>. The belts hand work lane to lane; the operator speaks twice: <b>AE</b> (or a standing grant / auto-AE) and <b>close</b>.</div>
+</div>
+</sc-if>
+
+
+
+<div style="position: absolute; left: 80px; top: 80px; width: 1360px; display: flex; flex-direction: column; gap: 14px">
+<div style="font-family: 'Sora', sans-serif; font-size: 18px; font-weight: 700; letter-spacing: 0.16em; color: #4B4FD1">THE 3-LANE PROTOCOL · HARMONIC-FORGE, EVERY PART</div>
+<h1 style="margin: 0; font-family: 'Sora', sans-serif; font-size: 84px; line-height: 1.0; font-weight: 800; letter-spacing: -0.025em">Harmonic Forge</h1>
+<p style="margin: 0; font-size: 24px; line-height: 1.4; color: #454A78; max-width: 1280px">How a GitHub issue becomes merged, independently verified software. Three AI lanes that never grade their own work, the subagents that second-guess them, the guard rail of hooks that enforces it, and the loop that turns every failure into a new rule.</p>
+</div>
+
+<div style="position: absolute; left: 80px; top: 360px; display: flex; gap: 28px; align-items: center; font-size: 16px; font-weight: 600">
+<span style="display: flex; gap: 8px; align-items: center"><span style="width: 36px; height: 14px; border-radius: 7px; background: #FFD34D; box-shadow: 0 0 10px #FFC21A"></span>Golden path (nothing fails)</span>
+<span style="display: flex; gap: 8px; align-items: center"><span style="width: 36px; height: 8px; border-radius: 4px; background: #23264F"></span>Work flow</span>
+<span style="display: flex; gap: 8px; align-items: center"><span style="width: 36px; height: 8px; border-radius: 4px; background: #D2402A"></span>FAIL loop</span>
+<span style="display: flex; gap: 8px; align-items: center"><span style="width: 36px; height: 8px; border-radius: 4px; background: #D2577C"></span>Tooling Exception path</span>
+<span style="display: flex; gap: 8px; align-items: center"><span style="width: 36px; height: 8px; border-radius: 4px; background: #8A57D1"></span>Learning loop</span>
+</div>
+
+<div style="position: absolute; left: 1520px; top: 80px; width: 2000px; height: 250px; box-sizing: border-box; padding: 20px 24px; background: #23264F; color: #FFFFFF; border-radius: 18px; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; gap: 16px; align-items: baseline"><span style="font-family: 'Sora', sans-serif; font-size: 24px; font-weight: 800">The guard rail · 60+ active hooks</span><span style="padding: 3px 10px; border-radius: 999px; background: #3A3E6B; color: #DDE0FF; font-size: 11px; font-weight: 800; letter-spacing: 0.08em; white-space: nowrap">WORK ABOUT THE WORK</span><span style="font-size: 17px; color: #C9CCF5">Prose rules broke under pressure, so the ones that mattered became code that fires on every tool call.</span></div>
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 22px; font-size: 14px; line-height: 1.35">
+<div><b style="color: #FFD27A">Authorization</b> <span style="font-family: 'JetBrains Mono', monospace; color: #DDE0FF">batch_gate · precheck_gate · record_provenance · deny_lane3_ae_self_post · block_missing_preclose_inspection · block_data_migration_close</span></div>
+<div><b style="color: #FFD27A">Lane boundaries</b> <span style="font-family: 'JetBrains Mono', monospace; color: #DDE0FF">block_lane1/2_status_claims · gate_codex_tool · lane3_codex_write_guard · lane3_cloud_cli_policy · deny_cross_session_contact</span></div>
+<div><b style="color: #FFD27A">Model routing</b> <span style="font-family: 'JetBrains Mono', monospace; color: #DDE0FF">model_tier_gate · tier_model_trigger_check · tier_model_stop_backstop · record_session_model</span></div>
+<div><b style="color: #FFD27A">Safety</b> <span style="font-family: 'JetBrains Mono', monospace; color: #DDE0FF">block_irreversible_ops · block_stale_script_execution · worktree_busy_guard · block_unbounded_poll · block_raw_board_scan</span></div>
+<div><b style="color: #FFD27A">Completeness</b> <span style="font-family: 'JetBrains Mono', monospace; color: #DDE0FF">enforce_handoff_owed · require_ci_plan · enforce_gate_ci_on_raw_post · block_undetermined_phase_close</span></div>
+<div><b style="color: #FFD27A">Context</b> <span style="font-family: 'JetBrains Mono', monospace; color: #DDE0FF">directive_provenance · compaction_marker · lane_launch_notice · expand_lane_shorthand</span></div>
+</div>
+</div>
+
+<div style="position: absolute; left: 150px; top: 540px; width: 40px; height: 40px; border-radius: 20px; background: #23264F; color: #FFFFFF; display: flex; align-items: center; justify-content: center; font-family: 'Sora', sans-serif; font-weight: 800; font-size: 18px">1</div>
+<div style="position: absolute; left: 680px; top: 540px; width: 40px; height: 40px; border-radius: 20px; background: #23264F; color: #FFFFFF; display: flex; align-items: center; justify-content: center; font-family: 'Sora', sans-serif; font-weight: 800; font-size: 18px">2</div>
+<div style="position: absolute; left: 1220px; top: 540px; width: 40px; height: 40px; border-radius: 20px; background: #23264F; color: #FFFFFF; display: flex; align-items: center; justify-content: center; font-family: 'Sora', sans-serif; font-weight: 800; font-size: 18px">3</div>
+<div style="position: absolute; left: 1810px; top: 540px; width: 40px; height: 40px; border-radius: 20px; background: #23264F; color: #FFFFFF; display: flex; align-items: center; justify-content: center; font-family: 'Sora', sans-serif; font-weight: 800; font-size: 18px">4</div>
+<div style="position: absolute; left: 2380px; top: 540px; width: 40px; height: 40px; border-radius: 20px; background: #23264F; color: #FFFFFF; display: flex; align-items: center; justify-content: center; font-family: 'Sora', sans-serif; font-weight: 800; font-size: 18px">5</div>
+<div style="position: absolute; left: 2950px; top: 540px; width: 40px; height: 40px; border-radius: 20px; background: #23264F; color: #FFFFFF; display: flex; align-items: center; justify-content: center; font-family: 'Sora', sans-serif; font-weight: 800; font-size: 18px">6</div>
+<div style="position: absolute; left: 3170px; top: 1300px; width: 40px; height: 40px; border-radius: 20px; background: #23264F; color: #FFFFFF; display: flex; align-items: center; justify-content: center; font-family: 'Sora', sans-serif; font-weight: 800; font-size: 18px">7</div>
+<div style="position: absolute; left: 2070px; top: 1300px; width: 40px; height: 40px; border-radius: 20px; background: #23264F; color: #FFFFFF; display: flex; align-items: center; justify-content: center; font-family: 'Sora', sans-serif; font-weight: 800; font-size: 18px">8</div>
+<div style="position: absolute; left: 1320px; top: 1300px; width: 40px; height: 40px; border-radius: 20px; background: #23264F; color: #FFFFFF; display: flex; align-items: center; justify-content: center; font-family: 'Sora', sans-serif; font-weight: 800; font-size: 18px">9</div>
+<div style="position: absolute; left: 470px; top: 1290px; width: 40px; height: 40px; border-radius: 20px; background: #C98A12; color: #FFFFFF; display: flex; align-items: center; justify-content: center; font-family: 'Sora', sans-serif; font-weight: 800; font-size: 18px">10</div>
+<div style="position: absolute; left: 420px; top: 2000px; width: 40px; height: 40px; border-radius: 20px; background: #7A4CB8; color: #FFFFFF; display: flex; align-items: center; justify-content: center; font-family: 'Sora', sans-serif; font-weight: 800; font-size: 18px">11</div>
+<div style="position: absolute; left: 3140px; top: 2006px; width: 40px; height: 40px; border-radius: 20px; background: #23264F; color: #FFFFFF; display: flex; align-items: center; justify-content: center; font-family: 'Sora', sans-serif; font-weight: 800; font-size: 18px">12</div>
+<div style="position: absolute; left: 1270px; top: 2000px; width: 40px; height: 40px; border-radius: 20px; background: #D2577C; color: #FFFFFF; display: flex; align-items: center; justify-content: center; font-family: 'Sora', sans-serif; font-weight: 800; font-size: 18px">T1</div>
+<div style="position: absolute; left: 1970px; top: 2000px; width: 40px; height: 40px; border-radius: 20px; background: #D2577C; color: #FFFFFF; display: flex; align-items: center; justify-content: center; font-family: 'Sora', sans-serif; font-weight: 800; font-size: 18px">T2</div>
+<div style="position: absolute; left: 2670px; top: 2000px; width: 40px; height: 40px; border-radius: 20px; background: #D2577C; color: #FFFFFF; display: flex; align-items: center; justify-content: center; font-family: 'Sora', sans-serif; font-weight: 800; font-size: 18px">T3</div>
+
+<div style="position: absolute; left: 500px; top: 584px; width: 190px; padding: 4px 8px; box-sizing: border-box; text-align: center; font-size: 14px; line-height: 1.25; font-weight: 700; background: #FFFFFF; border-radius: 8px">issues filed, triggers sent</div>
+<div style="position: absolute; left: 1124px; top: 584px; width: 116px; padding: 4px 8px; box-sizing: border-box; text-align: center; font-size: 14px; line-height: 1.25; font-weight: 700; background: #FFFFFF; border-radius: 8px">routed issue</div>
+<div style="position: absolute; left: 1572px; top: 650px; width: 244px; padding: 4px 8px; box-sizing: border-box; text-align: center; font-size: 14px; line-height: 1.25; font-weight: 700; background: #FFFFFF; border-radius: 8px">handoff, posted via l1-post</div>
+<div style="position: absolute; left: 2160px; top: 584px; width: 230px; padding: 4px 8px; box-sizing: border-box; text-align: center; font-size: 14px; line-height: 1.25; font-weight: 700; background: #FFFFFF; border-radius: 8px">L2D + commit SHA</div>
+<div style="position: absolute; left: 2726px; top: 584px; width: 236px; padding: 4px 8px; box-sizing: border-box; text-align: center; font-size: 14px; line-height: 1.25; font-weight: 700; background: #FFFFFF; border-radius: 8px">ready-for-l3 + PR</div>
+<div style="position: absolute; left: 3300px; top: 940px; width: 156px; padding: 4px 8px; box-sizing: border-box; text-align: center; font-size: 14px; line-height: 1.25; font-weight: 700; background: #FFFFFF; border-radius: 8px">AE + sweep (one action)</div>
+<div style="position: absolute; left: 2440px; top: 1338px; width: 170px; padding: 4px 8px; box-sizing: border-box; text-align: center; font-size: 14px; line-height: 1.25; font-weight: 700; background: #FFFFFF; border-radius: 8px">PASS (L3P) + green CI</div>
+<div style="position: absolute; left: 1700px; top: 1338px; width: 360px; padding: 4px 8px; box-sizing: border-box; text-align: center; font-size: 14px; line-height: 1.25; font-weight: 700; background: #FFFFFF; border-radius: 8px">merged on the operator's word</div>
+<div style="position: absolute; left: 1130px; top: 1338px; width: 200px; padding: 4px 8px; box-sizing: border-box; text-align: center; font-size: 14px; line-height: 1.25; font-weight: 700; background: #FFFFFF; border-radius: 8px">shipped to production</div>
+<div style="position: absolute; left: 106px; top: 1660px; width: 180px; padding: 4px 8px; box-sizing: border-box; font-size: 14px; line-height: 1.25; font-weight: 700; color: #6B3FB0; background: #FFFFFF; border-radius: 8px">incidents and signals from the product and every lane</div>
+<div style="position: absolute; left: 1116px; top: 1180px; width: 150px; padding: 4px 8px; box-sizing: border-box; font-size: 14px; line-height: 1.25; font-weight: 700; color: #A8385C; background: #FFFFFF; border-radius: 8px">dev-only tooling? (Tooling Exception)</div>
+<div style="position: absolute; left: 1640px; top: 2040px; width: 330px; padding: 4px 8px; box-sizing: border-box; text-align: center; font-size: 14px; line-height: 1.25; font-weight: 700; color: #A8385C; background: #FFFFFF; border-radius: 8px">the finished diff</div>
+<div style="position: absolute; left: 2330px; top: 2040px; width: 340px; padding: 4px 8px; box-sizing: border-box; text-align: center; font-size: 14px; line-height: 1.25; font-weight: 700; color: #A8385C; background: #FFFFFF; border-radius: 8px">surviving findings fixed</div>
+<div style="position: absolute; left: 2640px; top: 1700px; width: 120px; padding: 4px 8px; box-sizing: border-box; font-size: 14px; line-height: 1.25; font-weight: 700; color: #A8385C; background: #FFFFFF; border-radius: 8px">to the vault</div>
+<div style="position: absolute; left: 112px; top: 470px; width: 300px; padding: 4px 8px; box-sizing: border-box; font-size: 14px; line-height: 1.25; font-weight: 700; color: #6B3FB0; background: #FFFFFF; border-radius: 8px">new hooks go up on the guard rail</div>
+<div style="position: absolute; left: 2320px; top: 1160px; width: 500px; font-size: 15px; line-height: 1.35; color: #8E2A18"><b>FAIL → Lane 1 → rework</b> on the same branch; Lane 2 acts only on Lane 1's rework. <b>Sticky-wicket breaker:</b> 2 FAILs in a row and a cold reviewer rules patch or reforge.</div>
+
+<div id="pitch-card" style="position: absolute; left: 1870px; top: 372px; width: 500px; box-sizing: border-box; padding: 12px 14px; background: #FFFFFF; border: 2px solid #8C90B5; border-radius: 12px; font-size: 14px; line-height: 1.35"><b style="font-family: 'Sora', sans-serif; font-size: 16px">Pitch-inspection booth</b><br>A fresh-context subagent reads the draft handoff before it ships, on 6 checkable triggers: design alternatives, an asserted assumption, self-mutating work, a Tooling Exception label, an external equivalent without an adopt verdict, a 'not a build' claim that creates a file. One pass; a receipt is recorded.</div>
+
+<div style="position: absolute; left: 110px; top: 800px; width: 440px; box-sizing: border-box; padding: 18px 20px; background: #FFFFFF; border: 2px solid #23264F; border-radius: 14px; display: flex; flex-direction: column; gap: 8px">
+<div style="font-family: 'Sora', sans-serif; font-size: 13px; font-weight: 700; letter-spacing: 0.1em; color: #554D96">THE CONTROL ROOM</div>
+<div style="font-family: 'Sora', sans-serif; font-size: 22px; font-weight: 800; line-height: 1.15">Operator and Advisor</div>
+<ul style="margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px"><li><b>Marc</b> approves test specs, merges and closes. Nothing ships without him.</li><li><b>The Advisor:</b> Claude Opus, medium effort, plan mode, no lane. Queries protocols and repos, researches, files issues with their handoff.</li><li><span style="font-family: 'JetBrains Mono', monospace; font-size: 14px">lanes-claude</span> opens one tmux window, three panes (L1 · L2 · L3), plus the Advisor's own window.</li><li>Trigger words: <span style="font-family: 'JetBrains Mono', monospace; font-size: 14px">Implement · Spec · AE · close · BATCH · NOW</span>; grant lines: <span style="font-family: 'JetBrains Mono', monospace; font-size: 14px">FORCE · IMC · SCAN · UI</span></li><li>Pause and Resume buttons freeze every lane and bring it back where it was.</li></ul>
+</div>
+
+<div style="position: absolute; left: 640px; top: 800px; width: 440px; box-sizing: border-box; padding: 18px 20px; background: #FFFFFF; border: 2px solid #23264F; border-radius: 14px; display: flex; flex-direction: column; gap: 8px">
+<div style="font-family: 'Sora', sans-serif; font-size: 13px; font-weight: 700; letter-spacing: 0.1em; color: #5E6180">INTAKE HOPPER</div>
+<div style="font-family: 'Sora', sans-serif; font-size: 22px; font-weight: 800; line-height: 1.15">8 repos, 3 accounts, 1 manifest</div>
+<ul style="margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px"><li><span style="font-family: 'JetBrains Mono', monospace; font-size: 14px">projects.toml</span>: H CymaGraph app · I CymaGraph infra · F harmonic-forge · O OpenClaw · K Y D P client ventures.</li><li><b>Filing bar:</b> file only if it blocks the pipeline or has bitten 3+ times. An issue is filed with its handoff, in one action.</li><li><b>Board fields:</b> Tier (fast · standard · deep) routes the model; Theme, Venture, milestone.</li></ul>
+</div>
+
+<div style="position: absolute; left: 1180px; top: 800px; width: 440px; box-sizing: border-box; padding: 18px 20px; background: #FFFFFF; border: 4px solid #4B4FD1; border-radius: 14px; display: flex; flex-direction: column; gap: 8px">
+<div style="margin: -18px -20px 4px; padding: 12px 20px; background: #4B4FD1; color: #FFFFFF; border-radius: 10px 10px 0 0; font-family: 'Sora', sans-serif; font-size: 28px; line-height: 1.1; font-weight: 800; letter-spacing: 0.01em">LANE 1 · BLUEPRINT</div>
+<div style="font-family: 'Sora', sans-serif; font-size: 22px; font-weight: 800; line-height: 1.15">Diagnose and spec</div>
+<ul style="margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px"><li><b>Handoff:</b> root cause, files, design alternatives, assumptions marked verified-live or asserted, consumers, preconditions, spec, test cases.</li><li><b>Plan-First</b> when judgment is delegated: Lane 2 posts a plan, Lane 1 rules before any code.</li><li>Posts only through <span style="font-family: 'JetBrains Mono', monospace; font-size: 14px">l1-post</span>: validates, attests the SHA, stamps <span style="font-family: 'JetBrains Mono', monospace; font-size: 14px">kind=handoff</span>.</li></ul>
+</div>
+
+<div style="position: absolute; left: 1770px; top: 800px; width: 440px; box-sizing: border-box; padding: 18px 20px; background: #FFFFFF; border: 4px solid #15786F; border-radius: 14px; display: flex; flex-direction: column; gap: 8px">
+<div style="margin: -18px -20px 4px; padding: 12px 20px; background: #15786F; color: #FFFFFF; border-radius: 10px 10px 0 0; font-family: 'Sora', sans-serif; font-size: 28px; line-height: 1.1; font-weight: 800; letter-spacing: 0.01em">LANE 2 · MUSCLE</div>
+<div style="font-family: 'Sora', sans-serif; font-size: 22px; font-weight: 800; line-height: 1.15">Build to the spec</div>
+<ul style="margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px"><li>A disposable worktree per issue: <span style="font-family: 'JetBrains Mono', monospace; font-size: 14px">.worktrees/&lt;repo&gt;-&lt;n&gt;-impl</span></li><li><b>Tier gate:</b> a deep issue refuses to start on anything but a high-tier model.</li><li>Verification gate before commit: lint, typecheck, mypy, tests.</li><li>Reports via <span style="font-family: 'JetBrains Mono', monospace; font-size: 14px">l2_post</span>: receipt-backed, re-fetched and diffed. Never pushes, never opens a PR.</li></ul>
+</div>
+
+<div style="position: absolute; left: 2340px; top: 800px; width: 440px; box-sizing: border-box; padding: 18px 20px; background: #FFFFFF; border: 4px solid #4B4FD1; border-radius: 14px; display: flex; flex-direction: column; gap: 8px">
+<div style="margin: -18px -20px 4px; padding: 12px 20px; background: #4B4FD1; color: #FFFFFF; border-radius: 10px 10px 0 0; font-family: 'Sora', sans-serif; font-size: 28px; line-height: 1.1; font-weight: 800; letter-spacing: 0.01em">LANE 1 · REVIEW</div>
+<div style="font-family: 'Sora', sans-serif; font-size: 22px; font-weight: 800; line-height: 1.15">Review, push, ready-for-l3</div>
+<ul style="margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px"><li>Lane 1 reviews the branch, pushes it and opens the PR.</li><li><b>ready-for-l3</b> is attested to one SHA, after Tier 1 checks, CI state and a sibling-worktree overlap check.</li><li>Needs more work? <span style="font-family: 'JetBrains Mono', monospace; font-size: 14px">kind=rework</span> goes back to Lane 2.</li></ul>
+</div>
+
+<div style="position: absolute; left: 2910px; top: 800px; width: 440px; box-sizing: border-box; padding: 18px 20px; background: #FFFFFF; border: 2px solid #23264F; border-radius: 14px; display: flex; flex-direction: column; gap: 8px">
+<div style="font-family: 'Sora', sans-serif; font-size: 13px; font-weight: 700; letter-spacing: 0.1em; color: #9A6212">AUTHORIZATION DESK</div>
+<div style="font-family: 'Sora', sans-serif; font-size: 22px; font-weight: 800; line-height: 1.15">Test spec, AE, sweep</div>
+<ul style="margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px"><li>Lane 3 writes its test spec from the issue and Lane 1's comments only, never from Lane 2's claims.</li><li>The operator approves, or Lane 1 posts under the operator's standing grant or auto-AE; the AE and the gate-readiness sweep are one atomic action.</li><li><span style="font-family: 'JetBrains Mono', monospace; font-size: 14px">check_lane3_ready</span> refuses a gate without both. Lane 3 cannot approve itself.</li></ul>
+</div>
+
+<div style="position: absolute; left: 2780px; top: 1560px; width: 440px; box-sizing: border-box; padding: 18px 20px; background: #FFFFFF; border: 4px solid #A86A12; border-radius: 14px; display: flex; flex-direction: column; gap: 8px">
+<div style="margin: -18px -20px 4px; padding: 12px 20px; background: #A86A12; color: #FFFFFF; border-radius: 10px 10px 0 0; font-family: 'Sora', sans-serif; font-size: 28px; line-height: 1.1; font-weight: 800; letter-spacing: 0.01em">LANE 3 · CONTROL GATE</div>
+<div style="font-family: 'Sora', sans-serif; font-size: 22px; font-weight: 800; line-height: 1.15">Verify, never fix</div>
+<ul style="margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px"><li><b>Write-scope tiers:</b> R reads production · W writes a disposable restored copy · P runs migrations only through a broker.</li><li>The gate's backend refuses to boot against a non-disposable database.</li><li>A PASS cannot outrun the PR's own CI.</li><li>Verdicts: <b>L3P</b> pass · <b>L3F</b> fail · <b>L3B</b> blocked (couldn't run).</li></ul>
+</div>
+
+<div style="position: absolute; left: 2030px; top: 1560px; width: 440px; box-sizing: border-box; padding: 18px 20px; background: #FFFFFF; border: 2px solid #23264F; border-radius: 14px; display: flex; flex-direction: column; gap: 8px">
+<div style="font-family: 'Sora', sans-serif; font-size: 13px; font-weight: 700; letter-spacing: 0.1em; color: #1E7A4C">THE VAULT</div>
+<div style="font-family: 'Sora', sans-serif; font-size: 22px; font-weight: 800; line-height: 1.15">Merge and close</div>
+<ul style="margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px"><li><span style="font-family: 'JetBrains Mono', monospace; font-size: 14px">close H&lt;N&gt;</span> is one instruction: PR, merge, close.</li><li><span style="font-family: 'JetBrains Mono', monospace; font-size: 14px">BATCH H1,F2…</span> is a time-boxed merge lease, checked by <span style="font-family: 'JetBrains Mono', monospace; font-size: 14px">batch_gate</span> on every merge. In Forge's own repo, GitHub also blocks a merge that is missing its review record or its live approval.</li><li>No lane closes on its own. Two named exceptions: R-0351 (an independently re-verified PASS) and R-0415 (a merged, deployed, preclose-recorded Tooling Exception).</li></ul>
+</div>
+
+<div style="position: absolute; left: 1280px; top: 1560px; width: 440px; box-sizing: border-box; padding: 18px 20px; background: #FFFFFF; border: 2px solid #23264F; border-radius: 14px; display: flex; flex-direction: column; gap: 8px">
+<div style="font-family: 'Sora', sans-serif; font-size: 13px; font-weight: 700; letter-spacing: 0.1em; color: #1F6E9C">SHIP AND OBSERVE</div>
+<div style="font-family: 'Sora', sans-serif; font-size: 22px; font-weight: 800; line-height: 1.15">Deploy and keep score</div>
+<ul style="margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px"><li>Lane 1 fast-forwards main and restarts the services.</li><li>The transaction-log view is rendered from git when it is read, never kept as a file.</li><li>Provenance on every external post. Forge ships its own tagged releases (v0.5.0), and one command sets up its lanes in an app repo.</li><li><b>Telemetry:</b> lane-transition events, CI history and an issue census, archived before retention drops them.</li></ul>
+</div>
+
+<div style="position: absolute; left: 380px; top: 2260px; width: 440px; box-sizing: border-box; padding: 18px 20px; background: #FFFFFF; border: 2px solid #23264F; border-radius: 14px; display: flex; flex-direction: column; gap: 8px">
+<div style="display: flex; justify-content: space-between; align-items: center; gap: 8px"><span style="font-family: 'Sora', sans-serif; font-size: 13px; font-weight: 700; letter-spacing: 0.1em; color: #6B3FB0">THE RULES FACTORY</span><span style="padding: 3px 10px; border-radius: 999px; background: #E4E6F2; color: #4E5170; font-family: 'Manrope', sans-serif; font-size: 11px; font-weight: 800; letter-spacing: 0.08em; white-space: nowrap">WORK ABOUT THE WORK</span></div>
+<div style="font-family: 'Sora', sans-serif; font-size: 22px; font-weight: 800; line-height: 1.15">Incident → rule → code</div>
+<ul style="margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px"><li>Any lane captures a protocol failure on the spot.</li><li>Memories are triaged against the rule registries: DUP · FOLD · FOLD+HOOK · STALE.</li><li>Every gated step is prechecked before it runs (R-0419).</li><li><b>476 ID-tracked rules</b>, 403 of them Forge's own. <span style="font-family: 'JetBrains Mono', monospace; font-size: 14px">sync_rules.py</span> links or copies them into every repo; drift checks keep the copies honest.</li><li>The ones that keep breaking become hooks.</li></ul>
+</div>
+
+<div style="position: absolute; left: 400px; top: 1610px; width: 640px; box-sizing: border-box; padding: 0 0 20px; background: #FFFFFF; border: 4px solid #C98A12; border-radius: 16px; box-shadow: 0 0 36px rgba(255, 194, 26, 0.35); display: flex; flex-direction: column; gap: 10px; overflow: hidden">
+<div style="padding: 14px 22px; background: #FFC21A; color: #23264F; display: flex; justify-content: space-between; align-items: baseline; gap: 12px"><span style="font-family: 'Sora', sans-serif; font-size: 34px; line-height: 1.05; font-weight: 800">THE PRODUCT</span><span style="font-family: 'Sora', sans-serif; font-size: 14px; font-weight: 800; letter-spacing: 0.12em">WHAT THE MACHINE IS FOR</span></div>
+<div style="padding: 0 22px; font-family: 'Sora', sans-serif; font-size: 26px; font-weight: 800; line-height: 1.15">CymaGraph, a relationship-intelligence platform</div>
+<div style="padding: 0 22px; font-size: 16px; line-height: 1.45">Everything that isn't work about the work ends here, as shipped product. Since July, CymaGraph has been built through this line: <b>1,417 merged pull requests</b>, v3.2.109, ~120,000 lines of backend, ~59,000 of frontend, 7,895 backend tests. Client venture repos (K · Y · D · P) and OpenClaw prototypes (O) run through the same machine.</div>
+</div>
+<div style="position: absolute; left: 3120px; top: 2210px; width: 380px; box-sizing: border-box; padding: 18px 20px; background: #FFFFFF; border: 2px solid #23264F; border-radius: 14px; display: flex; flex-direction: column; gap: 8px">
+<div style="font-family: 'Sora', sans-serif; font-size: 13px; font-weight: 700; letter-spacing: 0.1em; color: #4E5A75">THE BENCH</div>
+<div style="font-family: 'Sora', sans-serif; font-size: 22px; font-weight: 800; line-height: 1.15">Lanes are roles, not vendors</div>
+<ul style="margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px"><li><b>Claude Code:</b> all three lanes. <b>Codex:</b> Lanes 1 and 2; its Lane 3 cells are unqualified (no suite run yet). Each is qualified by tests.</li><li><b>Cross-family review:</b> a second model family checks asserted assumptions when that can change the outcome.</li></ul>
+</div>
+
+<div style="position: absolute; left: 1230px; top: 2260px; width: 440px; box-sizing: border-box; padding: 18px 20px; background: #FFFFFF; border: 2px solid #D2577C; border-radius: 14px; display: flex; flex-direction: column; gap: 8px">
+<div style="display: flex; justify-content: space-between; align-items: center; gap: 8px"><span style="font-family: 'Sora', sans-serif; font-size: 13px; font-weight: 700; letter-spacing: 0.1em; color: #A8385C">TOOLING EXCEPTION</span><span style="padding: 3px 10px; border-radius: 999px; background: #E4E6F2; color: #4E5170; font-family: 'Manrope', sans-serif; font-size: 11px; font-weight: 800; letter-spacing: 0.08em; white-space: nowrap">WORK ABOUT THE WORK</span></div>
+<div style="font-family: 'Sora', sans-serif; font-size: 22px; font-weight: 800; line-height: 1.15">Lane 1 builds dev tooling</div>
+<ul style="margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px"><li>Only for dev-only automation: never shipped with the app, blast radius contained, labelled at filing.</li><li>Split by mechanism when it is deep or touches two high-blast surfaces.</li></ul>
+</div>
+
+<div style="position: absolute; left: 1930px; top: 2260px; width: 440px; box-sizing: border-box; padding: 18px 20px; background: #FFFFFF; border: 2px solid #D2577C; border-radius: 14px; display: flex; flex-direction: column; gap: 8px">
+<div style="display: flex; justify-content: space-between; align-items: center; gap: 8px"><span style="font-family: 'Sora', sans-serif; font-size: 13px; font-weight: 700; letter-spacing: 0.1em; color: #A8385C">PRECLOSE PANEL</span><span style="padding: 3px 10px; border-radius: 999px; background: #E4E6F2; color: #4E5170; font-family: 'Manrope', sans-serif; font-size: 11px; font-weight: 800; letter-spacing: 0.08em; white-space: nowrap">WORK ABOUT THE WORK</span></div>
+<div style="font-family: 'Sora', sans-serif; font-size: 22px; font-weight: 800; line-height: 1.15">Refuters attack the diff</div>
+<ul style="margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px"><li><b>5 lenses:</b> correctness · silent bypass · fail direction · second run · test honesty.</li><li><b>Panel size:</b> fast 1 · standard 3 · deep 5. Hooks, CI or launchers get the full panel.</li><li>A finding without a file:line and a failure scenario is discarded. Two passes at most.</li></ul>
+</div>
+
+<div style="position: absolute; left: 2630px; top: 2260px; width: 440px; box-sizing: border-box; padding: 18px 20px; background: #FFFFFF; border: 2px solid #D2577C; border-radius: 14px; display: flex; flex-direction: column; gap: 8px">
+<div style="display: flex; justify-content: space-between; align-items: center; gap: 8px"><span style="font-family: 'Sora', sans-serif; font-size: 13px; font-weight: 700; letter-spacing: 0.1em; color: #A8385C">KILL-CHECK</span><span style="padding: 3px 10px; border-radius: 999px; background: #E4E6F2; color: #4E5170; font-family: 'Manrope', sans-serif; font-size: 11px; font-weight: 800; letter-spacing: 0.08em; white-space: nowrap">WORK ABOUT THE WORK</span></div>
+<div style="font-family: 'Sora', sans-serif; font-size: 22px; font-weight: 800; line-height: 1.15">Stub it. The test must fail.</div>
+<ul style="margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px"><li>For every mechanism an acceptance criterion depends on, remove it and its test must go red.</li><li>This proves the tests aren't decorative before the operator closes.</li></ul>
+</div>
+
+<div style="position: absolute; left: 120px; top: 2630px; width: 3360px; display: flex; gap: 18px; align-items: baseline"><span style="font-family: 'Sora', sans-serif; font-size: 22px; font-weight: 800">The belt and suspenders</span><span style="font-size: 17px; color: #454A78">The belt: one watcher per lane reads every issue thread and puts owed work on that lane's queue. The suspenders: a self-paced loop that re-checks. Lanes pick up their own work and stay silent unless they act.</span></div>
+<div style="position: absolute; left: 260px; top: 2726px; padding: 6px 14px; background: #5CC9BF; color: #0B3D38; border-radius: 16px; font-family: 'JetBrains Mono', monospace; font-size: 15px; font-weight: 700">queued-for-l2 · owes=implement</div>
+<div style="position: absolute; left: 820px; top: 2726px; padding: 6px 14px; background: #FFD27A; color: #4A3205; border-radius: 16px; font-family: 'JetBrains Mono', monospace; font-size: 15px; font-weight: 700">queued-for-l3 · owes=spec</div>
+<div style="position: absolute; left: 1320px; top: 2726px; padding: 6px 14px; background: #A6A9F5; color: #1C1F5A; border-radius: 16px; font-family: 'JetBrains Mono', monospace; font-size: 15px; font-weight: 700">queued-for-l1 · owes=spec-review</div>
+<div style="position: absolute; left: 1920px; top: 2726px; padding: 6px 14px; background: #FFD27A; color: #4A3205; border-radius: 16px; font-family: 'JetBrains Mono', monospace; font-size: 15px; font-weight: 700">queued-for-l3 · owes=gate</div>
+<div style="position: absolute; left: 2420px; top: 2726px; padding: 6px 14px; background: #FF9C8C; color: #4A1006; border-radius: 16px; font-family: 'JetBrains Mono', monospace; font-size: 15px; font-weight: 700">queued-for-l2 · owes=fix</div>
+<div style="position: absolute; left: 2900px; top: 2726px; padding: 6px 14px; background: #A6A9F5; color: #1C1F5A; border-radius: 16px; font-family: 'JetBrains Mono', monospace; font-size: 15px; font-weight: 700">queued-for-l1 · owes=plan-review</div>
+
+<div style="position: absolute; left: 120px; top: 2860px; width: 3360px; display: flex; justify-content: space-between; align-items: center; font-size: 17px; color: #454A78; border-top: 2px solid #C9CCE8; padding-top: 18px">
+<span><b style="color: #23264F">Marc Mangus · Vital Harmony</b> · built with it: CymaGraph, a relationship-intelligence platform · Last updated 2026-12-29 · harmonic-forge v0.5.0</span>
+<span>Open source: <a href="https://github.com/vitalharmony/harmonic-forge" style="font-weight: 800">github.com/vitalharmony/harmonic-forge</a></span>
+</div>
+
+</div>
+</x-dc>
+</body>
+</html>
