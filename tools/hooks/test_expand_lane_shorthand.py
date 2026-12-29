@@ -736,7 +736,10 @@ class MachineTextAndTotalCap(unittest.TestCase):
         with mock.patch.dict(os.environ, {"LANE": lane}), mock.patch.object(
                 m.subprocess, "run", return_value=_fake_gh_result(stdout=issue)) as run:
             result = _run(prompt)
-        return (result["hookSpecificOutput"]["additionalContext"] if result else ""), run.call_count
+        # Only the issue reads: the first call in a process also runs one cached
+        # `git remote get-url origin` through the same `subprocess.run`.
+        fetches = sum(call.args[0][:3] == ["gh", "issue", "view"] for call in run.call_args_list)
+        return (result["hookSpecificOutput"]["additionalContext"] if result else ""), fetches
 
     def test_a_task_notification_is_not_expanded_or_fetched(self):
         text = "<task-notification>\n<summary>H26 is L3F</summary>\n</task-notification>"
