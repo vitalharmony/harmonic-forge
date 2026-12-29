@@ -89,7 +89,7 @@ here and is refused by the prompt hook when typed. A body no authorizer
 answers must be a lane trigger as the prompt hook's own trigger regex
 (`_ATTRIB_TRIGGER_RE`) parses it: one of Plan, Implement, Fix, Spec, AE or
 close (`Blueprint` refused by name), the trigger's whitespace, a key
-`tasklist_owed.KEY_RE` matches, written nonzero with no leading zero, and
+`repos.key_match` accepts, written nonzero with no leading zero, and
 nothing after it (`trigger_problem`). These blocks
 are validated in every main-thread assistant text record of the turn
 (`turn_texts`, not only the last), with or without YOUR NEXT ACTIONS, and in
@@ -309,7 +309,7 @@ def trigger_problem(line: str) -> str | None:
     follows the key, else the refusal. `Blueprint` matches the regex but is not
     in rules/lane-shorthand.md's vocabulary, so it is refused by name."""
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import tasklist_owed  # noqa: PLC0415
+    import repos  # noqa: PLC0415
     from expand_lane_shorthand import _ATTRIB_TRIGGER_RE  # noqa: PLC0415
 
     first = line.split(None, 1)[0] if line.split() else ""
@@ -323,11 +323,11 @@ def trigger_problem(line: str) -> str | None:
     if trigger is None or trigger.group(1) not in TRIGGER_WORDS \
             or line[trigger.end():].strip():
         return refusal
-    # The key is one the task list writes (`KEY_RE`), nonzero with no leading
+    # The key is one the task list writes (`repos.key_match`), nonzero with no leading
     # zero (PARK's rule; epoch pass 1, survivor 2).
     key = trigger.group(2) + trigger.group(3)
     number = trigger.group(3)
-    if not tasklist_owed.KEY_RE.fullmatch(key) or number != str(int(number)) \
+    if not repos.key_match(key) or number != str(int(number)) \
             or int(number) == 0:
         return refusal
     return None

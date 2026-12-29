@@ -36,6 +36,9 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import repos  # noqa: E402
+
 #: The operator's real marker store -- the one literal for it, which a test
 #: process never writes (harmonic-forge#1257, the #907 guard applied here).
 REAL_OWED_DIR = Path.home() / ".cache" / "harmonic-forge" / "tasklist_owed"
@@ -44,7 +47,6 @@ TESTING_ENV = "HARMONIC_FORGE_TESTING"
 TASKS_DIR = Path.home() / ".claude" / "tasks"
 PRUNE_AFTER_DAYS = 7
 OPEN_STATUSES = ("pending", "in_progress")
-KEY_RE = re.compile(r"^([HFIOPKYD])(\d+)\b")
 _TASK_ID_RE = re.compile(r"[A-Za-z0-9_-]+")
 
 
@@ -131,7 +133,7 @@ def task_store(session: str) -> tuple[Path | None, str]:
 
 
 def entry_key(entry: dict) -> str | None:
-    match = KEY_RE.match(str(entry.get("subject") or ""))
+    match = repos.key_match(str(entry.get("subject") or ""))
     return f"{match.group(1)}{match.group(2)}" if match else None
 
 
@@ -215,12 +217,12 @@ def record_if_stale(repo: str, issue: int | str, kind: str, created_at: str,
                     session: str | None = None, tasks_dir: Path | None = None) -> bool:
     """harmonic-forge#1221: the belt's call for another lane's post. Records
     `key`'s marker only when this session holds an open entry for it that was
-    last written before the post (AC1/AC2). A K/Y/D key is left to the existing
-    handling (AC4). Never raises; a failure is one stderr line (AC6)."""
+    last written before the post (AC1/AC2). Another account's key is left to the
+    existing handling (AC4). Never raises; a failure is one stderr line (AC6)."""
     session = session_id() if session is None else session
     try:
         key = key_for(repo, issue)
-        if not key or not session or key[0] in "KYD":
+        if not key or not session or repos.cross_account(key[0]):
             return False
         try:
             posted = _epoch(created_at)

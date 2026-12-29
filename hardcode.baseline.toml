@@ -898,12 +898,6 @@ count = 1
 
 [[finding]]
 rule = "org"
-path = "tools/hooks/tasklist_hold.py"
-text = "raise RuntimeError(f\"{key} is on the harmonicarchitect account; its state is \""
-count = 1
-
-[[finding]]
-rule = "org"
 path = "tools/lane/baseline_capture.py"
 text = "case \"${GH_TOKEN:-}\" in fixture-lane[123]-token) echo vitalharmony; exit 0 ;; esac"
 count = 1

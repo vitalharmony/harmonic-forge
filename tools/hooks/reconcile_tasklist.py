@@ -15,7 +15,7 @@ nothing, so the tick still ends in silence.
 It does nothing while operator input is waiting: the lane is about to end its
 turn for it, and the next tick does the work. An open key costs one issue read,
 plus one page of comments when the issue changed after the entry was written.
-`K`, `Y`, `D` and `P` keys are never read (another account, or a client's repo).
+A key on another account (`repos.cross_account`) is never read.
 All reads share one deadline, and one that fails or runs out of time is a stderr
 line, never a finding. Always exits 0.
 """
@@ -33,7 +33,6 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-UNREAD_PREFIXES = "KYDP"
 #: Every GitHub read of one tick ends inside this, under the registration's 25 s.
 DEADLINE_SECONDS = 15
 PARALLEL_READS = 8
@@ -106,6 +105,7 @@ def findings(payload: dict, now: float | None = None) -> list[str]:
     import operator_queue  # noqa: PLC0415  (a session with no LANE reads nothing)
     if payload.get("prompt") != operator_queue.loop_prompt():
         return []
+    import repos  # noqa: PLC0415
     import tasklist_owed as owed  # noqa: PLC0415
     from yield_to_operator import WAIT_SECONDS  # noqa: PLC0415
 
@@ -130,7 +130,7 @@ def findings(payload: dict, now: float | None = None) -> list[str]:
     keys = {owed.entry_key(e) for e in entries if e.get("status") in owed.OPEN_STATUSES}
     # A key's last write is its newest open entry's, as `record_if_stale` reads it.
     written = {key: max(e["_mtime"] for e in owed.open_entries(entries, key))
-               for key in sorted(k for k in keys if k and k[0] not in UNREAD_PREFIXES)}
+               for key in sorted(k for k in keys if k and not repos.cross_account(k[0]))}
     if written:
         with ThreadPoolExecutor(PARALLEL_READS) as pool:
             found += filter(None, pool.map(
