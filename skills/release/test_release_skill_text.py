@@ -40,8 +40,8 @@ with mock.patch.multiple(release_profile, VERSION=re.compile("0.y"), next_versio
 STEP_HEAD = re.compile(r"^\s*(\d+)\.\s+\*\*(.+?)\*\*", re.M)
 
 ORDER = ["Clean and current", "Milestone empty, read by number", "Branch",
-         "Notes source", "Consumer changes", "IDE retest", "Draft", "README and ROADMAP", "Gate",
-         "Consumer check", "Commit",
+         "Notes source", "Consumer changes", "IDE retest", "Draft", "README and ROADMAP", "Commit",
+         "Gate", "Consumer check",
          "Push", "CI", "Merge", "Adopter test green", "Tag",
          "Verify installed", "Later is empty", "Next milestone, then close", "Refinement pass",
          "Open the next release", "Back to main"]
@@ -140,8 +140,14 @@ REQUIRED = {
               "Then stop and ask: the operator reads the draft before the Commit step."],
     "README and ROADMAP": ["README.md", "docs/ROADMAP.md", "## 0.<y+1>",
                            "the same issue counts as the notes"],
-    "Gate": ["in the release worktree, in the background with its output to a file; it must "
-             "pass. Edit nothing in the worktree while it runs.",
+    "Commit": ["git add release-notes/v0.y.0.md README.md docs/ROADMAP.md",
+               "write the message to a file and run `git commit -F <file>`, in the release "
+               "worktree.",
+               "If there is nothing to commit because the work is already committed, go on to the gate."],
+    "Gate": ["in the release worktree, in the background with its output to a file; it must pass.",
+             "It reads the commit, so it runs after the Commit step. If it fails, fix it, commit the fix as in the "
+             "Commit step, and run it again on the new head.",
+             "Edit nothing in the worktree while it runs.",
              "Run `mise run local-check` only when both hold: `git status --short` and "
              "`git diff --name-only origin/main...HEAD` together list nothing but "
              "`release-notes/v0.y.0.md`, `README.md`, `docs/ROADMAP.md` and `docs/ide.md`; and main's CI, "
@@ -156,10 +162,6 @@ REQUIRED = {
                        "prints no table, it checked nothing: stop and ask the operator.",
                        "edits no consumer repo",
                        "makes no network call", "exits 2"],
-    "Commit": ["git add release-notes/v0.y.0.md README.md docs/ROADMAP.md",
-               "write the message to a file and run `git commit -F <file>`, in the release "
-               "worktree.",
-               "If there is nothing to commit because the work is already committed, go on to the push."],
     "Push": ["First prove that the notes cover all of `main`: `git fetch origin`, then "
                    f"{NOTHING_MERGED} must exit 0. If it does not, `main` moved, and "
                    "the release starts again. Commit, as in the Commit step, what the worktree holds. "
@@ -564,6 +566,14 @@ class ReleaseSkillText(unittest.TestCase):
         self.assertLess(idx["Notes source"], idx["Tag"])
         self.assertEqual(idx["Verify installed"], idx["Tag"] + 1)
         self.assertLess(idx["Verify installed"], idx["Next milestone, then close"])
+
+    def test_commit_comes_before_the_gate_in_both_texts(self):
+        """harmonic-forge#2289: the light gate reads commits only."""
+        for text in (TEXT, OTHER_TEXT):
+            heads = [head for _, head in STEP_HEAD.findall(text)]
+            commit = next(i for i, head in enumerate(heads) if head.startswith("Commit"))
+            gate = next(i for i, head in enumerate(heads) if head.startswith("Gate"))
+            self.assertLess(commit, gate, heads)
 
     def test_next_milestone_comes_before_the_close(self):
         read = self._at('select(.title=="0.<y+1>")')
