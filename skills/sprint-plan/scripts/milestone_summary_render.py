@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from lane_state import classify, stale_label
+# Stays below `lane_state`, whose import puts `tools/gh` on `sys.path`.
+from release_milestone import current_release, is_release_title, release_key
 from milestone_summary_source import MILESTONE_REPOS, FORGE_REPO, REPO_PREFIX
 
 
@@ -127,7 +129,7 @@ def _intersection(tooling: list[dict], open_keys: set[str], milestone: str) -> l
             continue
         chosen.append(record)
         claimed |= scope
-    out = ["", f"## Ready to batch — {milestone} + harmonic-forge, (t), dependency-free, non-overlapping", ""]
+    out = ["", f"### Ready to batch — {milestone}, (t), dependency-free, non-overlapping", ""]
     if not chosen:
         out.append("_Nothing qualifies._")
     else:
@@ -178,31 +180,64 @@ def render(records: list[dict], milestone: str, correction: str | None,
     # rather than between them.
     if pipeline_section:
         out += pipeline_section
-    themes: dict[str, list[dict]] = {}
-    for record in records:
-        themes.setdefault(record["fields"].get("Theme", "(no Theme)"), []).append(record)
-    for theme in sorted(themes):
-        out += ["", f"## {theme}"]
-        for record in sorted(themes[theme], key=sequence_key):
-            out += _entry(record)
+    out += _product_block("CymaGraph", milestone, records, keys)
     if blanks:
         out += ["", "## No milestone set — milestone-carrying repos only", "",
                 "_harmonic-forge is listed in its own section: its milestones are its own 0.y series._"]
         for record in sorted(blanks, key=sequence_key):
             out += _entry(record)
-    out += ["", f"## {FORGE_REPO} — its own 0.y series", "",
-            "_Its work is pulled by several ventures; its releases are independent of this one (harmonic-forge#1382)._"]
-    for record in sorted(forge, key=sequence_key):
-        out += _entry(record)
-    tooling = [r for r in records + forge if r["tooling"]]
-    out += ["", "## (t) roll-up — Lane 1 executable under the Tooling Exception", "",
-            "_Includes harmonic-forge, whose 0.y series is independent of this release._"]
+    out += _forge_block(forge, keys)
+    return "\n".join(out)
+
+
+NO_THEME = "No theme"
+
+
+def _product_block(product: str, milestone: str, records: list[dict],
+                   open_keys: set[str], lead: list[str] | None = None) -> list[str]:
+    """One product's section. hrse's `board_dashboard_products.py` parses the
+    `## Product — ` heading and the `### ` sections under it (hrse#3055)."""
+    out = ["", f"## Product — {product} — {milestone}"]
+    if lead:
+        out += ["", *lead]
+    themes: dict[str, list[dict]] = {}
+    for record in records:
+        themes.setdefault(record["fields"].get("Theme", NO_THEME), []).append(record)
+    for theme in sorted(themes, key=lambda name: (name != NO_THEME, name)):
+        out += ["", f"### {theme}"]
+        for record in sorted(themes[theme], key=sequence_key):
+            out += _entry(record)
+    tooling = [r for r in records if r["tooling"]]
+    out += ["", "### (t) roll-up — Lane 1 executable under the Tooling Exception", ""]
     if tooling:
         out += [f"{_line(r)}  _{r['tooling']}_" for r in sorted(tooling, key=sequence_key)]
     else:
         out.append("_None._")
-    out += _intersection(tooling, keys, milestone)
-    return "\n".join(out)
+    return out + _intersection(tooling, open_keys, milestone)
+
+
+def _forge_block(forge: list[dict], open_keys: set[str]) -> list[str]:
+    """Forge's current release only; every other open issue is in a count line."""
+    current = current_release([r["milestone"] for r in forge if r["milestone"]])
+    # `current` is None when no open issue has a numbered release, and None
+    # must not select the unmilestoned issues.
+    listed = [r for r in forge if current and r["milestone"] == current]
+    counts: dict[str | None, int] = {}
+    for record in forge:
+        if not current or record["milestone"] != current:
+            counts[record["milestone"]] = counts.get(record["milestone"], 0) + 1
+    titles = [t for t in counts if t]
+    releases = sorted((t for t in titles if is_release_title(t)), key=release_key)
+    others = sorted(t for t in titles if not is_release_title(t))
+    lines = [f"{title}: {counts[title]} open" for title in releases + others]
+    if None in counts:
+        lines.append(f"No milestone: {counts[None]} open")
+    lead = ["_Its work is pulled by several ventures; its own 0.y series is independent of "
+            "the CymaGraph release (harmonic-forge#1382)._"]
+    if lines:
+        lead += ["", *lines]
+    return _product_block("Forge", current or "none", listed, open_keys, lead)
+
 
 def repos_queried_line(records: list[dict]) -> str:
     """hrse#1514 AC2 — every repo queried for THIS milestone, and its
