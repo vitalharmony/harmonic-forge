@@ -2,8 +2,7 @@
 """Remove implementation worktrees whose issue has closed (harmonic-forge#1004).
 
 Nothing removed a per-issue `<stem>-<N>[a-z]?-impl` worktree once its issue
-closed, in any repo: HRSE2's `worktree-gc` knows only `hrse2-*`, and
-`hygiene --prune-worktrees` is opt-in and never sees a folder with no `.git`.
+closed, in any repo: HRSE2's `worktree-gc` knows only `hrse2-*`.
 This sweeps every such directory under the implementation roots
 (`worktree_issue._IMPL_ROOTS`) and prints one line per candidate.
 

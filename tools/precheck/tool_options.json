@@ -128,15 +128,5 @@
     "--threat-model",
     "--tier",
     "-h"
-  ],
-  "tools/gh/repo_hygiene.py": [
-    "--checkout",
-    "--checkout-only",
-    "--dry-run",
-    "--help",
-    "--manifest-repos",
-    "--prune-worktrees",
-    "--repo",
-    "-h"
   ]
 }

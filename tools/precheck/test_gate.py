@@ -117,7 +117,7 @@ class Decision3RefusalText(GateCase):
         self.assertEqual((record["key"], record["mode"], record["session"]), ("F1291", MODE, SESSION))
 
     def test_a_call_with_no_issue_prints_the_key_placeholder(self) -> None:
-        self.assertIn("FORCE <KEY> gate ", self.decide("python3 tools/gh/repo_hygiene.py --prune-worktrees"))
+        self.assertIn("FORCE <KEY> gate ", self.decide("tools/lane/lanes-claude --session x"))
 
     def test_refusal_records_are_never_overwritten(self) -> None:
         """Pass 2 (test-honesty): write the SAME id twice with different content;
@@ -154,10 +154,12 @@ class Decision3RefusalText(GateCase):
         # `--dry` resolves to l1_post's --dry-run, so it is the precheck there.
         self.assertIsNone(self.decide("python3 tools/gh/l1_post.py --issue 1 --kind ae --sha HEAD "
                                       "--branch b --file f --dry"))
-        # repo_hygiene has no `--validate`: kill_check's add token is foreign there,
-        # and `--dr` is ambiguous with nothing, so --prune-worktrees stays a real run.
-        self.assertIsNotNone(self.decide("python3 tools/gh/repo_hygiene.py --prune-worktrees --validate"))
-        self.assertIsNone(self.decide("python3 tools/gh/repo_hygiene.py --prune-worktrees --dr"))
+        # l1_post has no `--validate`: kill_check's precheck word is foreign there,
+        # so the call stays a real run.
+        self.assertIsNotNone(self.decide("python3 tools/gh/l1_post.py --issue 1 --kind ae --sha HEAD "
+                                         "--branch b --file f --validate"))
+        # `--dr` is ambiguous with nothing in post_comment, so it is the precheck.
+        self.assertIsNone(self.decide("python3 tools/gh/post_comment.py --repo o/r --issue 1 --file f --dr"))
 
     def test_lanes_claude_dry_run_in_value_position_is_launch(self) -> None:
         self.assertIsNotNone(self.decide("lanes-claude --session --dry-run"))
@@ -210,7 +212,7 @@ class Decision5Override(GateCase):
         rid = self.decide(FORCE_CMD).split("Refusal id: ")[1][:12]
         self._grant(rid)
         self.assertIsNone(self.decide(f"{FORCE_CMD} && {FORCE_CMD}"))
-        self.assertIsNotNone(self.decide(f"{FORCE_CMD} && python3 tools/gh/repo_hygiene.py --prune-worktrees"))
+        self.assertIsNotNone(self.decide(f"{FORCE_CMD} && tools/lane/lanes-claude --session x"))
         self.assertEqual(force_grant.read_grant("F1291").get("status"), "usable")
 
     def test_an_abbreviated_bound_flag_is_still_bound(self) -> None:
@@ -340,7 +342,7 @@ class Decision7FailOpen(GateCase):
 
 
 class ReforgeToolSideBackstop(GateCase):
-    """REFORGE (issuecomment-7002756185): the three formerly unbackstopped modes
+    """REFORGE (issuecomment-7002756185): the two formerly unbackstopped modes
     refuse their own real run without a receipt, however the command was spelled;
     the gate's spelling recognition is not load-bearing."""
 
@@ -363,20 +365,10 @@ class ReforgeToolSideBackstop(GateCase):
             self.assertIsNotNone(R.consume(KILL, argv, cwd=self.repo))
 
     def test_consume_refuses_each_former_unbackstopped_mode_without_a_receipt(self) -> None:
-        for tool, argv in (("tools/gh/repo_hygiene.py", ["--prune-worktrees"]),
-                           ("tools/gh/check_lane3_ready.py", ["--mark-active", "--issue", "5"]),
+        for tool, argv in (("tools/gh/check_lane3_ready.py", ["--mark-active", "--issue", "5"]),
                            ("tools/lane/lanes-claude", ["--session", "x"])):
             with self.subTest(tool=tool):
                 self.assertIsNotNone(R.consume(tool, argv, cwd=self.repo))
-
-    def test_repo_hygiene_refuses_a_real_prune_before_any_call(self) -> None:
-        import repo_hygiene  # noqa: PLC0415
-        with mock.patch.object(sys, "argv", ["repo_hygiene.py", "--prune-worktrees"]), \
-                mock.patch.object(repo_hygiene.subprocess, "run", side_effect=AssertionError("no call")), \
-                contextlib.redirect_stderr(io.StringIO()) as err, \
-                mock.patch.dict(os.environ, {"HF_CALLER_CWD": str(self.repo)}):
-            self.assertEqual(repo_hygiene.main(), 2)
-        self.assertIn("no live precheck receipt", err.getvalue())
 
     def test_check_lane3_ready_refuses_mark_active_before_any_read(self) -> None:
         import check_lane3_ready  # noqa: PLC0415
@@ -1136,7 +1128,6 @@ class RewriteToPrecheck(GateCase):
                         "--checks checks.json",
                         "python3 tools/gh/check_lane3_ready.py --issue 5 --mark-active",
                         "mise run lane3-begin -- --issue 5",
-                        "python3 tools/gh/repo_hygiene.py --prune-worktrees",
                         "python3 tools/gh/post_comment.py --repo o/r --issue 1 --file 'a b.md'",
                         f"python3 tools/lane/lane1_rebase.py {self.repo} 1291 main",
                         "tools/lane/lanes-claude --session x"):
@@ -1251,7 +1242,7 @@ class RewriteToPrecheck(GateCase):
 
     def test_a_rewrite_that_is_not_this_calls_precheck_is_refused(self) -> None:
         # AC2: whatever the builder returns is classified again.
-        for text in (FORCE_CMD, "python3 tools/gh/repo_hygiene.py --prune-worktrees --dry-run", "echo hi",
+        for text in (FORCE_CMD, "tools/lane/lanes-claude --session x --dry-run", "echo hi",
                      PRECHECK + " && " + FORCE_CMD):
             with self.subTest(text=text), mock.patch.object(gate, "precheck_command", return_value=text):
                 self.assert_refused(FORCE_CMD)

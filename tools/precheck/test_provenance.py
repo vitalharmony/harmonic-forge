@@ -1214,7 +1214,7 @@ class GateModuleText(Case):
         (repo / "checks.json").write_text("[]\n")
         payload = {"tool_name": "Bash", "tool_input": {"command": FORCE_CMD}, "session_id": SESSION,
                    "cwd": str(repo), "tool_use_id": "t-13"}
-        for command in (FORCE_CMD, "python3 tools/gh/repo_hygiene.py --prune-worktrees"):
+        for command in (FORCE_CMD, "tools/lane/lanes-claude --session x"):
             with self.subTest(command=command):
                 reason = gate.decide({**payload, "tool_input": {"command": command}})
                 self.assertIn("real run with no live precheck receipt", reason)
