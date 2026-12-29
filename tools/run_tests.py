@@ -408,11 +408,11 @@ def _run(root: Path, jobs: int = 0, only: str = "", count_file: str = "") -> int
     # harmonic-forge#1518: the checkout must come out of the run as it went in.
     untracked_before = untracked_snapshot.snapshot(ROOT.parent)
     if jobs:
-        passed, ran = parallel_tests.run(Path(__file__).resolve(), suite, root, jobs)
+        code, ran = parallel_tests.run(Path(__file__).resolve(), suite, root, jobs)
     else:
         result = _run_suite(suite)
-        passed, ran = result.wasSuccessful(), result.testsRun
-    code = untracked_snapshot.verdict(untracked_before, ROOT.parent, 0 if passed else 1)
+        code, ran = 0 if result.wasSuccessful() else 1, result.testsRun
+    code = untracked_snapshot.verdict(untracked_before, ROOT.parent, code)
     if code == 0:
         print(f"[test] OK — {ran} tests across {len(files)} files")
     return code
@@ -437,7 +437,6 @@ def command(argv: list[str]) -> int:
         parser.error("--only and --count-file go together")
     del sys.argv[1:]  # some tests read the arguments of the process they run in
     if args.only:
-        parallel_tests.end_with_parent()
         return main(only=args.only, count_file=args.count_file)
     return main(jobs=0 if args.one_by_one else parallel_tests.JOBS)
 

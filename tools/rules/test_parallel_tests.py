@@ -6,11 +6,14 @@ real suite."""
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -24,6 +27,29 @@ READS_ARGV = "import sys, unittest\nclass T(unittest.TestCase):\n    def test_ar
 FAILS = "import unittest\nclass T(unittest.TestCase):\n    def test_a(self): self.fail('planted')\n"
 PRINTS_A_COUNT = ("import unittest\nclass T(unittest.TestCase):\n"
                   "    def test_a(self): print('\\nRan 40 tests in 0.1s')\n")
+
+DIES = "import os, unittest\nclass T(unittest.TestCase):\n    def test_a(self): os.kill(os.getpid(), 9)\n"
+FIXTURE_FAILS = ("import unittest\nclass T(unittest.TestCase):\n    @classmethod\n"
+                 "    def setUpClass(cls): raise RuntimeError('planted fixture')\n    def test_a(self): pass\n")
+LEAVES_A_FILE = ("import pathlib, unittest\nclass T(unittest.TestCase):\n"
+                 "    def test_a(self): pathlib.Path(%r).write_text('left')\n")
+#: Passes only when four files are running together.
+MEETS_THREE_OTHERS = """import os, pathlib, time, unittest
+class T(unittest.TestCase):
+    def test_a(self):
+        met = pathlib.Path(%r)
+        (met / str(os.getpid())).touch()
+        limit = time.monotonic() + 30
+        while len(list(met.iterdir())) < 4 and time.monotonic() < limit:
+            time.sleep(0.01)
+        self.assertEqual(len(list(met.iterdir())), 4)
+"""
+#: `sitecustomize`: holds a child before its first line, where only its parent can stop it.
+HOLDS_CHILDREN = """import os, pathlib, sys, time
+if "--only" in sys.orig_argv:
+    (pathlib.Path(%r) / str(os.getpid())).touch()
+    time.sleep(600)
+"""
 
 #: Stands in for `run_tests.py` as the child: it writes the count that `COUNTS` gives its module.
 STUB_CHILD = """import os, sys
@@ -58,10 +84,18 @@ class RunnerCopy(unittest.TestCase):
         path.write_text(text)
         self.addCleanup(path.unlink)
 
+    def folder(self, name: str) -> Path:
+        path = self.work / name
+        path.mkdir()
+        self.addCleanup(shutil.rmtree, path, True)
+        return path
+
+    def env(self, **extra: str) -> dict[str, str]:
+        return {"PATH": os.environ["PATH"], "HOME": str(self.work), "TMPDIR": str(self.scratch),
+                "PYTHONDONTWRITEBYTECODE": "1", **extra}
+
     def start(self, *args: str) -> subprocess.CompletedProcess[str]:
-        env = {"PATH": os.environ["PATH"], "HOME": str(self.work), "TMPDIR": str(self.scratch),
-               "PYTHONDONTWRITEBYTECODE": "1"}
-        return subprocess.run([sys.executable, str(self.tools / "run_tests.py"), *args], env=env,
+        return subprocess.run([sys.executable, str(self.tools / "run_tests.py"), *args], env=self.env(),
                               cwd=self.work, capture_output=True, text=True, timeout=120)
 
     def test_the_default_starts_one_process_per_file_and_counts_every_test(self) -> None:
@@ -104,7 +138,7 @@ class RunnerCopy(unittest.TestCase):
     def test_a_nested_file_that_does_not_import_fails_the_run(self) -> None:
         self.write("nested/test_broken.py", "raise RuntimeError('planted import')\n")
         done = self.start()
-        self.assertEqual(done.returncode, 1)
+        self.assertEqual(done.returncode, 2)  # it died before it could count
         self.assertIn("planted import", done.stdout)
 
     def test_a_count_a_test_prints_is_not_counted(self) -> None:
@@ -112,6 +146,62 @@ class RunnerCopy(unittest.TestCase):
         done = self.start()
         self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
         self.assertIn("[test] OK — 3 tests", done.stdout)
+
+    def test_four_files_run_together(self) -> None:
+        met = self.folder("met")
+        (self.tools / "rules" / "test_one.py").write_text(MEETS_THREE_OTHERS % str(met))
+        for name in ("test_two.py", "test_three.py", "test_four.py"):
+            self.write(name, MEETS_THREE_OTHERS % str(met))
+        done = self.start()
+        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+
+    def test_a_killed_file_is_a_broken_run_beside_an_ordinary_failure(self) -> None:
+        """`te_run.py` reads exit 1 as failing tests it can compare with the base run's."""
+        self.write("test_bad.py", FAILS)
+        self.write("test_dies.py", DIES)
+        done = self.start()
+        self.assertEqual(done.returncode, 2, done.stderr + done.stdout)
+        self.assertIn("test_dies exited -9", done.stderr)
+
+    def test_a_class_fixture_that_fails_is_an_ordinary_failure(self) -> None:
+        self.write("test_fixture.py", FIXTURE_FAILS)
+        done = self.start()
+        self.assertEqual(done.returncode, 1, done.stderr + done.stdout)
+        self.assertIn("planted fixture", done.stdout)
+
+    def test_a_file_left_in_the_checkout_fails_the_run(self) -> None:
+        repo = self.tools.parent
+        subprocess.run(["git", "init", "-q", str(repo)], check=True, capture_output=True, env=self.env())
+        self.addCleanup(shutil.rmtree, repo / ".git", True)
+        left = repo / "left-behind.txt"
+        self.addCleanup(left.unlink, True)
+        self.write("test_leaves.py", LEAVES_A_FILE % str(left))
+        done = self.start()
+        self.assertEqual(done.returncode, 1, done.stderr + done.stdout)
+        self.assertIn("left-behind.txt", done.stderr)
+
+    def test_a_stopped_run_leaves_no_child_and_no_folder(self) -> None:
+        self.write("test_two.py", PASSES)
+        held, site = self.folder("held"), self.folder("site")
+        (site / "sitecustomize.py").write_text(HOLDS_CHILDREN % str(held))
+        runner = subprocess.Popen([sys.executable, str(self.tools / "run_tests.py")], cwd=self.work,
+                                  env=self.env(PYTHONPATH=str(site)), stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.DEVNULL)
+        self.addCleanup(runner.wait)
+        self.addCleanup(runner.kill)
+        limit = time.monotonic() + 60
+        while len(list(held.iterdir())) < 2 and time.monotonic() < limit:
+            time.sleep(0.01)
+        children = [int(path.name) for path in held.iterdir()]
+        self.assertEqual(len(children), 2)
+        runner.send_signal(signal.SIGTERM)
+        self.assertEqual(runner.wait(60), 128 + signal.SIGTERM)
+        alive = [pid for pid in children if Path(f"/proc/{pid}").exists()]
+        for pid in alive:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)
+        self.assertEqual(alive, [])
+        self.assertEqual(list(self.scratch.iterdir()), [])
 
     def test_only_needs_a_count_file(self) -> None:
         done = self.start("--only", "test_one")
@@ -128,7 +218,7 @@ class Counts(unittest.TestCase):
         self.child = self.root / "child.py"
         self.child.write_text(STUB_CHILD)
 
-    def run_with(self, counts: str) -> tuple[bool, int, str]:
+    def run_with(self, counts: str) -> tuple[int, int, str]:
         """Two modules, `m1` and `m2`, in which discovery found two tests each."""
         suite = unittest.TestSuite()
         for name in ("m1", "m2"):
@@ -139,28 +229,60 @@ class Counts(unittest.TestCase):
         self.addCleanup(err.close)
         with mock.patch.dict(os.environ, {"COUNTS": counts}), \
                 mock.patch.object(sys, "stderr", err), mock.patch.object(sys, "stdout", err):
-            passed, total = parallel_tests.run(self.child, suite, self.root, 2)
+            code, total = parallel_tests.run(self.child, suite, self.root, 2)
         err.seek(0)
-        return passed, total, err.read()
+        return code, total, err.read()
 
     def test_matching_counts_pass(self) -> None:
-        self.assertEqual(self.run_with("m1=2,m2=2")[:2], (True, 4))
+        self.assertEqual(self.run_with("m1=2,m2=2")[:2], (0, 4))
 
     def test_a_module_that_is_never_started_fails_the_run(self) -> None:
         with mock.patch.object(parallel_tests, "ordered", lambda modules: modules[1:]):
-            passed, total, said = self.run_with("m1=2,m2=2")
-        self.assertEqual((passed, total), (False, 2))
+            code, total, said = self.run_with("m1=2,m2=2")
+        self.assertEqual((code, total), (2, 2))
         self.assertIn("2 tests ran, and discovery found 4", said)
 
     def test_a_short_module_fails_even_when_the_total_matches(self) -> None:
-        passed, total, said = self.run_with("m1=1,m2=3")
-        self.assertEqual((passed, total), (False, 4))
+        code, total, said = self.run_with("m1=1,m2=3")
+        self.assertEqual((code, total), (2, 4))
         self.assertIn("m1 ran 1 tests, and discovery found 2", said)
 
     def test_a_missing_count_fails_the_run(self) -> None:
-        passed, _total, said = self.run_with("m1=none,m2=2")
-        self.assertFalse(passed)
+        code, _total, said = self.run_with("m1=none,m2=2")
+        self.assertEqual(code, 2)
         self.assertIn("m1 left no test count", said)
+
+    def test_no_more_than_four_files_run_at_once(self) -> None:
+        """Each stand-in ends on its third look, so a run with no limit starts all nine first."""
+        running: set[object] = set()
+        most = 0
+
+        class Fake:
+            def __init__(self, _runner: Path, module: str, _folder: Path) -> None:
+                nonlocal most
+                self.module, self.process, self.returncode, self.looks = module, self, 0, 0
+                running.add(self)
+                most = max(most, len(running))
+
+            def poll(self) -> int | None:
+                self.looks += 1
+                if self.looks < 3:
+                    return None
+                running.discard(self)
+                return 0
+
+            def show(self) -> None: pass
+            def ran(self) -> int: return 1
+            def problems(self, _expected: int) -> list[str]: return []
+            def broke(self, _expected: int) -> bool: return False
+
+        suite = unittest.TestSuite()
+        for number in range(9):
+            suite.addTest(type("T", (unittest.TestCase,), {
+                "test_a": lambda self: None, "__module__": f"m{number}"})("test_a"))
+        with mock.patch.object(parallel_tests, "Child", Fake):
+            self.assertEqual(parallel_tests.run(self.child, suite, self.root), (0, 9))
+        self.assertEqual(most, 4)
 
 
 if __name__ == "__main__":

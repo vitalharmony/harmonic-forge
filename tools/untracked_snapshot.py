@@ -42,9 +42,10 @@ def new_paths(before: set[str], after: set[str]) -> list[str]:
 
 
 def verdict(before: set[str] | None, root: Path, code: int) -> int:
-    """The run's final exit code, given the suite's own `code` (0 or 1).
+    """The run's final exit code, given the suite's own `code`.
 
-    A new untracked path fails the run (1) and is named, whatever the suite's result.
+    A new untracked path fails the run and is named, whatever the suite's result: 0 becomes
+    1, and a code above 1, a run that broke, stays (harmonic-forge#2260).
     When the check could not run, before or after, one stderr line says so and the
     suite's own code stands."""
     after = snapshot(root) if before is not None else None
@@ -59,4 +60,4 @@ def verdict(before: set[str] | None, root: Path, code: int) -> int:
           "(harmonic-forge#1518); a test must not write into the checkout:", file=sys.stderr)
     for path in new:
         print(f"[test]   {path}", file=sys.stderr)
-    return 1
+    return max(code, 1)
