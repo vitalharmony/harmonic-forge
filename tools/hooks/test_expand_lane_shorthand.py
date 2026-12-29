@@ -719,7 +719,98 @@ class LiveIssueAggregateFetchCap(unittest.TestCase):
         ):
             result = _run(prompt)
         expanded = result["hookSpecificOutput"]["additionalContext"]
-        self.assertLess(len(expanded), 80000)
+        self.assertLessEqual(len(expanded), m._TOTAL_CHAR_CAP)
+
+
+class MachineTextAndTotalCap(unittest.TestCase):
+    """harmonic-forge#1778: nothing is expanded on machine-written text, and the
+    whole output stays under the size at which Claude Code cuts it."""
+
+    def _context(self, prompt: str, body: str = "x" * 9000, comments: int = 12, lane: str = "1"):
+        """`(output, number of issue fetches)` for one prompt."""
+        issue = json.dumps({
+            "title": "t", "state": "OPEN", "updatedAt": "2026-01-01T00:00:00Z", "body": body,
+            "comments": [{"author": {"login": "u"}, "createdAt": f"2026-01-{i + 1:02d}T00:00:00Z",
+                          "body": f"c{i} " + "z" * 1400 + "\n<!-- l1-post v1; kind=discussion; posted-by=LANE1 -->"}
+                         for i in range(comments)]})
+        with mock.patch.dict(os.environ, {"LANE": lane}), mock.patch.object(
+                m.subprocess, "run", return_value=_fake_gh_result(stdout=issue)) as run:
+            result = _run(prompt)
+        return (result["hookSpecificOutput"]["additionalContext"] if result else ""), run.call_count
+
+    def test_a_task_notification_is_not_expanded_or_fetched(self):
+        text = "<task-notification>\n<summary>H26 is L3F</summary>\n</task-notification>"
+        self.assertEqual(self._context(text), ("", 0))
+
+    def test_a_failed_envelope_test_expands_as_before(self):
+        with mock.patch("batch_provenance.injected_envelope", side_effect=RuntimeError):
+            output, fetches = self._context("<task-notification>H26</task-notification>")
+        self.assertIn("### vitalharmony/hrse#26", output)
+        self.assertEqual(fetches, 1)
+
+    def test_an_envelope_naming_batch_still_prints_the_refusal(self):
+        output, fetches = self._context("BATCH F1\n<task-notification>H26</task-notification>")
+        self.assertIn("BATCH", output)
+        self.assertNotIn("Lane-shorthand expansion", output)
+        self.assertEqual(fetches, 0)
+
+    def test_four_large_issues_fit_and_each_trim_is_named(self):
+        output, fetches = self._context("H26 H27 H28 H29")
+        self.assertLessEqual(len(output), 9500)
+        self.assertEqual(fetches, 4)
+        last = output.splitlines()[-1]
+        for number in (26, 27, 28, 29):
+            self.assertIn(f"### vitalharmony/hrse#{number} -- t [OPEN]", output)
+            self.assertIn(f"`gh api repos/vitalharmony/hrse/issues/{number}/comments --paginate`", last)
+            self.assertIn(f"`gh api repos/vitalharmony/hrse/issues/{number} --jq .body`", last)
+
+    def test_the_oldest_comments_go_first_and_the_body_stays_whole(self):
+        output, _ = self._context("H26", body="short body", comments=8)
+        self.assertLessEqual(len(output), 9500)
+        self.assertIn("short body", output)
+        self.assertIn("\nc7 ", output)
+        self.assertNotIn("\nc0 ", output)
+        self.assertNotIn("--jq .body", output.splitlines()[-1])
+
+    def test_lane3_is_pointed_at_the_filtered_fetch_only(self):
+        output, _ = self._context("H26 H27", lane="3")
+        self.assertLessEqual(len(output), 9500)
+        last = output.splitlines()[-1]
+        self.assertIn("`fetch_lane1_context.py --repo vitalharmony/hrse --issue 26`", last)
+        self.assertNotIn("gh api", last)
+
+    def test_many_unfetched_issues_collapse_to_one_line(self):
+        numbers = range(1300, 1384)
+        output, fetches = self._context(" ".join(f"H{n}" for n in numbers))
+        self.assertLessEqual(len(output), 9500)
+        self.assertEqual(fetches, 4)
+        line = next(li for li in output.splitlines() if li.startswith("Not fetched"))
+        self.assertEqual([n for n in numbers if f"vitalharmony/hrse#{n}" not in line], [1300, 1301, 1302, 1303])
+
+    def test_more_issues_than_fit_ends_with_a_count(self):
+        output, _ = self._context(" ".join(f"H{n}" for n in range(1000, 1600)))
+        self.assertLessEqual(len(output), 9500)
+        self.assertRegex(output.splitlines()[-1], r"^[1-9]\d* named issue\(s\) are not listed here")
+
+    def test_a_long_prompt_naming_no_issue_fits(self):
+        output, fetches = self._context("L3F " + "word " * 6000)
+        self.assertLessEqual(len(output), 9500)
+        self.assertIn("...[truncated, ", output)
+        self.assertEqual(fetches, 0)
+
+    def test_a_failed_fetch_keeps_its_notice_beside_large_issues(self):
+        real = m.fetch_issue_context
+        with mock.patch.object(m, "fetch_issue_context",
+                               side_effect=lambda r, n: None if n == "27" else real(r, n)):
+            output, _ = self._context("H26 H27 H28")
+        self.assertLessEqual(len(output), 9500)
+        self.assertIn("### vitalharmony/hrse#27\n(live fetch failed", output)
+
+    def test_an_output_under_the_cap_is_not_rebuilt(self):
+        with mock.patch.object(m, "_fit", side_effect=AssertionError("rebuilt")):
+            output, fetches = self._context("H26", body="b", comments=1)
+        self.assertTrue(output.endswith(m._render_issue("vitalharmony/hrse", "26", 8, 4000)))
+        self.assertEqual(fetches, 1)
 
 
 class BatchAuthorizationTests(unittest.TestCase):

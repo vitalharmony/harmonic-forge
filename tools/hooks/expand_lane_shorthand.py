@@ -343,11 +343,22 @@ _COMMENT_CHAR_CAP = 1500
 _MAX_LIVE_FETCHES = 4
 _FETCH_TIMEOUT_SECONDS = 5
 
+# harmonic-forge#1778: Claude Code replaces a hook output over 10,000
+# characters with a 2 KB preview, which loses the re-read when it is largest.
+_TOTAL_CHAR_CAP = 9500
+#: Room for `_truncate`'s own suffix, which it adds after its limit.
+_TRUNCATE_SUFFIX = 45
+
 
 def _truncate(text: str, cap: int) -> str:
     if len(text) <= cap:
         return text
     return text[:cap] + f"\n...[truncated, {len(text) - cap} more characters]"
+
+
+def _cut(text: str, limit: int) -> str:
+    """`text` in at most `limit` characters, `_truncate`'s suffix included."""
+    return text if len(text) <= limit else _truncate(text, max(0, limit - _TRUNCATE_SUFFIX))
 
 
 def _lane1_comment_filter():
@@ -399,7 +410,9 @@ def fetch_issue_context(repo: str, number: str, timeout: int = _FETCH_TIMEOUT_SE
     rather than ever blocking the prompt on a fetch problem.
 
     `lane` defaults to the session's `LANE`; for Lane 3 only Lane-1 comments
-    are shown (harmonic-forge#698, see `_lane3_view`)."""
+    are shown (harmonic-forge#698, see `_lane3_view`). The filtered data stays
+    in `_FETCHED` for this run, so `_fit` can render it smaller without a
+    second fetch (harmonic-forge#1778)."""
     if lane is None:
         lane = os.environ.get("LANE", "")
     try:
@@ -431,6 +444,21 @@ def fetch_issue_context(repo: str, number: str, timeout: int = _FETCH_TIMEOUT_SE
                          "pull request; its body and comments are withheld.")
         else:
             comments, lane_note = _lane3_view(comments)
+    _FETCHED[(repo, number)] = {**data, "body": body, "comments": comments,
+                                "lane": lane, "lane_note": lane_note}
+    return _render_issue(repo, number, _MAX_COMMENTS_SHOWN, _BODY_CHAR_CAP)
+
+
+#: `(repo, number)` -> the data `fetch_issue_context` read in this run, after
+#: the Lane 3 filter. `main` clears it.
+_FETCHED: dict[tuple[str, str], dict] = {}
+
+
+def _render_issue(repo: str, number: str, max_comments: int, body_cap: int) -> str:
+    """One fetched issue's block: its newest `max_comments` comments, and its
+    body cut to `body_cap`."""
+    data = _FETCHED[(repo, number)]
+    comments, lane, lane_note = data["comments"], data["lane"], data["lane_note"]
     lines = [
         f"### {repo}#{number} -- {data.get('title') or '(no title)'} "
         f"[{data.get('state') or '?'}]",
@@ -438,11 +466,11 @@ def fetch_issue_context(repo: str, number: str, timeout: int = _FETCH_TIMEOUT_SE
         *([lane_note] if lane_note else []),
         "",
         "Body:",
-        _truncate(body, _BODY_CHAR_CAP),
+        _truncate(data["body"], body_cap),
     ]
     if comments:
         lines.append("")
-        shown = comments[-_MAX_COMMENTS_SHOWN:]
+        shown = comments[max(0, len(comments) - max_comments):]
         omitted = len(comments) - len(shown)
         if omitted > 0:
             # Lane 3 is pointed at the filtered fetch, never the full thread.
@@ -460,6 +488,90 @@ def fetch_issue_context(repo: str, number: str, timeout: int = _FETCH_TIMEOUT_SE
             lines.append(f"--- {author} @ {c.get('createdAt') or '?'} ---")
             lines.append(_truncate(c.get("body") or "(empty)", _COMMENT_CHAR_CAP))
     return "\n".join(lines)
+
+
+_EXPANSION_HEAD = "Lane-shorthand expansion (harmonic-forge#383):\n"
+_REREAD_HEAD = ("Live issue re-read, mechanically enforced on every trigger "
+                "(harmonic-forge#397, R-0212):\n\n")
+
+
+def _shrink_issue(ref: tuple[str, str], block: str, limit: int) -> tuple[str, bool]:
+    """`(block, body was cut)` in at most `limit` characters: oldest comments go
+    first, one at a time, then the body. The heading line always stays."""
+    if ref not in _FETCHED:
+        return _cut(block, limit), True
+    for count in range(min(len(_FETCHED[ref]["comments"]), _MAX_COMMENTS_SHOWN), -1, -1):
+        smaller = _render_issue(*ref, count, _BODY_CHAR_CAP)
+        if len(smaller) <= limit:
+            return smaller, False
+    room = limit - len(_render_issue(*ref, 0, 0))
+    return (_render_issue(*ref, 0, room) if room > 0 else block.split("\n", 1)[0]), True
+
+
+def _trim_note(trimmed: list[tuple[tuple[str, str], bool]], lane: str) -> str:
+    """The last line: each trimmed issue and the command that reads the rest."""
+    notes = []
+    for (repo, number), body_cut in trimmed:
+        if lane == "3":  # never the full thread (R-0163)
+            how = f"`fetch_lane1_context.py --repo {repo} --issue {number}`"
+        else:
+            how = f"`gh api repos/{repo}/issues/{number}/comments --paginate`"
+            if body_cut:
+                how += f" and `gh api repos/{repo}/issues/{number} --jq .body`"
+        notes.append(f"{repo}#{number}: {how}")
+    return "Trimmed to fit this hook's size limit. Read the rest with -- " + "; ".join(notes)
+
+
+def _fit(receipt: str, expanded: str, blocks: list[tuple[tuple[str, str], str | None]],
+         skipped: list[tuple[str, str]]) -> str:
+    """The same content as `main` prints, inside `_TOTAL_CHAR_CAP`
+    (harmonic-forge#1778). `blocks` pairs each issue with its full block, or
+    None when the fetch failed. The receipt is never trimmed."""
+    lane = os.environ.get("LANE", "")
+    left = _TOTAL_CHAR_CAP - (len(receipt) + 2 if receipt else 0)
+    named = bool(blocks or skipped)
+    if expanded:
+        expanded = _cut(_EXPANSION_HEAD + expanded, left // 2 if named else left)
+    if not named:
+        return "\n\n".join(p for p in (receipt, expanded) if p)
+    parts = {ref: _failed_block(ref) for ref, block in blocks if block is None}
+    fetched = [(ref, block) for ref, block in blocks if block is not None]
+    tail = [f"Not fetched -- more than {_MAX_LIVE_FETCHES} issue references in one prompt; re-read "
+            "these manually before acting: " + ", ".join(f"{r}#{n}" for r, n in skipped)] if skipped else []
+    fixed = (len(expanded) + 2 + len(_REREAD_HEAD) + sum(len(p) + 2 for p in [*parts.values(), *tail])
+             + len(_trim_note([(ref, True) for ref, _ in fetched], lane)))
+    trimmed = []
+    for ref, block in fetched:
+        limit = max(0, (left - fixed) // len(fetched) - 2)
+        parts[ref] = block
+        if len(block) > limit:
+            parts[ref], body_cut = _shrink_issue(ref, block, limit)
+            trimmed.append((ref, body_cut))
+    if trimmed:
+        tail.append(_trim_note(trimmed, lane))
+    reread = _REREAD_HEAD + "\n\n".join([*(parts[ref] for ref, _ in blocks), *tail])
+    room = left - (len(expanded) + 2 if expanded else 0)
+    if len(reread) > room:
+        reread = reread[:max(0, room - 80)]
+        missing = sum(not re.search(rf"{re.escape(f'{r}#{n}')}(?!\d)", reread)
+                      for r, n in [*(ref for ref, _ in blocks), *skipped])
+        reread += f"\n{missing} named issue(s) are not listed here: re-read them manually."
+    return "\n\n".join(p for p in (receipt, expanded, reread) if p)
+
+
+def _failed_block(ref: tuple[str, str]) -> str:
+    return (f"### {ref[0]}#{ref[1]}\n(live fetch failed -- network/auth/"
+            f"rate-limit/deleted; re-read manually before acting)")
+
+
+def _machine_written(prompt: str) -> bool:
+    """Whether the harness wrote this prompt, not a person (harmonic-forge#1778).
+    An import or test that fails reads as a person: the prompt is expanded."""
+    try:
+        from batch_provenance import injected_envelope  # noqa: PLC0415
+        return injected_envelope(prompt) is not None
+    except Exception:  # noqa: BLE001
+        return False
 
 
 #: The literal uppercase token, at the START of a line. Lowercase "batch" in
@@ -1694,10 +1806,11 @@ def main() -> None:
         record_attention(prompt, payload)
     except Exception:
         pass
+    _FETCHED.clear()
     try:
-        doc_text = DOC_PATH.read_text(encoding="utf-8")
-        expanded = annotate(prompt, doc_text)
-        refs = collect_live_issue_refs(prompt, doc_text)
+        doc_text = "" if _machine_written(prompt) else DOC_PATH.read_text(encoding="utf-8")
+        expanded = annotate(prompt, doc_text) if doc_text else prompt
+        refs = collect_live_issue_refs(prompt, doc_text) if doc_text else []
         try:
             refs = [ref for ref in refs if _manifest_scope().home_project(ref[0])]
         except Exception:  # the expansion still prints; nothing is fetched
@@ -1712,34 +1825,32 @@ def main() -> None:
     if batch_receipt:
         context_parts.append(batch_receipt)
     if expanded != prompt:
-        context_parts.append("Lane-shorthand expansion (harmonic-forge#383):\n" + expanded)
+        context_parts.append(_EXPANSION_HEAD + expanded)
+    fetched: list = []
+    fetch_refs, skipped_refs = refs[:_MAX_LIVE_FETCHES], refs[_MAX_LIVE_FETCHES:]
     if refs:
         live_blocks = []
-        fetch_refs, skipped_refs = refs[:_MAX_LIVE_FETCHES], refs[_MAX_LIVE_FETCHES:]
         for repo, number in fetch_refs:
             try:
                 block = fetch_issue_context(repo, number)
             except Exception:
                 block = None
-            live_blocks.append(
-                block
-                or f"### {repo}#{number}\n(live fetch failed -- network/auth/"
-                   f"rate-limit/deleted; re-read manually before acting)"
-            )
+            fetched.append(((repo, number), block or None))
+            live_blocks.append(block or _failed_block((repo, number)))
         for repo, number in skipped_refs:
             live_blocks.append(
                 f"### {repo}#{number}\n(not fetched -- more than "
                 f"{_MAX_LIVE_FETCHES} issue references in one prompt; "
                 f"re-read this one manually before acting)"
             )
-        context_parts.append(
-            "Live issue re-read, mechanically enforced on every trigger "
-            "(harmonic-forge#397, R-0212):\n\n" + "\n\n".join(live_blocks)
-        )
+        context_parts.append(_REREAD_HEAD + "\n\n".join(live_blocks))
+    context = "\n\n".join(context_parts)
+    if len(context) > _TOTAL_CHAR_CAP:
+        context = _fit(batch_receipt, expanded if expanded != prompt else "", fetched, skipped_refs)
     print(json.dumps({
         "hookSpecificOutput": {
             "hookEventName": "UserPromptSubmit",
-            "additionalContext": "\n\n".join(context_parts),
+            "additionalContext": context,
         }
     }))
 
