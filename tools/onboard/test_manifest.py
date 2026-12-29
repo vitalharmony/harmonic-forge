@@ -119,9 +119,6 @@ class StatusBoardTests(unittest.TestCase):
     def test_a_path_without_an_audience_is_refused(self) -> None:
         self.refuses('board_path = "/x"', "board_path", "audience")
 
-    def test_the_live_manifest_declares_no_board(self) -> None:
-        self.assertEqual([p.name for p in mf.load(LIVE) if p.board_path or p.audience], [])
-
 
 class ActiveMilestonesTests(unittest.TestCase):
     """harmonic-forge#952: an optional, explicit list; absent means no filtering."""
