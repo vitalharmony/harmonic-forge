@@ -3,6 +3,9 @@
 
 Each manifest fixture is a scratch file named by `FORGE_PROJECTS_MANIFEST`; the
 checked-in manifest is read only where a test says so.
+
+Size analysis: one responsibility, `repos.py` and what each hook does with its answer.
+It belongs together because every case swaps the manifest and task store through `Case`.
 """
 from __future__ import annotations
 
@@ -15,6 +18,7 @@ import re
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -28,6 +32,7 @@ import expand_lane_shorthand as shorthand  # noqa: E402
 import operator_queue  # noqa: E402
 import park_grant  # noqa: E402
 import reconcile_tasklist  # noqa: E402
+import record_tasklist_post  # noqa: E402
 import repos  # noqa: E402
 import require_probed_operator_commands as probed  # noqa: E402
 import tasklist_hold as hold  # noqa: E402
@@ -152,6 +157,12 @@ class AnotherAccountsNewLetter(Case):
         with self.assertRaisesRegex(RuntimeError, "Z4 is on another account"):
             hold.issue_in_later("Z4")
 
+    def test_the_refusal_names_the_rename_way_out(self) -> None:
+        refusal = self.update(1, status="completed") or ""
+        self.assertIn("Z4 is on the someone account", refusal)
+        self.assertIn('rename it to "Z4 — closed"', refusal)
+        self.reads.assert_not_called()
+
     def test_another_lanes_post_records_nothing(self) -> None:
         self.assertFalse(owed.record_if_stale("acme/app", 4, "handoff", "2099-01-01T00:00:00Z", SESSION))
         self.assertEqual(owed.markers(SESSION), [])
@@ -170,6 +181,24 @@ class LowercaseLetter(Case):
             self.assertEqual(hold._repo_for("Z"), "acme/app")
             self.assertEqual(owed.key_for("acme/app", 4), "Z4")
 
+    def test_rewriting_the_entry_settles_what_a_gh_command_owes(self) -> None:
+        self.manifest(project("z", "acme/app", "acme"))
+        self.entry(1, "Z4 — closed", owner="operator")
+        rewrite = {"tool_name": "TaskUpdate", "session_id": SESSION,
+                   "tool_input": {"taskId": "1", "subject": "Z4 — closed"}}
+        for command in ("gh issue close 4 --repo acme/app",
+                        "gh pr create --repo acme/app --title 'x (#4)' --body b"):
+            posted = {"tool_name": "Bash", "session_id": SESSION, "tool_input": {"command": command}}
+            with self.subTest(command=command), \
+                    mock.patch.object(batch_auth, "REPO_PREFIXES", {"acme/app": "z"}), \
+                    mock.patch.object(sys, "stdin", io.StringIO(json.dumps(posted))):
+                record_tasklist_post.main()
+                self.assertEqual([m["key"] for m in owed.markers(SESSION)], ["Z4"])
+                later = time.time() + 60
+                os.utime(self.tmp / "tasks" / SESSION / "1.json", (later, later))
+                self.assertEqual(hold.posttooluse_decide(rewrite), "Z4")
+                self.assertEqual(owed.markers(SESSION), [])
+
 
 class UnreadableManifest(Case):
     """A hook that only needs to know an entry names an issue works as it did before
@@ -177,7 +206,8 @@ class UnreadableManifest(Case):
 
     #: How the file can be unusable. None: there is no file.
     BAD = {"missing": None, "malformed": b"[[project\n", "not utf-8": b"# caf\xe9\n",
-           "invalid": project("Z", "acme/app", "a").encode() * 2}
+           "invalid": project("Z", "acme/app", "a").encode() * 2,
+           "no owner in repo": project("Z", "app", "a").encode()}
 
     def broken(self):
         for name, content in self.BAD.items():
@@ -196,6 +226,14 @@ class UnreadableManifest(Case):
                 with self.assertRaisesRegex(RuntimeError, re.escape(name)):
                     ask()
 
+    def test_the_same_holds_when_the_manifest_module_cannot_load(self) -> None:
+        with mock.patch.dict(sys.modules, {"manifest": None}):
+            self.assertEqual(owed.entry_key({"subject": "Q2 — x"}), "Q2")
+            self.assertFalse(tier._only_a_park_line("PARK F1\nImplement F1169"))
+            for ask in (repos.prefix_table, lambda: repos.cross_account("F")):
+                with self.assertRaisesRegex(RuntimeError, "cannot read projects.toml"):
+                    ask()
+
     def test_the_last_entry_for_a_key_stays_and_the_refusal_names_the_file(self) -> None:
         self.entry(1, "F1 — closed")
         for name in self.broken():
@@ -210,6 +248,15 @@ class UnreadableManifest(Case):
             self.assertIsNone(self.update(1, subject="F1 — posted"))
             self.assertIsNone(self.update(2, status="completed"))
             self.assertIsNone(self.update(3, status="deleted"))
+
+    def test_a_new_entry_for_any_letter_needs_only_an_owner(self) -> None:
+        for _ in self.broken():
+            for owner, verdict in (({}, "deny"), ({"owner": "operator"}, "allow")):
+                got, reason = hold.pretooluse_decide({
+                    "tool_name": "TaskCreate", "session_id": SESSION,
+                    "tool_input": {"subject": "Q2 — draft the answer", "metadata": owner}})
+                self.assertEqual(got, verdict)
+                self.assertEqual("metadata.owner must be one of" in reason, verdict == "deny")
 
     def test_park_still_grants(self) -> None:
         """The operator's own line is the way past the hold while the file is broken."""

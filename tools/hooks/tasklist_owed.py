@@ -169,7 +169,9 @@ def record(key: str, kind: str, session: str | None = None,
         # only litter the store (and is what a test run, which unsets the
         # session id in run_tests.py, would otherwise do).
         return False
-    # One marker per key, always overwritten; the latest wins.
+    # One marker per key, always overwritten; the latest wins. In capitals, as a task
+    # entry writes it: a letter may be registered in lowercase (harmonic-forge#2033).
+    key = key.upper()
     return _write(session, key, {"key": key, "kind": kind}, now)
 
 

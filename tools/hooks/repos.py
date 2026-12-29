@@ -27,9 +27,7 @@ def _table(path: Path) -> tuple[dict[str, tuple[str | None, str | None]], Except
     import manifest  # noqa: PLC0415
     try:
         return {p.prefix.upper(): (p.repo, p.account) for p in manifest.load(path)}, None
-    except manifest.ManifestError as exc:
-        return {}, exc
-    except Exception as exc:  # noqa: BLE001 -- a file that is not UTF-8, for one
+    except Exception as exc:  # noqa: BLE001 -- not every error of the loader's names the file
         return {}, RuntimeError(f"cannot read {path}: {exc}")
 
 

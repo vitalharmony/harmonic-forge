@@ -84,8 +84,8 @@ under the ambient credentials: an open entry for it is denied, naming the accoun
 (`rules/lane-shorthand.md`: an empty result is never absence), and a
 `<KEY> — closed` entry may be completed on the lane's own word, because its state
 cannot be read here. When `projects.toml` cannot be read, any capital letter and
-digits count as a key, and an update that would take the last open entry for one off
-the list is denied, naming the file.
+digits count as a key: an open entry for one needs its owner, as every key's does,
+and an update that would take the last one off the list is denied, naming the file.
 
 The deny is JSON on stdout with exit 0, because HRSE2 wraps every forge hook
 in `|| true` (AC0, probed on Claude Code 2.1.305).
