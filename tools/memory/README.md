@@ -112,7 +112,9 @@ record, each with a session and turn id and, where required, a failure key
 `failure_classes.json`). An optional `--event <id>`
 (`[a-z0-9][a-z0-9-]{0,31}`, secret-scanned, null when absent) groups the slips
 of one bundled event: records sharing it within one session count once in
-`fold_due.py` and D1, and every other record counts once. `failure_store.py` projects it into SQLite, a derived
+`fold_due.py` and D1, and every other record counts once. Each record also says
+where it was captured: `cwd`, `repo_source` (`flag`, `derived` or `unresolved`)
+and, when `--repo` disagrees with the checkout, `repo_derived`. `failure_store.py` projects it into SQLite, a derived
 store that is rebuilt, never migrated.
 
 | what | where |
