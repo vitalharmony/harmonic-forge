@@ -83,7 +83,7 @@ class StatusBoardTests(unittest.TestCase):
     def refuses(self, extra: str, *fragments: str) -> None:
         with self.assertRaises(mf.ManifestError) as ctx:
             self.load(extra)
-        for fragment in ("alpha", *fragments):
+        for fragment in (": alpha ", *fragments):
             self.assertIn(fragment, str(ctx.exception))
 
     def test_both_keys_load(self) -> None:
@@ -106,7 +106,7 @@ class StatusBoardTests(unittest.TestCase):
 
     def test_a_malformed_path_is_refused(self) -> None:
         for value in ('""', '"alpha"', '"/"', '"/a/b"', '"/a/"', '"/Alpha"', '"/a b"',
-                      '"/a?x"', r'"/a\n"', "1"):
+                      '"/a?x"', r'"/a\n"', '"/-a"', '"/a-"', '"/a--b"', "1"):
             with self.subTest(value):
                 self.refuses(f'board_path = {value}\naudience = "client"', "board_path")
 
