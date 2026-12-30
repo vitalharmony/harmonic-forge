@@ -38,7 +38,7 @@ DEFAULT_ROOT = Path.home() / "Harmonic_Projects" / "reports" / "release-reviews"
 FORGE_NAME = "harmonic-forge"
 _TAG = re.compile(r"^v(\d+)\.(\d+)\.0$")
 BOOTSTRAP = ("no lower vX.Y.0 tag is an ancestor of {to}, and no earlier ledger covers {repo}: "
-             "pass --from <tag-or-sha>, or put a ledger that covers {repo} under {root}")
+             "{start}put a ledger that covers {repo} under {root}")
 
 
 class Refused(ValueError):
@@ -108,7 +108,8 @@ def resolve(path: Path, repo: str, to: str | None, start: str | None, past: list
     elif hit := _earlier(path, repo, end, past):
         kind, first = "ledger-sha", hit[1]["sha"]
     else:
-        raise Refused(BOOTSTRAP.format(to=to or "HEAD", repo=repo, root=root))
+        raise Refused(BOOTSTRAP.format(
+            to=to or "HEAD", repo=repo, root=root, start="pass --from <tag-or-sha>, or " if to else ""))
     commits = int(_git(path, "rev-list", "--count", f"{first}..{end}") or 0)
     if to and not commits:
         raise Refused(f"{first[:12]}..{to} holds no commits: pass an earlier --from")
@@ -126,13 +127,13 @@ def limits_from(path: Path | None) -> dict[str, float] | None:
 
 
 def measurements(ranges: list[Range], work: Path, now: datetime.datetime) -> list[dict]:
-    rows = measure.state(now)
+    rows = measure.state(now) + measure.clis(measure.FORGE)  # one machine, whichever repos are given
     for one in ranges:
         snapshot = review_preflight.bounded_scan.snapshot_path(one.repo, review_preflight.SCOPE)
         rows += measure.issues(one.repo, snapshot, now) + measure.areas(one.repo, one.path)
         if one.repo.endswith(f"/{FORGE_NAME}"):  # its rules, pins and scripts; hrse measures its own
             rows += (measure.rules(one.repo, one.path) + measure.pins(one.repo, one.path)
-                     + measure.clis(one.path) + measure.scripts(one.repo, one.path, work))
+                     + measure.scripts(one.repo, one.path, work))
     return rows
 
 

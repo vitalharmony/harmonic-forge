@@ -127,6 +127,11 @@ def _hook_fires() -> dict[str, int] | None:
     return counts
 
 
+def _places(value: object) -> list[str]:
+    """The registry writes `wired_in` as a list, or as one comma-separated string."""
+    return [place.strip() for place in value.split(",")] if isinstance(value, str) else list(value)
+
+
 def rules(repo: str, root: Path) -> list[dict]:
     try:
         entries = tomllib.loads((root / "tools/rules/registry.toml").read_text(encoding="utf-8"))["rule"]
@@ -147,7 +152,7 @@ def rules(repo: str, root: Path) -> list[dict]:
         scripts = sorted({Path(hook["script"]).name for hook in bound})
         rows.append(row("rule", entry["id"], repo, {
             "hooks": scripts,
-            "wired_in": sorted({where for hook in bound for where in hook.get("wired_in", [])}),
+            "wired_in": sorted({where for hook in bound for where in _places(hook.get("wired_in", []))}),
             "not_in_settings": (unavailable(f"missing: {', '.join(absent)}") if absent
                                 else [s for s in scripts if s not in wired]),
             "fires": (unavailable("no hook events in the store (harmonic-forge#1782)") if fires is None

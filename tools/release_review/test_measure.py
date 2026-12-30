@@ -39,6 +39,8 @@ class MeasureTests(Fixture):
         rows = by_id(measure.rules(FORGE, self.forge))
         self.assertEqual(rows["rule:R-0001"]["hooks"], ["guard.py", "loose.py"])
         self.assertEqual(rows["rule:R-0001"]["not_in_settings"], ["loose.py"])
+        self.assertEqual(rows["rule:R-0001"]["wired_in"], ["forge"])
+        self.assertEqual(rows["rule:R-0002"]["wired_in"], ["a/b.json", "project settings"])
         self.assertIn("unavailable", rows["rule:R-0001"]["fires"])
         self.assertIn("unavailable", rows["rule:R-0003"])
         events = [{"actor": "hook:guard"}, {"actor": "hook:guard"}, {"actor": "hook:other"}]

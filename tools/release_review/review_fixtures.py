@@ -24,7 +24,7 @@ id = "R-0001"
 hooks = [{script = "guard.py", wired_in = ["forge"]}, "tools/hooks/loose.py"]
 [[rule]]
 id = "R-0002"
-hooks = []
+hooks = [{script = "guard.py", wired_in = "project settings, a/b.json"}]
 [[rule]]
 id = "R-0003"
 """

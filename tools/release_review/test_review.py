@@ -7,6 +7,7 @@ import json
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from review_fixtures import FORGE, HRSE, NOW, Fixture, git  # noqa: E402
@@ -99,6 +100,10 @@ class CommandTests(Case):
     def setUp(self) -> None:
         super().setUp()
         self.fresh_telemetry()
+        self.write(self.forge, "tools/lane/cross_family_call.sh", "").chmod(0o755)
+        patch = mock.patch.object(review.measure, "FORGE", self.forge)  # whose CLI list is read
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def test_a_full_run_starts_no_agent_and_repeats_no_row_id(self):
         started = self.guard_programs(*VERSIONS)
@@ -158,6 +163,33 @@ class CommandTests(Case):
         self.assertEqual(previous, {HRSE: "hrse-v3.1.0", FORGE: "forge-v0.4.0"})
         compared = self.read("hrse-v3.2.0", "diff.json")
         self.assertEqual([compared[HRSE]["new"], compared[FORGE]["removed"]], [[], []])
+
+    def test_a_review_without_forge_keeps_the_machines_rows_and_their_decisions(self):
+        other = self.checkout("hrse", HRSE)
+        self.commit(other, "v3.0.0")
+        self.commit(other, "v3.1.0")
+        self.guard_programs(*VERSIONS)
+        self.assertEqual(self.run_review("--to", "v0.4.0")[0], 0)
+        path = self.root / "forge-v0.4.0" / "ledger.json"
+        first, made = self.read("forge-v0.4.0"), {"verdict": "fix", "status": "open", "date": "2026-12-29"}
+        next(row for row in first["rows"] if row["id"] == "dependency:claude")["last_decision"] = made
+        path.write_text(json.dumps(first), encoding="utf-8")
+        self.assertEqual(self.run_review("--to", "v3.1.0", repos=(other,))[0], 0)
+        compared = self.read("hrse-v3.1.0", "diff.json")[review.ledger.HOST]
+        self.assertEqual((compared["removed"], compared["open"]), ([], ["dependency:claude"]))
+        self.commit(self.forge, "v0.5.0")
+        self.assertEqual(self.run_review("--to", "v0.5.0")[0], 0)
+        rows = {row["id"]: row for row in self.read("forge-v0.5.0")["rows"]}
+        self.assertEqual(rows["dependency:claude"]["last_decision"], made)
+
+    def test_a_further_repo_no_ledger_covers_is_refused_and_told_the_one_way_out(self):
+        other = self.checkout("hrse", HRSE)
+        self.commit(other)
+        self.guard_programs(*VERSIONS)
+        code, shown = self.run_review("--to", "v0.4.0", repos=(self.forge, other))
+        self.assertEqual(code, 2)
+        self.assertIn(f"put a ledger that covers {HRSE}", shown)
+        self.assertNotIn("--from", shown)
 
     def test_a_by_hand_ledger_bounds_a_range_but_is_no_baseline(self):
         self.guard_programs(*VERSIONS)
