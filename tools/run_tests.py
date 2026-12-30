@@ -353,6 +353,8 @@ def _run(root: Path) -> int:
     # not setdefault: before this, any test reaching `telemetry/emit.py` wrote
     # the operator's real store.
     os.environ["HARMONIC_FORGE_TELEMETRY_STORE"] = str(archive_root / "store")
+    # harmonic-forge#2283: a check that a test runs never writes to CI's log file.
+    os.environ.pop("CODE_CHECK_LOG", None)
     # harmonic-forge#1076: a suite calling a guarded tool's main() must neither
     # be refused nor write the session's real preflight receipts.
     os.environ["PREFLIGHT_RECEIPT_DIR"] = str(archive_root / "preflight")

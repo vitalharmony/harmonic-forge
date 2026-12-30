@@ -72,7 +72,7 @@ class Wiring(Workflow):
     def test_the_steps_are_exactly_these_in_this_order(self):
         order = [self.index(needle) for needle in (
             "actions/checkout@", "id: reuse", "jdx/mise-action@", "mise run ci-check",
-            "id: tested", "actions/upload-artifact@")]
+            "name: Keep the code checks' log lines", "id: tested", "name: Record the tested tree")]
         self.assertEqual(order, list(range(len(self.steps))))
 
     def test_the_question_is_asked_on_a_push_only(self):
@@ -91,7 +91,19 @@ class Wiring(Workflow):
 
     def test_the_full_check_is_skipped_only_on_a_yes_and_its_failure_counts(self):
         self.assertEqual(self.step("jdx/mise-action@"), ["uses: jdx/mise-action@v4", GUARD])
-        self.assertEqual(self.step("mise run ci-check"), ["run: mise run ci-check", GUARD])
+        self.assertEqual(self.step("mise run ci-check"), [
+            "run: mise run ci-check", GUARD, "env:",
+            "CODE_CHECK_LOG: ${{ runner.temp }}/code-check-log.jsonl"])
+
+    def test_a_failed_check_still_uploads_its_log_line_and_the_upload_cannot_fail_the_job(self):
+        # harmonic-forge#2283
+        step = self.step("name: Keep the code checks' log lines")
+        uses = [line for line in step if line.startswith("uses:")]
+        self.assertRegex(uses[0], r"^uses: actions/upload-artifact@[0-9a-f]{40} # v[0-9.]+$")
+        self.assertEqual([line for line in step if line not in uses][1:], [
+            "if: always()", "continue-on-error: true", "timeout-minutes: 2", "with:",
+            "name: code-check-log", "path: ${{ runner.temp }}/code-check-log.jsonl",
+            "if-no-files-found: ignore", "retention-days: 30"])
 
     def test_only_a_passed_full_check_is_recorded(self):
         # An `if:` with no status function also needs every earlier step to have succeeded.
@@ -100,7 +112,7 @@ class Wiring(Workflow):
             "shell: bash"])
 
     def test_the_record_is_named_for_the_tested_tree(self):
-        step = self.step("actions/upload-artifact@")
+        step = self.step("name: Record the tested tree")
         uses = [line for line in step if line.startswith("uses:")]
         self.assertRegex(uses[0], r"^uses: actions/upload-artifact@[0-9a-f]{40} # v[0-9.]+$")
         self.assertEqual([line for line in step if line not in uses], [

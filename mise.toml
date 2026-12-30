@@ -59,9 +59,12 @@ test ! -f tools/registry/pieces.py || python3 tools/registry/pieces.py validate 
 # adopter docs name only rule IDs, paths, skills, agents, tasks and flags that exist.
 test ! -f tools/docs/generate_reference.py || python3 tools/docs/generate_reference.py --check || { echo "[PRECHECK] FAILED: generate_reference.py --check; the full check did not run" >&2; exit 1; }
 test ! -f tools/docs/check_doc_refs.py || python3 tools/docs/check_doc_refs.py || { echo "[PRECHECK] FAILED: check_doc_refs.py; the full check did not run" >&2; exit 1; }
-# harmonic-forge#2251: a source file that passes the size threshold carries a
-# written size analysis.
+# harmonic-forge#2251, #2283: a source file or a Python function that passes its size
+# threshold carries a written size analysis.
 test ! -f tools/rules/check_file_size.py || python3 tools/rules/check_file_size.py || { echo "[PRECHECK] FAILED: check_file_size.py; the full check did not run" >&2; exit 1; }
+# harmonic-forge#2283: no new import cycle, and no check switched off with no reason.
+test ! -f tools/rules/check_imports.py || python3 tools/rules/check_imports.py || { echo "[PRECHECK] FAILED: check_imports.py; the full check did not run" >&2; exit 1; }
+test ! -f tools/rules/check_bypasses.py || python3 tools/rules/check_bypasses.py || { echo "[PRECHECK] FAILED: check_bypasses.py; the full check did not run" >&2; exit 1; }
 # harmonic-forge#2286: a commit marked `Move-only: yes` holds a pure move and nothing else.
 test ! -f tools/refactor/move_only.py || python3 tools/refactor/move_only.py || { echo "[PRECHECK] FAILED: move_only.py; the full check did not run" >&2; exit 1; }
 # harmonic-forge#332: the small rule set in ruff.toml. No skip when ruff is missing.
@@ -161,6 +164,9 @@ head=$(git rev-parse HEAD)
 ruff check --no-cache .  # harmonic-forge#332
 python3 tools/gate/touched_tests.py  # harmonic-forge#2147: a shared module needs `check`; else run the touched files' tests
 python3 tools/refactor/move_only.py  # harmonic-forge#2286: the same script as `precheck`
+python3 tools/rules/check_file_size.py  # harmonic-forge#2283: these three too
+python3 tools/rules/check_imports.py
+python3 tools/rules/check_bypasses.py
 python3 tools/lane/check_installed_lane_sources.py --bin-dir "$HOME/.local/bin" --skip-if-absent
 ! command -v claude > /dev/null || claude plugin test tools/routing/mod
 ! command -v claude > /dev/null || claude plugin test tools/approval/mod
