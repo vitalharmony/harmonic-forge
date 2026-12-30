@@ -29,7 +29,7 @@ import subprocess
 import sys
 from types import SimpleNamespace
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -1945,6 +1945,11 @@ class _Filing:
     handoff_body: str | None = None
     body: str = ""
     body_refused: bool = False
+    milestones: dict[str, int] = field(default_factory=dict)
+    labels: list[str] = field(default_factory=list)
+    milestone_number: int | None = None
+    parking: bool = False
+    milestone_refused: bool = False
 
     def refuse(self, message: str) -> None:
         """Exit at the first problem in a real run; collect it and go on in a dry run."""
@@ -2128,6 +2133,124 @@ def _read_body(filing: _Filing) -> None:
     filing.body, filing.body_refused = body, body_refused
 
 
+def _check_milestone(filing: _Filing) -> None:
+    """Refuse a missing, unknown or misused milestone. Reads `milestones`. Sets `labels`,
+    `milestone_number`, `parking` and `milestone_refused`."""
+    from release_milestone import is_release_title
+    args, refuse = filing.args, filing.refuse
+    milestones = filing.milestones
+    labels = filing.labels = normalise_labels(
+        [lbl.strip() for lbl in args.labels.split(",") if lbl.strip()])
+    parking = False
+    if milestones:
+        if args.milestone is None:
+            refuse(
+                f"--milestone is required for {args.repo} (harmonic-forge#283). "
+                "Every issue goes into a numbered release (R-0485). Open releases:\n"
+                f"{release_lines(args.repo, milestones)}"
+            )
+            filing.milestone_refused = True
+        elif args.milestone not in milestones:
+            refuse(
+                f"--milestone {args.milestone!r} is not an open milestone on "
+                f"{args.repo}. Valid: {', '.join(sorted(milestones))}. Open releases:\n"
+                f"{release_lines(args.repo, milestones)}"
+            )
+            filing.milestone_refused = True
+        elif args.milestone != "Later" and not is_release_title(args.milestone):
+            # harmonic-forge#2254: hrse's `Platform` was the last such milestone.
+            refuse(
+                f"--milestone {args.milestone!r}: it is not a numbered release. Every "
+                "issue goes into a numbered release, or into 'Later' when its release "
+                "cannot be told yet (R-0485). Open releases:\n"
+                f"{release_lines(args.repo, milestones)}"
+            )
+            filing.milestone_refused = True
+        else:
+            filing.milestone_number = milestones[args.milestone]
+            # harmonic-forge#1382: a parking milestone owes no handoff (R-0404
+            # would refuse it) but requires an R-0352 deferral, refused here,
+            # before anything is created.
+            parking = filing.parking = is_parking_milestone(args.milestone, milestones)
+    elif args.milestone is not None:
+        print(f"[GH] {args.repo} has no milestones — ignoring --milestone "
+              f"{args.milestone!r}.", file=sys.stderr)
+
+    # The parking group refuses once, and not at all on a refused milestone
+    # (harmonic-forge#1879).
+    mark = len(filing.defects)
+
+    def open_to_refuse() -> bool:
+        return not filing.milestone_refused and len(filing.defects) == mark
+
+    # harmonic-forge#2151 (R-0485): `Later` is an intake tray. It never takes an
+    # epic or a child of one, and says so before the parking routes are offered.
+    intake = parking and args.milestone == "Later"
+    is_child = args.parent is not None and args.parent.strip().lower() != "none"
+    if open_to_refuse() and intake and (
+            args.handoff_exception == "parent-epic"
+            or "epic" in (label.lower() for label in labels)):
+        refuse(
+            "an epic never goes into 'Later' (R-0485, harmonic-forge#2151). File it "
+            "into the current release with --handoff-exception parent-epic, or into "
+            "a future one with --deferral-trigger and --deferral-owner. Open releases:\n"
+            f"{release_lines(args.repo, milestones)}")
+    if open_to_refuse() and intake and is_child:
+        refuse(
+            f"--parent {args.parent}: a child of an epic never goes into 'Later' "
+            "(R-0485, harmonic-forge#2151). File it into a numbered release. Open "
+            f"releases:\n{release_lines(args.repo, milestones)}")
+    if open_to_refuse() and intake and args.parent is None and not filing.handoff_mode:
+        refuse(
+            "--milestone Later is only for an issue whose release cannot be told yet "
+            "(R-0485, harmonic-forge#2151). Say which epic it belongs to with "
+            "--parent <N>, or --parent none, and give --deferral-trigger (what is "
+            "missing) and --deferral-owner (who decides). Open releases:\n"
+            f"{release_lines(args.repo, milestones)}")
+    if open_to_refuse() and milestones and args.parent is not None and not intake:
+        refuse("--parent applies only to --milestone Later; it writes no link "
+               "(harmonic-forge#2151).")
+    if open_to_refuse() and parking and args.handoff_exception:
+        refuse(
+            f"--milestone {args.milestone!r} is a parking milestone on "
+            f"{args.repo}: file it with --deferral-trigger and "
+            f"--deferral-owner, not --handoff-exception.")
+    # harmonic-forge#1751: a --handoff-file filing into a parking milestone
+    # is refused by the handoff's own pre-issue milestone step (AC5).
+    if (open_to_refuse() and parking and not any(filing.deferral_given) and not filing.parked
+            and not filing.handoff_mode):
+        refuse(
+            f"--milestone {args.milestone!r} is a parking milestone on "
+            f"{args.repo} (not the current release). Pick one route: "
+            f"--deferral-trigger and --deferral-owner (R-0352), which replace "
+            f"the handoff obligation (harmonic-forge#1382), or "
+            f"--parked-with-handoff \"<reason>\", which keeps it owed "
+            f"(harmonic-forge#1749).")
+    if open_to_refuse() and any(filing.deferral_given) and not parking:
+        refuse("--deferral-trigger/--deferral-owner apply only to a "
+               "filing into a parking milestone (harmonic-forge#1382).")
+    # harmonic-forge#1749: only a future numbered release in a repo whose belt
+    # filters milestones. The current release and a repo with no
+    # milestones are not parking; `Later` owes no handoff (R-0404).
+    if open_to_refuse() and filing.parked and not parking:
+        refuse(f"--parked-with-handoff applies only to a parking milestone "
+               f"(a future release); {args.milestone or '(none)'!r} is not one "
+               f"on {args.repo} (harmonic-forge#1749).")
+    # Test the property, not one title (F1749 preclose pass 1): the belt only
+    # ever activates a numbered release, so any other title would hold the
+    # handoff forever.
+    if open_to_refuse() and filing.parked and not is_release_title(args.milestone or ""):
+        refuse(f"--parked-with-handoff refuses {args.milestone!r}: it is not a "
+               "numbered release, so the belt never activates it and the "
+               "handoff would wait forever (a Later issue never has a "
+               "waiting-on entry, R-0404). Use the deferral pair "
+               "(harmonic-forge#1749).")
+    if open_to_refuse() and filing.parked and not repo_filters_milestones(args.repo):
+        refuse(f"--parked-with-handoff: {args.repo}'s projects.toml entry has no "
+               "active_milestones, so the belt would queue the handoff at once "
+               "(harmonic-forge#1749). Use the deferral pair.")
+
+
 @_report_unfinished_dry_run
 def main(defects: _Defects) -> int:
     filing = _read_args(build_parser(), defects)
@@ -2140,7 +2263,6 @@ def main(defects: _Defects) -> int:
     if args.defer_existing is not None:
         return _defer_mode(filing)
     _check_flags(filing)
-    deferral_given = filing.deferral_given
     parked = filing.parked
     _read_handoff(filing)
     handoff_body = filing.handoff_body
@@ -2161,121 +2283,13 @@ def main(defects: _Defects) -> int:
     # (the board step would refuse post-create and leave an un-boarded issue).
     refuse_overlay_only_board(args.repo, "board item-add (refused before the issue is created)")
     apply_project_identity(args.repo)
-    from release_milestone import is_release_title
-    milestones = fetch_milestones(args.repo)
-    labels = normalise_labels(
-        [lbl.strip() for lbl in args.labels.split(",") if lbl.strip()])
-    milestone_number: int | None = None
-    parking = False
-    milestone_refused = False
-    if milestones:
-        if args.milestone is None:
-            refuse(
-                f"--milestone is required for {args.repo} (harmonic-forge#283). "
-                "Every issue goes into a numbered release (R-0485). Open releases:\n"
-                f"{release_lines(args.repo, milestones)}"
-            )
-            milestone_refused = True
-        elif args.milestone not in milestones:
-            refuse(
-                f"--milestone {args.milestone!r} is not an open milestone on "
-                f"{args.repo}. Valid: {', '.join(sorted(milestones))}. Open releases:\n"
-                f"{release_lines(args.repo, milestones)}"
-            )
-            milestone_refused = True
-        elif args.milestone != "Later" and not is_release_title(args.milestone):
-            # harmonic-forge#2254: hrse's `Platform` was the last such milestone.
-            refuse(
-                f"--milestone {args.milestone!r}: it is not a numbered release. Every "
-                "issue goes into a numbered release, or into 'Later' when its release "
-                "cannot be told yet (R-0485). Open releases:\n"
-                f"{release_lines(args.repo, milestones)}"
-            )
-            milestone_refused = True
-        else:
-            milestone_number = milestones[args.milestone]
-            # harmonic-forge#1382: a parking milestone owes no handoff (R-0404
-            # would refuse it) but requires an R-0352 deferral, refused here,
-            # before anything is created.
-            parking = is_parking_milestone(args.milestone, milestones)
-    elif args.milestone is not None:
-        print(f"[GH] {args.repo} has no milestones — ignoring --milestone "
-              f"{args.milestone!r}.", file=sys.stderr)
-
-    # The parking group refuses once, and not at all on a refused milestone
-    # (harmonic-forge#1879).
-    mark = len(defects)
-
-    def open_to_refuse() -> bool:
-        return not milestone_refused and len(defects) == mark
-
-    # harmonic-forge#2151 (R-0485): `Later` is an intake tray. It never takes an
-    # epic or a child of one, and says so before the parking routes are offered.
-    intake = parking and args.milestone == "Later"
-    is_child = args.parent is not None and args.parent.strip().lower() != "none"
-    if open_to_refuse() and intake and (
-            args.handoff_exception == "parent-epic"
-            or "epic" in (label.lower() for label in labels)):
-        refuse(
-            "an epic never goes into 'Later' (R-0485, harmonic-forge#2151). File it "
-            "into the current release with --handoff-exception parent-epic, or into "
-            "a future one with --deferral-trigger and --deferral-owner. Open releases:\n"
-            f"{release_lines(args.repo, milestones)}")
-    if open_to_refuse() and intake and is_child:
-        refuse(
-            f"--parent {args.parent}: a child of an epic never goes into 'Later' "
-            "(R-0485, harmonic-forge#2151). File it into a numbered release. Open "
-            f"releases:\n{release_lines(args.repo, milestones)}")
-    if open_to_refuse() and intake and args.parent is None and not handoff_mode:
-        refuse(
-            "--milestone Later is only for an issue whose release cannot be told yet "
-            "(R-0485, harmonic-forge#2151). Say which epic it belongs to with "
-            "--parent <N>, or --parent none, and give --deferral-trigger (what is "
-            "missing) and --deferral-owner (who decides). Open releases:\n"
-            f"{release_lines(args.repo, milestones)}")
-    if open_to_refuse() and milestones and args.parent is not None and not intake:
-        refuse("--parent applies only to --milestone Later; it writes no link "
-               "(harmonic-forge#2151).")
-    if open_to_refuse() and parking and args.handoff_exception:
-        refuse(
-            f"--milestone {args.milestone!r} is a parking milestone on "
-            f"{args.repo}: file it with --deferral-trigger and "
-            f"--deferral-owner, not --handoff-exception.")
-    # harmonic-forge#1751: a --handoff-file filing into a parking milestone
-    # is refused by the handoff's own pre-issue milestone step (AC5).
-    if (open_to_refuse() and parking and not any(deferral_given) and not parked
-            and not handoff_mode):
-        refuse(
-            f"--milestone {args.milestone!r} is a parking milestone on "
-            f"{args.repo} (not the current release). Pick one route: "
-            f"--deferral-trigger and --deferral-owner (R-0352), which replace "
-            f"the handoff obligation (harmonic-forge#1382), or "
-            f"--parked-with-handoff \"<reason>\", which keeps it owed "
-            f"(harmonic-forge#1749).")
-    if open_to_refuse() and any(deferral_given) and not parking:
-        refuse("--deferral-trigger/--deferral-owner apply only to a "
-               "filing into a parking milestone (harmonic-forge#1382).")
-    # harmonic-forge#1749: only a future numbered release in a repo whose belt
-    # filters milestones. The current release and a repo with no
-    # milestones are not parking; `Later` owes no handoff (R-0404).
-    if open_to_refuse() and parked and not parking:
-        refuse(f"--parked-with-handoff applies only to a parking milestone "
-               f"(a future release); {args.milestone or '(none)'!r} is not one "
-               f"on {args.repo} (harmonic-forge#1749).")
-    # Test the property, not one title (F1749 preclose pass 1): the belt only
-    # ever activates a numbered release, so any other title would hold the
-    # handoff forever.
-    if open_to_refuse() and parked and not is_release_title(args.milestone or ""):
-        refuse(f"--parked-with-handoff refuses {args.milestone!r}: it is not a "
-               "numbered release, so the belt never activates it and the "
-               "handoff would wait forever (a Later issue never has a "
-               "waiting-on entry, R-0404). Use the deferral pair "
-               "(harmonic-forge#1749).")
-    if open_to_refuse() and parked and not repo_filters_milestones(args.repo):
-        refuse(f"--parked-with-handoff: {args.repo}'s projects.toml entry has no "
-               "active_milestones, so the belt would queue the handoff at once "
-               "(harmonic-forge#1749). Use the deferral pair.")
-
+    filing.milestones = fetch_milestones(args.repo)
+    _check_milestone(filing)
+    milestones = filing.milestones
+    labels = filing.labels
+    milestone_number = filing.milestone_number
+    parking = filing.parking
+    milestone_refused = filing.milestone_refused
     # harmonic-forge#329: a half-override is a mistake, not a partial
     # instruction -- and unlike an unmapped repo (below, deliberately still
     # post-create_issue() per #263 AC2: a filed issue with a missing field
