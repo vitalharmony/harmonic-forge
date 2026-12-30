@@ -30,7 +30,7 @@ jobs:
       # Full history: move_only.py checks each marked commit since the merge base
       # with origin/main (harmonic-forge#2286), and check_file_size.py compares
       # with that merge base (harmonic-forge#2251).
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
