@@ -1322,7 +1322,7 @@ id = "R-0153"
 file = "3-lane-protocol.md"
 anchor = "Lane 2 — Muscle"
 statement = "Given a short trigger, Lane 2 fetches the issue and Lane 1's handoff comment from GitHub itself via REST before doing anything else."
-text_sha = "774a731380af628d"
+text_sha = "ef7a7de18afd7135"
 hooks = []
 
 [[rule]]
@@ -1727,9 +1727,9 @@ id = "R-0202"
 file = "3-lane-protocol.md"
 anchor = "HITL Gate Language"
 statement = "Lane 2 and Lane 3 post their own results directly to the issue thread; Lane 1 routes through l1-post/lane-comment. Every trigger names the issue explicitly."
-text_sha = "9b3fa1699cc00569"
+text_sha = "cf5796187e13be04"
 hooks = []
-folded_obligations = ["Every trigger names the issue explicitly (`#N`); an unnumbered trigger is ambiguous."]
+folded_obligations = ["Every trigger names the issue explicitly (`H<N>`); an unnumbered trigger is ambiguous."]
 
 [[rule]]
 id = "R-0203"
@@ -1824,39 +1824,39 @@ id = "R-0213"
 file = "3-lane-protocol.md"
 anchor = "HITL Gate Language"
 statement = "Lane 1 diagnoses and posts a handoff comment unprompted once diagnosis is done; no trigger is needed."
-text_sha = "f81f54fcec3d9d30"
+text_sha = "c9f53660618467fa"
 hooks = []
 
 [[rule]]
 id = "R-0214"
 file = "3-lane-protocol.md"
 anchor = "HITL Gate Language"
-statement = "\"Implement #N\" sends Lane 2 to implement and post a completion report; for a plan-first issue this trigger is never sent first."
-text_sha = "2d3339f14fdd3758"
+statement = "`Implement H<N>` or `owes=implement` sends Lane 2 to implement and post a completion report; for a plan-first issue this trigger is never sent first."
+text_sha = "65116f81cba5e687"
 hooks = []
 
 [[rule]]
 id = "R-0215"
 file = "3-lane-protocol.md"
 anchor = "HITL Gate Language"
-statement = "\"Plan #N\" sends Lane 2 to post its implementation plan and stop."
-text_sha = "b19e13ba7831e46a"
+statement = "`Plan H<N>` or `owes=plan` sends Lane 2 to post its implementation plan and stop."
+text_sha = "518e0c0307daec45"
 hooks = []
 
 [[rule]]
 id = "R-0216"
 file = "3-lane-protocol.md"
 anchor = "HITL Gate Language"
-statement = "\"Plan up for #N\" sends Lane 1 to run pitch-inspection in plan-review mode and post the verdict, then the withheld Implementation Spec."
-text_sha = "c9a92b9012d2f809"
+statement = "Lane 2's posted plan (`L2S`, or `owes=plan-review`) sends Lane 1 to run pitch-inspection in plan-review mode and post the verdict, then the withheld Implementation Spec; Lane 2 implements only after that."
+text_sha = "932a92a85f267c88"
 hooks = []
 
 [[rule]]
 id = "R-0217"
 file = "3-lane-protocol.md"
 anchor = "HITL Gate Language"
-statement = "On \"Lane 2 done for #N\" Lane 1 checks the full working-tree diff, not just the predicted files, and independently spot-verifies at least one behavioral claim live using fast read-only tools — never a formal suite built for Lane 3's gated execution."
-text_sha = "39ca1ab36c9a6da3"
+statement = "On `L2D` or `owes=review` Lane 1 checks the full working-tree diff, not just the predicted files, and independently spot-verifies at least one behavioral claim live using fast read-only tools — never a formal suite built for Lane 3's gated execution."
+text_sha = "a6592a7cd386d13a"
 hooks = []
 folded_obligations = ["Lane 1's spot-check stays to fast, deterministic, read-only tools and never runs a formal suite built for Lane 3's gated execution."]
 
@@ -1864,16 +1864,16 @@ folded_obligations = ["Lane 1's spot-check stays to fast, deterministic, read-on
 id = "R-0218"
 file = "3-lane-protocol.md"
 anchor = "HITL Gate Language"
-statement = "If Lane 1 finds a problem it posts a correction comment specifying exactly what Lane 2 must fix and reports to HITL, who re-triggers with \"Reimplement #N\"."
-text_sha = "c5bcd9f5f6fd1190"
+statement = "If Lane 1 finds a problem it posts a rework correction specifying exactly what Lane 2 must fix and reports to HITL; the belt queues it for Lane 2, or HITL types `Fix H<N>` where no belt runs."
+text_sha = "8194fb3cf094e7f8"
 hooks = []
 
 [[rule]]
 id = "R-0219"
 file = "3-lane-protocol.md"
 anchor = "HITL Gate Language"
-statement = "If confirmed clean, Lane 1 drafts a second comment addressed to Lane 3 carrying any caveats and posts it, then tells HITL it is ready."
-text_sha = "4d1c148a6e06ff90"
+statement = "If confirmed clean, Lane 1 posts a ready-for-l3 comment carrying any caveats, then tells HITL it is ready."
+text_sha = "b241197456ec485e"
 hooks = []
 
 [[rule]]
@@ -1881,23 +1881,23 @@ id = "R-0220"
 file = "3-lane-protocol.md"
 anchor = "HITL Gate Language"
 statement = "On \"Spec H<N>\" (or the equivalent queued-for-l3 owes=spec belt event) Lane 3 fetches only the issue body and Lane 1's comments via fetch_lane1_context.py, never a manual gh read of the full thread."
-text_sha = "703b32c388e62734"
+text_sha = "7087b46ba4be4922"
 hooks = []
 
 [[rule]]
 id = "R-0221"
 file = "3-lane-protocol.md"
 anchor = "HITL Gate Language"
-statement = "On \"Lane 3 done for #N\" Lane 1 confirms every claim by inspecting each check's attached evidence artifact, not by trusting the prose claim."
-text_sha = "f6d7365a841662a7"
+statement = "On Lane 3's gate result Lane 1 confirms every claim by inspecting each check's attached evidence artifact, not by trusting the prose claim."
+text_sha = "f3182360b15a670e"
 hooks = []
 
 [[rule]]
 id = "R-0222"
 file = "3-lane-protocol.md"
 anchor = "HITL Gate Language"
-statement = "A problem in the gate routes back via \"Reimplement #N\" for an implementation bug or \"Retest #N\" for a gate/spec issue; HITL decides which. Lane 1 records a Retest with l1-post --kind retest --gate-result <id> naming the newest Lane 3 gate report (FAIL or BLOCKED); the record admits lane1-rebase and grants no gate authority (harmonic-forge#1694)."
-text_sha = "3c50d79404788e21"
+statement = "A problem in the gate routes back to Lane 2 as a rework for an implementation bug, or to Lane 3 for a re-test of a gate/spec issue; Lane 1 recommends and HITL decides which. Lane 1 records a re-test with l1-post --kind retest --gate-result <id> naming the newest Lane 3 gate report (FAIL or BLOCKED), posts the correction for Lane 3 when the test spec must change, and then owes a fresh AE and sweep; the record admits lane1-rebase and grants no gate authority (harmonic-forge#1694)."
+text_sha = "96681c993c1c8632"
 hooks = []
 
 [[rule]]
@@ -2078,8 +2078,8 @@ hooks = []
 id = "R-0244"
 file = "3-lane-protocol.md"
 anchor = "Plan-First Implementation"
-statement = "Plan-first is required when Delegated Judgment Calls is anything other than \"none\", the implementation mutates git state or live data, or HITL says \"Plan-first #N\"."
-text_sha = "01f05fd8276ca4f5"
+statement = "Plan-first is required when Delegated Judgment Calls is anything other than \"none\", the implementation mutates git state or live data, or HITL says `Plan-first H<N>`."
+text_sha = "1168487fd32936c3"
 hooks = []
 
 [[rule]]
@@ -2094,8 +2094,8 @@ hooks = []
 id = "R-0246"
 file = "3-lane-protocol.md"
 anchor = "Plan-First Implementation"
-statement = "On \"Plan #N\" Lane 2 posts its implementation plan covering each delegated judgment call and the failure/cleanup paths of any mutating mechanics, and stops."
-text_sha = "0f0018e14027f076"
+statement = "On `Plan H<N>` or `owes=plan` Lane 2 posts its implementation plan covering each delegated judgment call and the failure/cleanup paths of any mutating mechanics, and stops."
+text_sha = "3c9d7923d5219dcf"
 hooks = []
 
 [[rule]]
@@ -2103,7 +2103,7 @@ id = "R-0247"
 file = "3-lane-protocol.md"
 anchor = "Plan-First Implementation"
 statement = "Lane 1 invokes pitch-inspection in plan-review mode covering only the delta Lane 2 introduced, and posts the verdict as a single comment."
-text_sha = "6456290a7bfe6b0c"
+text_sha = "0583253da9bff845"
 hooks = []
 
 [[rule]]
@@ -2111,7 +2111,7 @@ id = "R-0248"
 file = "3-lane-protocol.md"
 anchor = "Plan-First Implementation"
 statement = "A REFORGE verdict goes back to Lane 2 for one revised plan; a second REFORGE escalates to HITL, never a third review round."
-text_sha = "0228f49af04715cb"
+text_sha = "3756e9124085afe4"
 hooks = []
 
 [[rule]]
