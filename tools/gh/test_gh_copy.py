@@ -704,7 +704,7 @@ class WiredTests(Case):
 
     #: Writers that need not tell the copy, each with its reason.
     TELLS_NOBODY = {
-        ("tools/gh/gh_issue.py", "_link_blocker"): "the copy does not hold blocked-by links",
+        ("tools/gh/gh_issue_exceptions.py", "_link_blocker"): "the copy does not hold blocked-by links",
         ("tools/hooks/batch_preflight.py", "merge_command"): "it builds the command and never runs it",
         ("tools/gh/l1_post.py", "_open_pr"): "a pull request it opens is not in the copy yet",
         ("tools/runner/te_run.py", "open_pr"): "a pull request it opens is not in the copy yet"}

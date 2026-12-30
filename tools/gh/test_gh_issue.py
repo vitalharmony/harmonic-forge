@@ -2738,7 +2738,7 @@ class ExceptionRecordsDeferralTests(unittest.TestCase):
         self.base = Path(tmp.name)
         for target in (patch.object(deferral_store, "DEFAULT_CANDIDATES_DIR", self.base),
                        patch.object(gh_issue.handoff_owed, "discharge", return_value=1),
-                       patch.object(gh_issue, "_link_blocker", return_value=True)):
+                       patch("gh_issue_exceptions._link_blocker", return_value=True)):
             target.start()
             self.addCleanup(target.stop)
 
