@@ -102,6 +102,7 @@
       "Edit(./**/tools/gh/gh_issue_exceptions.py)",
       "Edit(./**/tools/gh/gh_issue_milestones.py)",
       "Edit(./**/tools/gh/gh_issue_owners.py)",
+      "Edit(./**/tools/gh/gh_issue_route.py)",
       "Edit(./**/tools/gh/gh_issue_text_rules.py)",
       "Edit(./**/tools/telemetry/emit.py)",
       "Edit(./tools/runner/**)",
