@@ -101,6 +101,7 @@
       "Edit(./**/tools/gh/gh_issue_common.py)",
       "Edit(./**/tools/gh/gh_issue_deferral.py)",
       "Edit(./**/tools/gh/gh_issue_exceptions.py)",
+      "Edit(./**/tools/gh/gh_issue_handoff.py)",
       "Edit(./**/tools/gh/gh_issue_milestones.py)",
       "Edit(./**/tools/gh/gh_issue_owners.py)",
       "Edit(./**/tools/gh/gh_issue_route.py)",
