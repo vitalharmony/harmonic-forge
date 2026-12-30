@@ -777,6 +777,18 @@ text = "tools/telemetry/emit.py"
 count = 1
 
 [[finding]]
+rule = "import"
+path = "tools/rules/check_log.py"
+text = "tools/telemetry/archive.py"
+count = 1
+
+[[finding]]
+rule = "import"
+path = "tools/rules/check_log.py"
+text = "tools/telemetry/emit.py"
+count = 1
+
+[[finding]]
 rule = "import-unresolved"
 path = "tools/gate/adapter.py"
 text = "spec = importlib.util.spec_from_file_location(f\"_gate_adapter_{target.stem}\", target)"

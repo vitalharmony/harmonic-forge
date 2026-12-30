@@ -58,6 +58,21 @@ jobs:
 
       - run: mise run ci-check
         if: steps.reuse.outputs.already_passed != 'true'
+        env:
+          CODE_CHECK_LOG: ${{ runner.temp }}/code-check-log.jsonl
+
+      # harmonic-forge#2283: the line a code check wrote when it asked or refused.
+      # The daily collector brings it back (tools/telemetry/check_log_fetch.py).
+      - name: Keep the code checks' log lines
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: code-check-log
+          path: ${{ runner.temp }}/code-check-log.jsonl
+          if-no-files-found: ignore
+          retention-days: 30
 
       # Reached only when ci-check ran and passed. On a pull request the
       # checkout is the branch merged with main, so this names the tree that

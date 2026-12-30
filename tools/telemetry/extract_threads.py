@@ -50,6 +50,7 @@ for _p in (str(HERE), str(HERE.parent / "onboard"), str(HERE.parent / "gh"), str
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+import check_log_fetch
 import emit
 import eras
 import gh_budget
@@ -294,6 +295,8 @@ def extract_repo(repo: str, account: Optional[str], get: RestGet, *, since: Opti
         summary["rejected"] += len(counts["rejected"])
         for index, event_type, reason in counts["rejected"]:
             print(f"[extract] {repo}#{number} rejected {event_type}: {reason}", file=sys.stderr)
+    if only is None and not dry_run:  # harmonic-forge#2283: the lines CI's code checks logged
+        summary["check_log"] = check_log_fetch.fetch(repo, get, check_log_fetch.download, since)
     return summary
 
 

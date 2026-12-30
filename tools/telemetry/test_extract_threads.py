@@ -29,6 +29,8 @@ def fake_get(repo_issues, calls):
         calls.append(path)
         if "graphql" in path:
             raise AssertionError("GraphQL called")
+        if "/actions/artifacts?" in path:
+            return [{"total_count": 0, "artifacts": []}]
         parts = path.split("?")[0].split("/")
         if parts[-1] == "issues":
             return [[{"number": int(n), "comments": 1} for n in repo_issues] + [{"number": 9, "comments": 0}]]
@@ -116,6 +118,17 @@ class ExtractTests(unittest.TestCase):
         self._run([SimpleNamespace(name="h", repo="o/h", account="acct")])
         self.assertFalse(any("graphql" in c for c in self.calls))
         self.assertFalse(any("/issues/9/" in c for c in self.calls))
+
+    def test_the_code_check_log_is_read_after_the_issues_and_only_on_a_full_run(self):
+        """harmonic-forge#2283."""
+        out, _ = self._run([SimpleNamespace(name="h", repo="o/h", account="acct")], ("1866",))
+        self.assertEqual(self.calls[-1], "repos/o/h/actions/artifacts?name=code-check-log&per_page=100")
+        self.assertEqual(out[0]["check_log"], {"written": 0, "duplicate": 0, "rejected": 0})
+        for options in ({"dry_run": True, "only": None}, {"dry_run": False, "only": 1866}):
+            with self.subTest(**options):
+                self.calls.clear()
+                xt.extract_repo("o/h", "acct", fake_get(("1866",), self.calls), since=None, **options)
+                self.assertFalse(any("artifacts" in call for call in self.calls))
 
     def test_quota_per_100_issues_recorded(self):
         out, _ = self._run([SimpleNamespace(name="h", repo="o/h", account="acct")])

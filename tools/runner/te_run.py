@@ -565,6 +565,8 @@ CHECK_STEPS: tuple[tuple[str, str], ...] = (
     ("docs_check", 'test ! -f tools/docs/generate_reference.py || python3 tools/docs/generate_reference.py --check || { echo "[PRECHECK] FAILED: generate_reference.py --check; the full check did not run" >&2; exit 1; }'),
     ("check_doc_refs", 'test ! -f tools/docs/check_doc_refs.py || python3 tools/docs/check_doc_refs.py || { echo "[PRECHECK] FAILED: check_doc_refs.py; the full check did not run" >&2; exit 1; }'),
     ("check_file_size", 'test ! -f tools/rules/check_file_size.py || python3 tools/rules/check_file_size.py || { echo "[PRECHECK] FAILED: check_file_size.py; the full check did not run" >&2; exit 1; }'),
+    ("check_imports", 'test ! -f tools/rules/check_imports.py || python3 tools/rules/check_imports.py || { echo "[PRECHECK] FAILED: check_imports.py; the full check did not run" >&2; exit 1; }'),
+    ("check_bypasses", 'test ! -f tools/rules/check_bypasses.py || python3 tools/rules/check_bypasses.py || { echo "[PRECHECK] FAILED: check_bypasses.py; the full check did not run" >&2; exit 1; }'),
     ("move_only", 'test ! -f tools/refactor/move_only.py || python3 tools/refactor/move_only.py || { echo "[PRECHECK] FAILED: move_only.py; the full check did not run" >&2; exit 1; }'),
     ("ruff_check", 'ruff check --no-cache . || { echo "[PRECHECK] FAILED: ruff check --no-cache .; the full check did not run" >&2; exit 1; }'),
     ("precheck_banner", 'echo "[PRECHECK] effects registry and rules scripts clean"'),
