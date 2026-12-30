@@ -2328,6 +2328,59 @@ def _check_board_fields(filing: _Filing) -> None:
             filing.parser.error("\n".join(field_errors))
 
 
+def _check_prior_owners(filing: _Filing) -> None:
+    """Refuse a title another issue may already own."""
+    args, refuse = filing.args, filing.refuse
+    # harmonic-forge#1032 (R-0397): before filing, look for an existing owner.
+    # Last pre-create check, so a refusal leaves nothing filed.
+    if not args.title:
+        return
+    try:
+        candidates = find_prior_owners(args.repo, args.title)
+    except SystemExit as exc:
+        # The refusal names --no-prior-owner as the way through a search
+        # outage, so the override must be honoured here (preclose finding).
+        if args.no_prior_owner is None:
+            raise
+        print(f"{exc.code}\n[GH] search failed; proceeding on --no-prior-owner.",
+              file=sys.stderr)
+        candidates = []
+    if candidates is None:
+        if args.no_prior_owner is None:
+            refuse(
+                "R-0397: the title has no searchable keyword (4+ characters, "
+                "not a stopword), so no prior-owner search could run. Use a "
+                'more specific title, or pass --no-prior-owner "<reason>".')
+        candidates = []
+    # harmonic-forge#1825: an open issue cross-referencing a follow-up's parent
+    # on the same subject joins the candidates, under the same refusal and
+    # override. A failed read is overridable like a failed search.
+    candidates = list(candidates)
+    try:
+        followups = find_open_followups(args.repo, args.title)
+    except SystemExit as exc:
+        if args.no_prior_owner is None:
+            raise
+        print(f"{exc.code}\n[GH] follow-up read failed; proceeding on --no-prior-owner.",
+              file=sys.stderr)
+        followups = []
+    known = {number for number, _, _ in candidates}
+    for number, title in followups:
+        if number not in known:
+            candidates.append((number, "open", title))
+            known.add(number)
+    for number, state, title in candidates:
+        print(f"[GH] candidate prior owner: {args.repo}#{number} ({state}) {title}",
+              file=sys.stderr)
+    if candidates and args.no_prior_owner is None:
+        refuse(
+            "R-0397: the candidates above may already own this work. Fold it "
+            "into the owner and do not file, or pass "
+            '--no-prior-owner "<why none of them owns it>".')
+    if args.no_prior_owner is not None:
+        print(f"[GH] R-0397 override: {args.no_prior_owner.strip()}", file=sys.stderr)
+
+
 @_report_unfinished_dry_run
 def main(defects: _Defects) -> int:
     filing = _read_args(build_parser(), defects)
@@ -2368,54 +2421,7 @@ def main(defects: _Defects) -> int:
     _check_board_pair_and_body(filing)
     _check_board_fields(filing)
     gate_board = filing.gate_board
-    # harmonic-forge#1032 (R-0397): before filing, look for an existing owner.
-    # Last pre-create check, so a refusal leaves nothing filed.
-    if args.title:
-        try:
-            candidates = find_prior_owners(args.repo, args.title)
-        except SystemExit as exc:
-            # The refusal names --no-prior-owner as the way through a search
-            # outage, so the override must be honoured here (preclose finding).
-            if args.no_prior_owner is None:
-                raise
-            print(f"{exc.code}\n[GH] search failed; proceeding on --no-prior-owner.",
-                  file=sys.stderr)
-            candidates = []
-        if candidates is None:
-            if args.no_prior_owner is None:
-                refuse(
-                    "R-0397: the title has no searchable keyword (4+ characters, "
-                    "not a stopword), so no prior-owner search could run. Use a "
-                    'more specific title, or pass --no-prior-owner "<reason>".')
-            candidates = []
-        # harmonic-forge#1825: an open issue cross-referencing a follow-up's parent
-        # on the same subject joins the candidates, under the same refusal and
-        # override. A failed read is overridable like a failed search.
-        candidates = list(candidates)
-        try:
-            followups = find_open_followups(args.repo, args.title)
-        except SystemExit as exc:
-            if args.no_prior_owner is None:
-                raise
-            print(f"{exc.code}\n[GH] follow-up read failed; proceeding on --no-prior-owner.",
-                  file=sys.stderr)
-            followups = []
-        known = {number for number, _, _ in candidates}
-        for number, title in followups:
-            if number not in known:
-                candidates.append((number, "open", title))
-                known.add(number)
-        for number, state, title in candidates:
-            print(f"[GH] candidate prior owner: {args.repo}#{number} ({state}) {title}",
-                  file=sys.stderr)
-        if candidates and args.no_prior_owner is None:
-            refuse(
-                "R-0397: the candidates above may already own this work. Fold it "
-                "into the owner and do not file, or pass "
-                '--no-prior-owner "<why none of them owns it>".')
-        if args.no_prior_owner is not None:
-            print(f"[GH] R-0397 override: {args.no_prior_owner.strip()}", file=sys.stderr)
-
+    _check_prior_owners(filing)
     # harmonic-forge#1751 AC1/AC6: every handoff check, before the issue exists.
     if handoff_mode and handoff_body is not None:
         skip = set()
