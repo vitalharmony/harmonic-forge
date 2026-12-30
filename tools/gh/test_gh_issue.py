@@ -422,7 +422,7 @@ class TestDeferExisting(unittest.TestCase):
                               returncode=read_rc)
         argv = ["gh_issue.py", "--repo", FORGE, "--defer-existing", "42"] + DEFER
         with patch.object(sys, "argv", argv), \
-             patch("gh_issue.fetch_milestones", return_value=FORGE_MILESTONES), \
+             patch("gh_issue_deferral.fetch_milestones", return_value=FORGE_MILESTONES), \
              patch("gh_issue.apply_project_identity"), \
              patch("gh_issue.create_issue") as created, \
              patch("gh_issue_common._run", side_effect=run), \
@@ -536,7 +536,7 @@ class TestAwaitingUiGrant(unittest.TestCase):
         record_patch = (patch.object(gh_issue.handoff_owed, "record", _REAL_RECORD)
                         if store is not None else contextlib.nullcontext())
         with patch.object(sys, "argv", argv), store_patch, record_patch, \
-             patch("gh_issue.fetch_milestones", return_value=HRSE_MILESTONES), \
+             patch("gh_issue_deferral.fetch_milestones", return_value=HRSE_MILESTONES), \
              patch("gh_issue.apply_project_identity"), \
              patch("gh_issue.create_issue") as created, \
              patch("gh_issue_common._run", side_effect=run), \

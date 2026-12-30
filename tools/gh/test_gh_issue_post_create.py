@@ -124,7 +124,7 @@ class AC1FailedDischargeExitsOne(unittest.TestCase):
             return base._completed(f"https://github.com/{FORGE}/issues/42\tLater\n")
         with patch.object(sys, "argv", ["gh_issue.py", "--repo", FORGE, "--defer-existing", "42"]
                           + base.DEFER), \
-             patch("gh_issue.fetch_milestones", return_value=base.FORGE_MILESTONES), \
+             patch("gh_issue_deferral.fetch_milestones", return_value=base.FORGE_MILESTONES), \
              patch("gh_issue.apply_project_identity"), patch("gh_issue_common._run", side_effect=run), \
              patch("gh_issue.handoff_owed.discharge", return_value=-1), \
              contextlib.redirect_stdout(io.StringIO()), \
@@ -135,7 +135,7 @@ class AC1FailedDischargeExitsOne(unittest.TestCase):
 
     def test_an_unwritten_deferral_watch_entry_exits_one(self):
         """Operator ruling 2026-11-25: F1564's `record_deferral` returning False."""
-        with patch("gh_issue.deferral_store.record_deferral", return_value=False):
+        with patch("deferral_store.record_deferral", return_value=False):
             code, err, mocks = _drive(RECORDED, post_stdout=POSTED)
         self.assertEqual(code, 1, err)
         self.assertIn("deferral watch record: the watch entry was not written, so the belt does "
@@ -144,7 +144,7 @@ class AC1FailedDischargeExitsOne(unittest.TestCase):
         mocks["add_to_board"].assert_called_once()
 
     def test_an_unreadable_login_exits_one(self):
-        with patch("gh_issue.deferral_store.record_deferral", return_value=True):
+        with patch("deferral_store.record_deferral", return_value=True):
             code, err, mocks = _drive(RECORDED, post_stdout="")
         self.assertEqual(code, 1, err)
         self.assertIn("deferral watch record: the comment's login could not be read, so the belt "
@@ -326,7 +326,7 @@ class Round1Survivors(unittest.TestCase):
         mocks["discharge"].assert_not_called()
 
     def test_6_a_raising_deferral_watch_is_its_own_step(self):
-        with patch("gh_issue.deferral_store.record_deferral", side_effect=OSError("disk")):
+        with patch("deferral_store.record_deferral", side_effect=OSError("disk")):
             code, err, mocks = _drive(RECORDED, post_stdout=POSTED)
         self.assertEqual(code, 1, err)
         self.assertIn("deferral watch record raised OSError", err)
@@ -443,7 +443,7 @@ class P2RepairsAreAClosedSet(unittest.TestCase):
         })
         for name, (argv, over, post) in scenarios.items():
             with self.subTest(scenario=name), \
-                    patch("gh_issue.deferral_store.record_deferral", return_value=True):
+                    patch("deferral_store.record_deferral", return_value=True):
                 code, err, _ = _drive(argv, post_stdout=post, **over)
                 entries = _entries(err)
                 self.assertEqual(code, 1, err)

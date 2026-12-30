@@ -6326,8 +6326,9 @@ class DeferralTriggerPureTests(unittest.TestCase):
         self.assertEqual(watch_lane_posts.RELEASE_RE.pattern, r"(?i)^go(\s+(?:[a-z]\d*|#?\d+))?[.!]?$")
 
     def test_the_heading_text_is_the_one_gh_issue_posts(self):
-        import gh_issue
-        self.assertIs(gh_issue.deferral_store, deferral_store)
+        import gh_issue  # noqa: F401 -- it sets the import path
+        import gh_issue_deferral
+        self.assertIs(gh_issue_deferral.deferral_store, deferral_store)
         self.assertTrue(watch_lane_posts._DEFERRAL_ANCHOR_RE.fullmatch(
             f"{deferral_store.DEFERRAL_HEADING} `deferred-design-record`"))
 

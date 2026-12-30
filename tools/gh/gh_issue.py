@@ -36,7 +36,6 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import board_rest  # (harmonic-forge#2055)
-import deferral_store  # (harmonic-forge#1564)
 import gh_copy  # (harmonic-forge#2167: never raises)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "hooks"))

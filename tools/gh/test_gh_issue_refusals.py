@@ -99,7 +99,7 @@ class DeferringAnExistingIssue(unittest.TestCase):
     def _defer(self, mode, *answers):
         """`mode` run with `gh` giving `answers` in order; a further call fails the test."""
         with patch("gh_issue_common._run", side_effect=list(answers)), \
-             patch("gh_issue.fetch_milestones", return_value={"0.3": 1, "Later": 2}) as milestones, \
+             patch("gh_issue_deferral.fetch_milestones", return_value={"0.3": 1, "Later": 2}) as milestones, \
              patch("gh_issue_common._post_comment", return_value=_done("{}")) as post, \
              patch("gh_issue.handoff_owed.discharge", return_value=1) as discharge:
             code, _, err = _quiet(mode, SimpleNamespace(**self.ARGS))
