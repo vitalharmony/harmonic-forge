@@ -222,8 +222,8 @@ stop there: Lane 2's trigger is `Plan H<N>` or `owes=plan` (not
 `Implement H<N>` — see `3-lane-protocol.md` § HITL Gate Language step 2a). Once Lane 2's plan
 draws a PROCEED/PROCEED WITH NAMED CHANGES verdict, post this section as a
 **follow-up comment** on the same issue, incorporating any named changes,
-and only then does Lane 2 implement (`Implement H<N>`, or your approval seen
-on its comment watch). This is a hard split, not a
+and only then does Lane 2 implement (`Implement H<N>`, or that follow-up
+comment seen on its comment watch). This is a hard split, not a
 formality — per ADR-005 (HRSE2 #236), co-delivering the spec with a "plan
 first" instruction in the same comment is what let the gate be skipped
 even when explicitly, repeatedly stated. Otherwise (the common case, no

@@ -1294,10 +1294,11 @@ Assumptions live in the handoff comment, and the shorthand hook's truncated
 preview is not the document.
 <!-- /R-0212 -->
 
-Each step names the operator's typed trigger and the belt event that stands in
-for it. `H<N>` is the issue key with its repo's letter
-(`rules/lane-shorthand.md` § Repo prefixes). Where a lane's belt is armed, the
-event is the trigger and nobody types anything.
+Where a step has a typed trigger and a belt event, either one starts it, and
+where the lane's belt is armed the event is enough. `H<N>` is the issue key with
+its repo's letter (`rules/lane-shorthand.md` § Repo prefixes). An event never
+replaces what the operator decides: the AE (unless R-0374 or R-0378 lets Lane 1
+post it), the ruling in step 5 and the close in step 6.
 
 <!-- R-0213 -->
 1. **Lane 1** diagnoses and posts a handoff comment on the issue (and
@@ -1336,8 +1337,9 @@ event is the trigger and nobody types anything.
      (if PROCEED/PROCEED WITH NAMED CHANGES) posts the withheld
      Implementation Spec as a follow-up comment — see § Plan-First
      Implementation for the full process. Only after that does Lane 2
-     implement: on `Implement H<N>`, or on seeing Lane 1's approval through
-     its comment watch.
+     implement: on `Implement H<N>`, or on seeing the posted Implementation
+     Spec through its comment watch. The verdict comment alone is not a start
+     signal.
 <!-- /R-0216 -->
 <!-- R-0217 -->
 3. **Lane 2's completion (`L2D`), or a belt event with `owes=review`**
@@ -1400,7 +1402,9 @@ event is the trigger and nobody types anything.
 <!-- R-0221 -->
 5. **Lane 3's gate result: `L3P`, `L3F` or `L3B`** (→ Lane 1). A FAIL also
    arrives as a belt event with `owes=fail-review`; a PASS or BLOCKED arrives
-   only as a comment-watch line. Lane 1 reads the issue's Lane 3
+   as a comment-watch line. While a sticky-wicket is owed (R-0236), the event
+   is `owes=sticky-wicket` or `owes=sticky-wicket-xf` instead, for a BLOCKED
+   too, and that step comes first. Lane 1 reads the issue's Lane 3
    gate comment, confirms every claim is backed by live execution (not
    source-code reasoning) **by inspecting each check's attached evidence
    artifact, not by trusting the prose claim** (see `rules/testing-gate.md`
@@ -1417,8 +1421,10 @@ event is the trigger and nobody types anything.
      A gate or spec issue goes back to Lane 3 for a re-test (loop to
      step 4): Lane 1 records it with
      `l1-post --kind retest --gate-result <id>` (harmonic-forge#1694), naming
-     the newest Lane 3 gate report (FAIL or BLOCKED), then a fresh AE and
-     sweep are owed before Lane 3 runs again. The record admits a
+     the newest Lane 3 gate report (FAIL or BLOCKED). The record queues
+     nothing. When the test spec itself must change, Lane 1 then posts a new
+     `ready-for-l3` naming the correction, which is Lane 3's `owes=spec`. A
+     fresh AE and sweep are owed before Lane 3 runs again. The record admits a
      `lane1-rebase` and grants no gate authority.
 <!-- /R-0222 -->
 <!-- R-0223 -->
@@ -2018,8 +2024,8 @@ self-restraint failure — the spec simply isn't there yet.
 - **PROCEED / PROCEED WITH NAMED CHANGES:** Lane 1 posts the withheld
   Implementation Spec as a follow-up comment (incorporating any named
   changes). Lane 2 then starts on **`Implement H<N>`**, or on seeing that
-  approval through its comment watch — unambiguous either way, since both
-  exist only after a verdict does. Lane 2 implements from the
+  spec comment through its comment watch, never on the verdict comment, which
+  is posted first. Lane 2 implements from the
   newly-posted spec — no re-submission, no second review pass. **REFORGE:**
   the named flaw goes back to Lane 2 for one revised plan; if the second
   plan still draws REFORGE, that is an escalation to HITL, never a third

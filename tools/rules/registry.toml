@@ -1848,7 +1848,7 @@ id = "R-0216"
 file = "3-lane-protocol.md"
 anchor = "HITL Gate Language"
 statement = "Lane 2's posted plan (`L2S`, or `owes=plan-review`) sends Lane 1 to run pitch-inspection in plan-review mode and post the verdict, then the withheld Implementation Spec; Lane 2 implements only after that."
-text_sha = "55fdc4635076834c"
+text_sha = "932a92a85f267c88"
 hooks = []
 
 [[rule]]
@@ -1889,15 +1889,15 @@ id = "R-0221"
 file = "3-lane-protocol.md"
 anchor = "HITL Gate Language"
 statement = "On Lane 3's gate result Lane 1 confirms every claim by inspecting each check's attached evidence artifact, not by trusting the prose claim."
-text_sha = "73e4c6d199211120"
+text_sha = "f3182360b15a670e"
 hooks = []
 
 [[rule]]
 id = "R-0222"
 file = "3-lane-protocol.md"
 anchor = "HITL Gate Language"
-statement = "A problem in the gate routes back to Lane 2 as a rework for an implementation bug, or to Lane 3 for a re-test of a gate/spec issue; Lane 1 recommends and HITL decides which. Lane 1 records a re-test with l1-post --kind retest --gate-result <id> naming the newest Lane 3 gate report (FAIL or BLOCKED), then a fresh AE and sweep are owed; the record admits lane1-rebase and grants no gate authority (harmonic-forge#1694)."
-text_sha = "d372670f973d0f9a"
+statement = "A problem in the gate routes back to Lane 2 as a rework for an implementation bug, or to Lane 3 for a re-test of a gate/spec issue; Lane 1 recommends and HITL decides which. Lane 1 records a re-test with l1-post --kind retest --gate-result <id> naming the newest Lane 3 gate report (FAIL or BLOCKED), posts a new ready-for-l3 when the test spec must change, and then owes a fresh AE and sweep; the record admits lane1-rebase and grants no gate authority (harmonic-forge#1694)."
+text_sha = "f900c41bc3d2d40b"
 hooks = []
 
 [[rule]]
@@ -2111,7 +2111,7 @@ id = "R-0248"
 file = "3-lane-protocol.md"
 anchor = "Plan-First Implementation"
 statement = "A REFORGE verdict goes back to Lane 2 for one revised plan; a second REFORGE escalates to HITL, never a third review round."
-text_sha = "83d59c66ec93f9e9"
+text_sha = "3756e9124085afe4"
 hooks = []
 
 [[rule]]
