@@ -23,7 +23,6 @@ import argparse
 import functools
 import os
 import shlex
-import subprocess
 import sys
 from types import SimpleNamespace
 from dataclasses import dataclass, field

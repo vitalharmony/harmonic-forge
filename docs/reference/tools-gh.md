@@ -50,6 +50,7 @@ Tests excluded.
 | [`gh_issue_common.py`](../../tools/gh/gh_issue_common.py) | What every gh_issue file shares: run gh, post a comment, report an unfinished step. |
 | [`gh_issue_deferral.py`](../../tools/gh/gh_issue_deferral.py) | R-0352 deferrals: post one at filing, or on an issue that already exists. |
 | [`gh_issue_exceptions.py`](../../tools/gh/gh_issue_exceptions.py) | R-0039 exceptions to the handoff obligation: the blocker link, the comment, the discharge. |
+| [`gh_issue_handoff.py`](../../tools/gh/gh_issue_handoff.py) | `--handoff-file`: check the handoff before the issue exists, then post it. |
 | [`gh_issue_milestones.py`](../../tools/gh/gh_issue_milestones.py) | gh_issue.py's milestone reads: open milestones, release lines, what counts as parking. |
 | [`gh_issue_owners.py`](../../tools/gh/gh_issue_owners.py) | R-0397 for gh_issue.py: which existing issue may already own a new title. |
 | [`gh_issue_route.py`](../../tools/gh/gh_issue_route.py) | Evaluate and record the route of a new issue, and the escape it names. |

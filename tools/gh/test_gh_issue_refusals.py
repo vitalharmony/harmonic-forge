@@ -127,14 +127,14 @@ class TheHandoffStep(unittest.TestCase):
     def test_a_failed_fetch_of_main_is_refused(self):
         """The stale origin/main still resolves, so only the fetch says it is stale."""
         answers = [_done("", 128, "could not read from remote"), _done("a" * 40 + "\n")]
-        with patch.object(gh_issue.subprocess, "run", side_effect=answers) as run:
+        with patch("gh_issue_handoff.subprocess.run", side_effect=answers) as run:
             sha, why = gh_issue._origin_main_sha(Path("/caller"))
         self.assertIsNone(sha)
         self.assertIn("could not read from remote", why)
         self.assertEqual(run.call_count, 1)
 
     def test_l1_post_runs_in_the_callers_folder(self):
-        with patch.object(gh_issue.subprocess, "run", return_value=_done("", 3)) as run:
+        with patch("gh_issue_handoff.subprocess.run", return_value=_done("", 3)) as run:
             code = gh_issue._run_l1_post(["--repo", FORGE], Path("/caller"))
         self.assertEqual(code, 3)
         self.assertEqual(run.call_args.args[0], ["mise", "run", "l1-post", "--", "--repo", FORGE])

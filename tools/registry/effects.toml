@@ -203,7 +203,7 @@ mise_tasks = [{task = "gh-new-issue", prefix = []}]
   match = ["--dry-run"]
   class = "local-write"
   note = "any filing: every pre-create check, one line per defect, files nothing (harmonic-forge#1879); with --handoff-file a clean run writes its preflight receipt (rule step 3) and its origin/main fetch is a cache (step 2) (harmonic-forge#1751)"
-  cite = ["tools/gh/gh_issue.py:1043"]
+  cite = ["tools/gh/gh_issue.py:787"]
   [[tool.mode]]
   name = "handoff-file"
   match = ["--handoff-file"]
@@ -212,15 +212,15 @@ mise_tasks = [{task = "gh-new-issue", prefix = []}]
   precheck = "--dry-run"
   examples = {match = [["--repo", "o/r", "--title", "t", "--handoff-file", "h.md", "--plan-first", "false"]], precheck = [["--repo", "o/r", "--title", "t", "--handoff-file", "h.md", "--plan-first", "false", "--dry-run"]], not_match = [["--repo", "o/r", "--title", "t"], ["--help"]]}
   binds = ["body_content", "args"]
-  binds_cite = "tools/gh/gh_issue.py:736"
+  binds_cite = "tools/gh/gh_issue.py:480"
   precheck_form = {strip = [], add = ["--dry-run"]}
   bind_args = {body_content = ["--body-file", "--handoff-file"]}
   receipt_writer = true
   backstop = "tools/gh/gh_issue.py"
   prefix = true
-  cite = ["tools/gh/gh_issue.py:736", "tools/gh/gh_issue.py:1243"]
+  cite = ["tools/gh/gh_issue.py:480", "tools/gh/gh_issue.py:987"]
   validates = [
-    {class = "receipt", cite = "tools/gh/gh_issue.py:736"},
+    {class = "receipt", cite = "tools/gh/gh_issue.py:480"},
   ]
   provenance = {body = ["--handoff-file", "--body-file", "--body", "--title"]}
   [[tool.mode]]
@@ -229,7 +229,7 @@ mise_tasks = [{task = "gh-new-issue", prefix = []}]
   class = "external-publish"
   gap = "a dry run exists and is not required (harmonic-forge#1879)"
   guard_note = "deny_advisory_subagent_gh_writes.py:89 covers subagents only"
-  cite = ["tools/gh/gh_issue.py:89"]
+  cite = ["tools/gh/gh_issue.py:93"]
   provenance = {body = ["--body-file", "--body", "--title"]}
 
 [[tool]]
@@ -1355,6 +1355,8 @@ path = "tools/gh/gh_issue_common.py"
 path = "tools/gh/gh_issue_deferral.py"
 [[library]]
 path = "tools/gh/gh_issue_exceptions.py"
+[[library]]
+path = "tools/gh/gh_issue_handoff.py"
 [[library]]
 path = "tools/gh/gh_issue_milestones.py"
 [[library]]

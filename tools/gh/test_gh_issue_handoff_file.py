@@ -105,11 +105,14 @@ class Harness(unittest.TestCase):
             "gh_issue.create_issue": {"return_value": f"https://github.com/{self.REPO}/issues/{NUMBER}"},
             "gh_issue._route_at_filing": {"return_value": None},
             "gh_issue.add_to_board": {"return_value": True},
-            "gh_issue._origin_main_sha": {"side_effect": [(SHA_PRE, ""), (SHA_POST, "")] * 4},
-            "gh_issue._run_l1_post": {"side_effect": self._fake_l1_post},
+            "gh_issue_handoff._origin_main_sha": {"side_effect": [(SHA_PRE, ""), (SHA_POST, "")] * 4},
+            "gh_issue_handoff._run_l1_post": {"side_effect": self._fake_l1_post},
         }
         for target, kw in targets.items():
             self.mocks[target.rpartition(".")[2]] = stack.enter_context(patch(target, **kw))
+        # `_handoff_board` looks the board up from its own file; both see one mock.
+        stack.enter_context(patch("gh_issue_handoff.resolve_board_for_repo",
+                                  self.mocks["resolve_board_for_repo"]))
         self.mocks["world"] = stack.enter_context(patch.object(l1_post, "branch_world_checks"))
         self.mocks["home"] = stack.enter_context(
             patch.object(l1_post.ui_grant.imc_waiver, "is_home_repo", return_value=False))
