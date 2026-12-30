@@ -70,8 +70,9 @@ class Guide(unittest.TestCase):
         limits = flat(section("Limits"))
         self.assertIn("The proof that a person typed an approval prevents accidents. "
                       "A hostile program can fake it.", limits)
-        self.assertRegex(limits, r"Until \[harmonic-forge#1870\]\(\S+\) ships, an agent that holds your "
-                                 r"GitHub login may be able to merge past forge's rules\.")
+        self.assertIn("Forge's hooks run on your machine. They do not stop a merge made another way, such as "
+                      "one on GitHub's site. To stop that, protect `main` in your repo's GitHub settings.", limits)
+        self.assertNotIn("1870", limits)
 
     def test_each_ide_has_its_steps_and_the_check(self) -> None:
         for ide in ("VS Code", "JetBrains"):
