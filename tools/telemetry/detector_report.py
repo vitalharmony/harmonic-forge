@@ -278,8 +278,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--date", type=lambda value: date.fromisoformat(value).isoformat(),
                         default=date.today().isoformat(), help="YYYY-MM-DD")
     parser.add_argument("--account", help="keep rows of this account (and unresolved ones)")
-    parser.add_argument("--org", help="keep rows of this org (and unresolved ones)")
-    parser.add_argument("--repo", help="keep rows of this repo name (and unresolved ones)")
+    parser.add_argument("--org", help="keep rows of this org (and unresolved or derived ones)")
+    parser.add_argument("--repo", help="keep rows of this repo name (and unresolved or derived ones)")
     args = parser.parse_args(argv)
 
     try:
