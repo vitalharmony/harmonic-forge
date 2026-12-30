@@ -647,7 +647,7 @@ class WiredTests(Case):
                 self.reads()
                 with mock.patch.object(post_comment.subprocess, "run", self.gh), \
                         mock.patch.object(l1_post, "run", self.gh), mock.patch.object(l2_post, "_gh_api", self.gh), \
-                        mock.patch.object(gh_issue, "_run", self.gh), \
+                        mock.patch("gh_issue_common._run", self.gh), \
                         contextlib.suppress(SystemExit), contextlib.redirect_stderr(io.StringIO()):
                     post()
                 self.get(5)
@@ -759,7 +759,7 @@ class WiredTests(Case):
 
     def test_gh_issue_comment(self):
         import gh_issue
-        with mock.patch.object(gh_issue, "_run", self.gh):
+        with mock.patch("gh_issue_common._run", self.gh):
             self.assertEqual(gh_issue._post_comment(REPO, "5", "posted").returncode, 0)
         self.in_the_copy()
 
@@ -767,7 +767,7 @@ class WiredTests(Case):
         import gh_issue
         self.new = {**self.issues[5]["issue"], "number": 8, "comments": 0,
                     "html_url": f"https://github.com/{REPO}/issues/8"}
-        with mock.patch.object(gh_issue, "_run", self.gh), contextlib.redirect_stdout(io.StringIO()):
+        with mock.patch("gh_issue_common._run", self.gh), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(gh_issue.create_issue(REPO, "t", "b", []), self.new["html_url"])
         self.assertEqual(self.get(8).issue["number"], 8)
         self.assertEqual(self.reads(), [])
@@ -796,7 +796,7 @@ class LiveTests(Case):
     #: The belt only finds work (harmonic-forge#2168).
     MAY_USE_THE_COPY = {"tools/gh/gh_copy.py", "tools/gh/gh_read.py", "tools/gh/watch_lane_posts.py"}
     MAY_WRITE_IT = {"tools/gh/post_comment.py", "tools/gh/l1_post.py", "tools/gh/l2_post.py", "tools/gh/gh_issue.py",
-                    "tools/gh/imc_waiver.py", "tools/gh/post_lane1_issue.py"}
+                    "tools/gh/gh_issue_common.py", "tools/gh/imc_waiver.py", "tools/gh/post_lane1_issue.py"}
 
     def test_a_caller_that_gives_no_age_never_gets_the_copy(self):
         self.hold(5)

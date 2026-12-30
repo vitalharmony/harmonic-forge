@@ -23,7 +23,7 @@ Writes only the fields it is given, never Status: it deliberately does not
 call `gh_issue.add_to_board`, which resets Status to Todo (`gh_issue.py:486`)
 and would move an in-progress card. Every written field is re-read fresh and
 compared, so a write never fails silently (harmonic-forge#263). Every board
-command is built here from typed values and routed by `gh_issue._run_board`,
+command is built here from typed values and routed by `gh_issue_common._run_board`,
 so the token is chosen by `projects_token.projects_env`, never by argv text.
 
 Exit codes: 0 every field written and verified; 1 a query, write or re-read
@@ -47,6 +47,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import board_rest
 import gh_issue
+import gh_issue_common
 import item_list_cache
 
 #: CLI flag -> board field name, in the order they are written and reported.
@@ -92,9 +93,9 @@ class SequenceRefusal(Exception):
 
 def board_runner(owner: str):
     """A `run` for item_list_cache reads of board `owner`: every call goes
-    through gh_issue._run_board, so in a lane it carries the projects token
+    through gh_issue_common._run_board, so in a lane it carries the projects token
     for a vitalharmony board (harmonic-forge#1396)."""
-    return lambda cmd: gh_issue._run_board(cmd, check=False, owner=owner)
+    return lambda cmd: gh_issue_common._run_board(cmd, check=False, owner=owner)
 
 
 def find_item(repo: str, issue: int, board_owner: str, board_number: str) -> str | None:
@@ -105,7 +106,7 @@ def find_item(repo: str, issue: int, board_owner: str, board_number: str) -> str
     which is why `main` refuses cross-owner repos before reaching here.
     """
     repo_owner, repo_name = repo.split("/", 1)
-    result = gh_issue._run_board(
+    result = gh_issue_common._run_board(
         ["gh", "api", "graphql", "-f", f"query={_ITEM_QUERY}",
          "-F", f"owner={repo_owner}", "-F", f"repo={repo_name}", "-F", f"number={int(issue)}"],
         check=False, owner=board_owner,  # harmonic-forge#1396: the board decides the token
@@ -154,7 +155,7 @@ def _sequence_field(owner: str, number: str, fields: list[dict]) -> dict:
             raise SequenceRefusal(f"{SEQUENCE} on board {owner}#{number} is "
                                   f"{entry['data_type']!r}, not a NUMBER field")
         return entry
-    result = gh_issue._run_board(
+    result = gh_issue_common._run_board(
         ["gh", "api", "graphql", "-f", f"query={_SEQUENCE_FIELD_QUERY}",
          "-F", f"owner={owner}", "-F", f"number={int(number)}"],
         check=False, owner=owner,
@@ -201,7 +202,7 @@ def _set_number(item_id: str, project_id: str | None, field: dict, value: float,
         return False
     cmd = ["gh", "project", "item-edit", "--project-id", project_id, "--id", item_id,
            "--field-id", field["id"], "--number", _fmt(value)]
-    result = gh_issue._run_board(cmd, check=False, owner=owner)
+    result = gh_issue_common._run_board(cmd, check=False, owner=owner)
     if result.returncode != 0:
         print(f"[board-fields] Setting {SEQUENCE} failed:\n{result.stderr}\n"
               f"[board-fields] Repair by re-running:\n  {shlex.join(cmd)}", file=sys.stderr)
@@ -385,7 +386,7 @@ def _batch_items(repo: str, issues: list[int], board_owner: str,
            "-F", f"owner={repo_owner}", "-F", f"repo={repo_name}"]
     for k, issue in enumerate(issues):
         cmd += ["-F", f"n{k}={int(issue)}"]
-    result = gh_issue._run_board(cmd, check=False, owner=board_owner)
+    result = gh_issue_common._run_board(cmd, check=False, owner=board_owner)
     if result.returncode != 0:
         raise ItemQueryError((result.stderr or "").strip() or "gh api graphql failed")
     out: dict[int, tuple[str | None, float | None]] = {}

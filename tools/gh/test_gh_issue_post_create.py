@@ -48,6 +48,10 @@ def tearDownModule():
     _BOARD_FIELDS_PATCHER.stop()
 
 
+#: The file that looks a replaced name up, for each name gh_issue.py does not use itself.
+LOOKED_UP_IN = {"_run": "gh_issue_common", "_run_board": "gh_issue_common", "_post_comment": "gh_issue_common"}
+
+
 def _drive(argv, post_stdout="", **over):
     """`main()` with every external edge patched; `over` replaces a patch
     target's kwargs, or drops the patch when given None (the real code runs)."""
@@ -58,13 +62,13 @@ def _drive(argv, post_stdout="", **over):
         "gh_issue.create_issue": {"return_value": URL},
         "gh_issue._route_at_filing": {"return_value": None},
         "gh_issue.resolve_board_for_repo": {"return_value": ("o", "1")},
-        "gh_issue._run": {"return_value": base._completed(post_stdout)},
+        "gh_issue_common._run": {"return_value": base._completed(post_stdout)},
         "gh_issue.handoff_owed.record": {"return_value": True},
         "gh_issue.handoff_owed.discharge": {"return_value": 1},
         "gh_issue.add_to_board": {"return_value": True},
     }
     for key, value in over.items():
-        targets[f"gh_issue.{key}"] = value
+        targets[f"{LOOKED_UP_IN.get(key, 'gh_issue')}.{key}"] = value
     mocks = {}
     with contextlib.ExitStack() as stack:
         stack.enter_context(patch.object(sys, "argv", ["gh_issue.py", "--title", "t"]
@@ -121,7 +125,7 @@ class AC1FailedDischargeExitsOne(unittest.TestCase):
         with patch.object(sys, "argv", ["gh_issue.py", "--repo", FORGE, "--defer-existing", "42"]
                           + base.DEFER), \
              patch("gh_issue.fetch_milestones", return_value=base.FORGE_MILESTONES), \
-             patch("gh_issue.apply_project_identity"), patch("gh_issue._run", side_effect=run), \
+             patch("gh_issue.apply_project_identity"), patch("gh_issue_common._run", side_effect=run), \
              patch("gh_issue.handoff_owed.discharge", return_value=-1), \
              contextlib.redirect_stdout(io.StringIO()), \
              contextlib.redirect_stderr(io.StringIO()) as err:
@@ -152,7 +156,7 @@ class AC1FailedDischargeExitsOne(unittest.TestCase):
 
 class AC2EveryFieldIsAttempted(unittest.TestCase):
     def _board(self, select):
-        with patch("gh_issue._run_board", return_value=base._completed('{"id": "IT_1"}')), \
+        with patch("gh_issue_common._run_board", return_value=base._completed('{"id": "IT_1"}')), \
              patch("gh_issue._fetch_project_context", return_value=CTX), \
              patch("gh_issue._set_single_select", side_effect=select) as sel, \
              patch("gh_issue._set_tier", return_value=True) as tier:
@@ -218,7 +222,7 @@ class AC4SummaryMatchesWhatRan(unittest.TestCase):
         mocks["add_to_board"].assert_not_called()
 
     def test_a_failed_board_add_names_the_skipped_fields(self):
-        with patch("gh_issue._run_board", return_value=base._completed("", returncode=1)), \
+        with patch("gh_issue_common._run_board", return_value=base._completed("", returncode=1)), \
              patch("gh_issue._find_existing_item", return_value=None):
             code, err, _ = _drive(PARKING, add_to_board=None)
         self.assertEqual(code, 1, err)
@@ -235,7 +239,7 @@ class Round1Survivors(unittest.TestCase):
 
     def _board(self, select=lambda *a, **k: True, ctx=None, fields=()):
         ctx = ctx or {"return_value": {"project_id": "PVT_1", "fields": list(fields)}}
-        with patch("gh_issue._run_board", return_value=base._completed('{"id": "IT_1"}')), \
+        with patch("gh_issue_common._run_board", return_value=base._completed('{"id": "IT_1"}')), \
              patch("gh_issue._fetch_project_context", **ctx), \
              patch("gh_issue._set_single_select", side_effect=select) as sel:
             code, err, _ = _drive(PARKING, add_to_board=None, _route_at_filing={"return_value": "2"})
@@ -259,7 +263,7 @@ class Round1Survivors(unittest.TestCase):
                   {"name": "Tier", "id": "F2", "options": [{"name": "fast", "id": "O2"}]},
                   {"name": "Path", "id": "F3", "options": [{"name": "2", "id": "O3"}]},
                   {"name": "Theme", "id": "F4", "options": [{"name": "Other", "id": "O4"}]}]
-        with patch("gh_issue._run_board", return_value=base._completed('{"id": "IT_1"}')), \
+        with patch("gh_issue_common._run_board", return_value=base._completed('{"id": "IT_1"}')), \
              patch("gh_issue._fetch_project_context", return_value={"project_id": "P", "fields": fields}):
             code, err, _ = _drive(PARKING, add_to_board=None)
         self.assertEqual(code, 1, err)
@@ -479,7 +483,7 @@ class P3NotAttemptedListsComeFromOneHelper(unittest.TestCase):
         self.assertIn("so the board add and Path/Status/Tier/Theme/Venture not attempted", err)
 
     def test_a_board_early_return_with_a_route_names_path(self):
-        with patch("gh_issue._run_board", return_value=base._completed("", returncode=1)), \
+        with patch("gh_issue_common._run_board", return_value=base._completed("", returncode=1)), \
              patch("gh_issue._find_existing_item", return_value=None):
             code, err, _ = _drive(PARKING, add_to_board=None, _route_at_filing={"return_value": "2"})
         self.assertEqual(code, 1, err)

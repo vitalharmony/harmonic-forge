@@ -261,14 +261,14 @@ class OwnerPassingCallers(unittest.TestCase):
     def test_set_single_select_passes_its_owner(self):
         import gh_issue
         fields = [{"name": "Theme", "id": "F_t", "options": [{"name": "Career", "id": "O_c"}]}]
-        with mock.patch.object(gh_issue, "_run_board", return_value=self._ok()) as run:
+        with mock.patch("gh_issue_common._run_board", return_value=self._ok()) as run:
             gh_issue._set_single_select("IT_1", "PVT_1", fields, "Theme", "Career", owner="vitalharmony")
         self.assertEqual(run.call_args.args[0][:3], ["gh", "project", "item-edit"])
         self.assertEqual(run.call_args.kwargs.get("owner"), "vitalharmony")
 
     def test_set_number_passes_its_owner(self):
         import board_fields
-        with mock.patch.object(board_fields.gh_issue, "_run_board", return_value=self._ok()) as run:
+        with mock.patch("gh_issue_common._run_board", return_value=self._ok()) as run:
             board_fields._set_number("IT_1", "PVT_1", {"id": "F_s"}, 3.0, owner="vitalharmony")
         self.assertEqual(run.call_args.args[0][:3], ["gh", "project", "item-edit"])
         self.assertEqual(run.call_args.kwargs.get("owner"), "vitalharmony")
@@ -280,7 +280,7 @@ class OwnerPassingCallers(unittest.TestCase):
         def run(cmd, check=False, owner=None):
             calls.append((cmd, owner))
             return mock.Mock(returncode=1, stdout="", stderr="stop here")
-        with mock.patch.object(gh_issue, "_run_board", side_effect=run), \
+        with mock.patch("gh_issue_common._run_board", side_effect=run), \
              mock.patch("sys.stderr"):
             gh_issue.add_to_board("https://github.com/vitalharmony/x/issues/1", "vitalharmony", "3", None)
         adds = [c for c, _o in calls if c[:3] == ["gh", "project", "item-add"]]

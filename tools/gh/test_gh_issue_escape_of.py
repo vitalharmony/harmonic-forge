@@ -60,7 +60,7 @@ class EscapeOf(unittest.TestCase):
              create_cm as create, \
              patch("gh_issue.handoff_owed.record"), \
              patch("gh_issue._discharge_exception", return_value=True), \
-             patch("gh_issue._post_comment",  # harmonic-forge#1825: the override comment
+             patch("gh_issue_common._post_comment",  # harmonic-forge#1825: the override comment
                    return_value=subprocess.CompletedProcess([], 0, "", "")), \
              patch("gh_issue.resolve_board_for_repo", return_value=("o", "1")), \
              patch("gh_issue.add_to_board", return_value=True):

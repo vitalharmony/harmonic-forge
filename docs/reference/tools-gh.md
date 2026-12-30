@@ -45,6 +45,7 @@ Tests excluded.
 | [`gh_budget.py`](../../tools/gh/gh_budget.py) | What is left in an account's two GitHub budgets (harmonic-forge#2164). |
 | [`gh_copy.py`](../../tools/gh/gh_copy.py) | One local copy of GitHub threads, shared by every lane (harmonic-forge#2167). |
 | [`gh_issue.py`](../../tools/gh/gh_issue.py) | Create a GitHub issue and, if a project board is configured, add it there. |
+| [`gh_issue_common.py`](../../tools/gh/gh_issue_common.py) | What every gh_issue file shares: run gh, post a comment, report an unfinished step. |
 | [`gh_read.py`](../../tools/gh/gh_read.py) | One GitHub reader that picks REST or GraphQL by what is left (harmonic-forge#2166). |
 | [`gh_read_graphql.py`](../../tools/gh/gh_read_graphql.py) | The GraphQL side of `gh_read` (harmonic-forge#2166): its queries, and their answers turned into the REST shape that `gh_read` lists. |
 | [`gh_scan_patterns.py`](../../tools/gh/gh_scan_patterns.py) | Shared scan-detection + budget/override state for the REST budget guard (harmonic-forge#650). |

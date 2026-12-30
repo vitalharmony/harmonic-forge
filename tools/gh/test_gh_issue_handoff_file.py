@@ -94,22 +94,22 @@ class Harness(unittest.TestCase):
         stack.enter_context(patch.object(_caller_path, "CONSUMED", None))
         self.mocks = {}
         targets = {
-            "refuse_overlay_only_board": {},
-            "apply_project_identity": {},
-            "fetch_milestones": {"return_value": dict(self.MILESTONES)},
-            "release_lines": {"return_value": "0.3: a fixture release"},
-            "find_prior_owners": {"return_value": []},
-            "find_open_followups": {"return_value": []},
-            "resolve_board_for_repo": {"return_value": ("o", "1")},
-            "_run_board": {"return_value": _completed(FIELDS)},
-            "create_issue": {"return_value": f"https://github.com/{self.REPO}/issues/{NUMBER}"},
-            "_route_at_filing": {"return_value": None},
-            "add_to_board": {"return_value": True},
-            "_origin_main_sha": {"side_effect": [(SHA_PRE, ""), (SHA_POST, "")] * 4},
-            "_run_l1_post": {"side_effect": self._fake_l1_post},
+            "gh_issue.refuse_overlay_only_board": {},
+            "gh_issue.apply_project_identity": {},
+            "gh_issue.fetch_milestones": {"return_value": dict(self.MILESTONES)},
+            "gh_issue.release_lines": {"return_value": "0.3: a fixture release"},
+            "gh_issue.find_prior_owners": {"return_value": []},
+            "gh_issue.find_open_followups": {"return_value": []},
+            "gh_issue.resolve_board_for_repo": {"return_value": ("o", "1")},
+            "gh_issue_common._run_board": {"return_value": _completed(FIELDS)},
+            "gh_issue.create_issue": {"return_value": f"https://github.com/{self.REPO}/issues/{NUMBER}"},
+            "gh_issue._route_at_filing": {"return_value": None},
+            "gh_issue.add_to_board": {"return_value": True},
+            "gh_issue._origin_main_sha": {"side_effect": [(SHA_PRE, ""), (SHA_POST, "")] * 4},
+            "gh_issue._run_l1_post": {"side_effect": self._fake_l1_post},
         }
-        for name, kw in targets.items():
-            self.mocks[name] = stack.enter_context(patch.object(gh_issue, name, **kw))
+        for target, kw in targets.items():
+            self.mocks[target.rpartition(".")[2]] = stack.enter_context(patch(target, **kw))
         self.mocks["world"] = stack.enter_context(patch.object(l1_post, "branch_world_checks"))
         self.mocks["home"] = stack.enter_context(
             patch.object(l1_post.ui_grant.imc_waiver, "is_home_repo", return_value=False))

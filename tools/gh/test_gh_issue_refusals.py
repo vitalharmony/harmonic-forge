@@ -58,13 +58,13 @@ class Filing(handoff_tests.Harness):
 
 class ACallThatFails(unittest.TestCase):
     def test_a_gh_that_cannot_start_is_a_failed_comment_post(self):
-        with patch("gh_issue._run", side_effect=OSError("no such file")):
+        with patch("gh_issue_common._run", side_effect=OSError("no such file")):
             result = gh_issue._post_comment(FORGE, 42, "text")
         self.assertEqual(result.returncode, 1)
         self.assertIn("could not start gh: no such file", result.stderr)
 
     def test_a_failed_creation_returns_no_url(self):
-        with patch("gh_issue._run", return_value=_done("", 1, "HTTP 422")), \
+        with patch("gh_issue_common._run", return_value=_done("", 1, "HTTP 422")), \
              patch.object(gh_issue.gh_copy, "filed") as filed:
             url, _, err = _quiet(gh_issue.create_issue, FORGE, "t", "b", ["bug"])
         self.assertIsNone(url)
@@ -75,7 +75,7 @@ class ACallThatFails(unittest.TestCase):
         def board(cmd, check=True, owner=None):
             return _done('{"id": "PVT_1"}') if "view" in cmd else _done("", 1, "HTTP 502")
         with patch("gh_issue._rest_fields", return_value=None), \
-             patch("gh_issue._run_board", side_effect=board):
+             patch("gh_issue_common._run_board", side_effect=board):
             context, _, err = _quiet(gh_issue._fetch_project_context, "vitalharmony", "3", ["Tier"])
         self.assertIsNone(context)
         self.assertIn("field-list failed", err)
@@ -98,9 +98,9 @@ class DeferringAnExistingIssue(unittest.TestCase):
 
     def _defer(self, mode, *answers):
         """`mode` run with `gh` giving `answers` in order; a further call fails the test."""
-        with patch("gh_issue._run", side_effect=list(answers)), \
+        with patch("gh_issue_common._run", side_effect=list(answers)), \
              patch("gh_issue.fetch_milestones", return_value={"0.3": 1, "Later": 2}) as milestones, \
-             patch("gh_issue._post_comment", return_value=_done("{}")) as post, \
+             patch("gh_issue_common._post_comment", return_value=_done("{}")) as post, \
              patch("gh_issue.handoff_owed.discharge", return_value=1) as discharge:
             code, _, err = _quiet(mode, SimpleNamespace(**self.ARGS))
         post.assert_not_called()

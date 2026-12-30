@@ -144,7 +144,7 @@ class _SetHarness(unittest.TestCase):
 
         original = board_fields.gh_issue._set_single_select
         err, out = io.StringIO(), io.StringIO()
-        with patch.object(board_fields.gh_issue, "_run", gh), \
+        with patch("gh_issue_common._run", gh), \
              patch.object(board_fields.gh_issue, "resolve_board_for_repo", return_value=board), \
              patch.object(board_fields.gh_issue, "_set_single_select", side_effect=record_write), \
              patch.object(board_fields.item_list_cache, "fetch_issue_field", side_effect=fake_read), \
@@ -343,7 +343,7 @@ class OrderTests(unittest.TestCase):
     def run_order(self, argv, gh=None, board=("vitalharmony", "1")):
         gh = gh if gh is not None else FakeGh(board={12: None, 13: None, 14: None})
         err, out = io.StringIO(), io.StringIO()
-        with patch.object(board_fields.gh_issue, "_run", gh), \
+        with patch("gh_issue_common._run", gh), \
              patch.object(board_fields.gh_issue, "resolve_board_for_repo", return_value=board), \
              contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
             code = board_fields.main(["order", *argv])

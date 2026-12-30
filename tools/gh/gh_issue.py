@@ -50,6 +50,7 @@ import _caller_path
 import _preflight  # (harmonic-forge#1751: the --handoff-file receipt)
 
 # Every name these files took from this one stays importable from here.
+import gh_issue_common
 from gh_issue_common import (  # noqa: F401
     _contained, _ISSUE_NUMBER, _issue_number, _post_comment, _post_create_exit, _posted_login,
     _repair, _run, _run_board, STATUS_OPTION_NAME,
@@ -171,7 +172,7 @@ def _search_titles(repo: str, query: str) -> list[tuple[int, str, str]]:
     """Exactly one REST call. Any result that cannot be trusted -- a non-zero
     exit, `incomplete_results` true, or output that does not parse -- fails
     closed, never reads as "no owner" (preclose passes 1-2, sticky-wicket)."""
-    result = _run(
+    result = gh_issue_common._run(
         ["gh", "api", "-X", "GET", "search/issues",
          "-f", f"q=repo:{repo} is:issue in:title {query}", "-f", "per_page=5",
          "--jq", _SEARCH_JQ],
@@ -259,7 +260,7 @@ def find_open_followups(repo: str, title: str) -> list[tuple[int, str]]:
     if match["name"].lower() != name or (match["owner"] and match["owner"].lower() != owner):
         return []
     parent = int(match["number"])
-    result = _run(
+    result = gh_issue_common._run(
         ["gh", "api", "--paginate", "--slurp",
          f"repos/{repo}/issues/{parent}/timeline?per_page=100"],
         check=False,
@@ -322,7 +323,7 @@ def fetch_milestones(repo: str) -> dict[str, int]:
     indistinguishable from "this repo genuinely has no milestones" — that
     would quietly make --milestone optional exactly when the check matters.
     """
-    result = _run(
+    result = gh_issue_common._run(
         ["gh", "api", f"repos/{repo}/milestones", "-X", "GET", "-f", "state=open",
          "--jq", ".[] | [.title, .number] | @tsv"],
         check=False,
@@ -347,7 +348,7 @@ def release_lines(repo: str, titles) -> str:
     (harmonic-forge#2151). The thesis is the milestone's own description. If it
     cannot be read, the title stands alone: this only words a refusal."""
     from release_milestone import is_release_title, release_key
-    result = _run(
+    result = gh_issue_common._run(
         ["gh", "api", f"repos/{repo}/milestones", "-X", "GET", "-f", "state=open",
          "--jq", '.[] | [.title, .description // ""] | @tsv'],
         check=False,
@@ -427,18 +428,18 @@ def _link_blocker(repo: str, issue: int, blocker: str) -> bool:
     been taken"), so the status code is never the verdict: the link counts
     only when a re-read of `blocked_by` lists the blocker."""
     blocker_repo, blocker_number = _parse_blocker(blocker)
-    looked_up = _run(["gh", "api", f"repos/{blocker_repo}/issues/{blocker_number}",
-                      "--jq", ".id"], check=False)
+    looked_up = gh_issue_common._run(["gh", "api", f"repos/{blocker_repo}/issues/{blocker_number}",
+                                      "--jq", ".id"], check=False)
     blocker_id = (looked_up.stdout or "").strip()
     if looked_up.returncode != 0 or not blocker_id.isdigit():
         print(f"[GH] ERROR: --blocked-by {blocker} could not be read:\n"
               f"{looked_up.stderr}", file=sys.stderr)
         return False
-    _run(["gh", "api", "-X", "POST",
-          f"repos/{repo}/issues/{issue}/dependencies/blocked_by",
-          "-F", f"issue_id={blocker_id}"], check=False)
-    listed = _run(["gh", "api", f"repos/{repo}/issues/{issue}/dependencies/blocked_by",
-                   "--jq", ".[].id"], check=False)
+    gh_issue_common._run(["gh", "api", "-X", "POST",
+                          f"repos/{repo}/issues/{issue}/dependencies/blocked_by",
+                          "-F", f"issue_id={blocker_id}"], check=False)
+    listed = gh_issue_common._run(["gh", "api", f"repos/{repo}/issues/{issue}/dependencies/blocked_by",
+                                   "--jq", ".[].id"], check=False)
     if listed.returncode != 0 or blocker_id not in (listed.stdout or "").split():
         print(f"[GH] ERROR: the blocked_by link to {blocker} is not listed on "
               f"{repo}#{issue} after the write.", file=sys.stderr)
@@ -570,7 +571,7 @@ def _discharge_exception(args, issue: int, issue_url: str, unfinished: list | No
     if recorded_kind:
         # harmonic-forge#1564: the release grammar, where the operator reads it.
         comment += f"\n{deferral_store.RELEASE_SENTENCE}\n"
-    result = _contained(u, f"{step} comment", rest, _post_comment, args.repo, issue, comment)
+    result = _contained(u, f"{step} comment", rest, gh_issue_common._post_comment, args.repo, issue, comment)
     if result is None:
         return False
     if result.returncode != 0:
@@ -669,7 +670,7 @@ def _post_deferral(args, issue: int, issue_url: str) -> bool:
         f"**Owner:** {args.deferral_owner.strip()}\n"
         f"**Record:** this comment.\n"
     )
-    result = _post_comment(args.repo, issue, comment)
+    result = gh_issue_common._post_comment(args.repo, issue, comment)
     if result.returncode != 0:
         retry = _repair(lambda: _deferral_retry(args, issue))
         print(f"[GH] ERROR: the R-0352 deferral could not be posted to "
@@ -694,8 +695,8 @@ def _defer_existing(args) -> int:
     issue (a POST that timed out after the server accepted it) discharges the
     obligation without posting again. 0 on discharge, 1 otherwise."""
     issue = args.defer_existing
-    got = _run(["gh", "api", f"repos/{args.repo}/issues/{issue}", "--jq",
-                "[.html_url, (.milestone.title // \"\")] | @tsv"], check=False)
+    got = gh_issue_common._run(["gh", "api", f"repos/{args.repo}/issues/{issue}", "--jq",
+                                "[.html_url, (.milestone.title // \"\")] | @tsv"], check=False)
     if got.returncode != 0 or not got.stdout.strip():
         print(f"[GH] ERROR: cannot read {args.repo}#{issue}: {got.stderr.strip()}",
               file=sys.stderr)
@@ -713,9 +714,9 @@ def _defer_existing(args) -> int:
               "release. Move the issue to a numbered release, or to 'Later', then retry.",
               file=sys.stderr)
         return 1
-    comments = _run(["gh", "api", "--paginate",
-                     f"repos/{args.repo}/issues/{issue}/comments?per_page=100",
-                     "--jq", ".[].body"], check=False)
+    comments = gh_issue_common._run(["gh", "api", "--paginate",
+                                     f"repos/{args.repo}/issues/{issue}/comments?per_page=100",
+                                     "--jq", ".[].body"], check=False)
     if comments.returncode != 0:
         print(f"[GH] ERROR: cannot read the comments of {args.repo}#{issue}: "
               f"{comments.stderr.strip()}", file=sys.stderr)
@@ -738,8 +739,8 @@ def _defer_existing_ui(args) -> int:
     second post. 0 on discharge, 1 otherwise."""
     import ui_grant
     issue = args.defer_existing
-    got = _run(["gh", "api", f"repos/{args.repo}/issues/{issue}", "--jq",
-                "[.html_url, (.milestone.title // \"\")] | @tsv"], check=False)
+    got = gh_issue_common._run(["gh", "api", f"repos/{args.repo}/issues/{issue}", "--jq",
+                                "[.html_url, (.milestone.title // \"\")] | @tsv"], check=False)
     if got.returncode != 0 or not got.stdout.strip():
         print(f"[GH] ERROR: cannot read {args.repo}#{issue}: {got.stderr.strip()}",
               file=sys.stderr)
@@ -786,7 +787,7 @@ def create_issue(repo: str, title: str, body: str, labels: list[str],
     # milestone"), so the caller resolves title -> number before this point.
     if milestone_number is not None:
         create_cmd += ["-f", f"milestone={milestone_number}"]
-    result = _run(create_cmd, check=False)
+    result = gh_issue_common._run(create_cmd, check=False)
     if result.returncode != 0:
         print(f"[GH] Failed to create issue:\n{result.stderr}", file=sys.stderr)
         return None
@@ -870,7 +871,7 @@ def resolve_board_for_repo(repo: str) -> tuple[str, str]:
 
 def rest_runner(cmd: list[str], owner: str) -> subprocess.CompletedProcess:
     """`_run_board` in the shape `board_rest` calls (harmonic-forge#2055)."""
-    return _run_board(cmd, check=False, owner=owner)
+    return gh_issue_common._run_board(cmd, check=False, owner=owner)
 
 
 def _rest_fields(owner: str, number: str, names: Iterable[str]) -> list[dict] | None:
@@ -887,7 +888,7 @@ def _rest_fields(owner: str, number: str, names: Iterable[str]) -> list[dict] | 
 
 def _project_id(project_owner: str, project_number: str) -> str | None:
     """The project's GraphQL id, which only a GraphQL write needs."""
-    view_result = _run_board(
+    view_result = gh_issue_common._run_board(
         ["gh", "project", "view", project_number, "--owner", project_owner, "--format", "json"],
         check=False,
     )
@@ -918,7 +919,7 @@ def _fetch_project_context(project_owner: str, project_number: str,
     if project_id is None:
         return None
 
-    fields_result = _run_board(
+    fields_result = gh_issue_common._run_board(
         ["gh", "project", "field-list", project_number, "--owner", project_owner, "--format", "json",
          "--limit", str(FILING_FIELD_LIST_LIMIT)],
         check=False,
@@ -959,9 +960,9 @@ def board_option_error(fields: list[dict], name: str, value: str) -> str | None:
 
 def _graphql_filing_fields(owner: str, number: str) -> tuple[list[dict] | None, str]:
     """`(fields, "")` from one `field-list` read, or `(None, why)`."""
-    result = _run_board(["gh", "project", "field-list", number, "--owner", owner,
-                         "--format", "json", "--limit", str(FILING_FIELD_LIST_LIMIT)],
-                        check=False, owner=owner)
+    result = gh_issue_common._run_board(["gh", "project", "field-list", number, "--owner", owner,
+                                         "--format", "json", "--limit", str(FILING_FIELD_LIST_LIMIT)],
+                                        check=False, owner=owner)
     if result.returncode != 0:
         return None, (result.stderr or "").strip() or f"exit {result.returncode}"
     try:
@@ -1091,7 +1092,7 @@ def _set_single_select(item_id: str, project_id: str | None, fields: list[dict],
         "--field-id", field["id"],
         "--single-select-option-id", option["id"],
     ]
-    edit_result = _run_board(cmd, check=False, owner=owner)
+    edit_result = gh_issue_common._run_board(cmd, check=False, owner=owner)
     if edit_result.returncode != 0:
         # harmonic-forge#263 AC3: name the exact repair command. Every id
         # is already resolved at this point, so the failing invocation is
@@ -1188,7 +1189,7 @@ def _find_existing_item(issue_url: str, project_owner: str, project_number: str)
         return None
     repo_owner, repo_name, issue_number = match.groups()
 
-    result = _run_board(
+    result = gh_issue_common._run_board(
         ["gh", "api", "graphql",
          "-f", f"query={_ITEM_ID_QUERY}",
          "-F", f"owner={repo_owner}", "-F", f"repo={repo_name}",
@@ -1348,7 +1349,7 @@ def add_to_board(issue_url: str, project_owner: str, project_number: str, tier: 
         "--url", issue_url,
         "--format", "json",
     ]
-    add_result = None if rest_item is not None else _run_board(add_cmd, check=False)
+    add_result = None if rest_item is not None else gh_issue_common._run_board(add_cmd, check=False)
     if add_result is None:
         item_id = rest_item.node_id
     elif add_result.returncode != 0:
@@ -2434,7 +2435,7 @@ def _after_create(filing: _Filing, issue_url: str, unfinished: list[str]) -> tup
             by_hand = (f"post the R-0397 override reason printed above as a comment on "
                        f"{issue_url} by hand")
             posted = _contained(unfinished, "R-0397 override comment", by_hand,
-                                _post_comment, args.repo, issue_number, override)
+                                gh_issue_common._post_comment, args.repo, issue_number, override)
             # None: `_contained` already recorded the raise. Anything with no
             # zero `returncode` (a False included) is a failed post.
             if posted is not None and getattr(posted, "returncode", None) != 0:
