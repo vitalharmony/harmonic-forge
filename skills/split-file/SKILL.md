@@ -73,9 +73,11 @@ Move-only: yes
 
 It holds the moved code, the imports both files need, and the old names imported back into
 the old file. It may also add the new path to a protection list beside the old one, which is
-listed for the reader. Leave test edits and dropped imports to the commit after it: the check
-accepts a re-aimed patch only when it can follow the name to one module and the old file no
-longer uses that name, and it refused nine of ten commits that made both kinds of edit.
+listed for the reader. Leave test edits and dropped imports to the commit after it. The check
+refuses a dropped import, and it accepts a re-aimed patch only when it can follow the name to
+one module and moved code there reads it; if the name itself moved, no code left in the old
+file may use it. In the first real split it refused nine of ten commits that made both kinds
+of edit.
 
 - `check_move.py` alone runs the plain proof: the moved code is identical, patches and
   protection lists changed only as above, and lost comments are listed.
