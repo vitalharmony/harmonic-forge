@@ -1943,6 +1943,8 @@ class _Filing:
     deferral_given: tuple[bool, ...] = ()
     parked: bool = False
     handoff_body: str | None = None
+    body: str = ""
+    body_refused: bool = False
 
     def refuse(self, message: str) -> None:
         """Exit at the first problem in a real run; collect it and go on in a dry run."""
@@ -2093,29 +2095,15 @@ def _read_handoff(filing: _Filing) -> None:
             filing.parser.error(f"{refusal}\nNothing was filed (harmonic-forge#1751).")
 
 
-@_report_unfinished_dry_run
-def main(defects: _Defects) -> int:
-    filing = _read_args(build_parser(), defects)
-    args = filing.args
-    parser = filing.parser
-    defects = filing.defects
-    handoff_mode = filing.handoff_mode
-    stdin_refused = filing.stdin_refused
-    refuse = filing.refuse
-    # harmonic-forge#1382 C2: the deferral retry for an existing issue.
-    if args.defer_existing is not None:
-        return _defer_mode(filing)
-    _check_flags(filing)
-    deferral_given = filing.deferral_given
-    parked = filing.parked
-    _read_handoff(filing)
-    handoff_body = filing.handoff_body
+def _read_body(filing: _Filing) -> None:
+    """Sets `body` and `body_refused`."""
+    args, refuse = filing.args, filing.refuse
     # harmonic-forge#266: --body-file is the safe path for prose. --body still
     # works for short bodies, but anything with backticks, apostrophes or
     # percent signs should come from a file rather than survive a trip through
     # shell quoting.
     body = args.body
-    body_refused = stdin_refused  # a refused body is empty and unchecked (harmonic-forge#1879)
+    body_refused = filing.stdin_refused  # a refused body is empty and unchecked (harmonic-forge#1879)
     if args.body_file is not None:
         if args.body and args.body_file:
             refuse("pass --body or --body-file, not both")
@@ -2134,10 +2122,31 @@ def main(defects: _Defects) -> int:
         body = ""
     if args.escape_of is not None:
         body = f"{body or ''}\n\nEscape-of: {args.escape_of}\n"
-    if parked:
+    if filing.parked:
         body = (f"{body or ''}\n\nParked-with-handoff: {args.milestone} — "
                 f"{args.parked_with_handoff.strip()}\n")
+    filing.body, filing.body_refused = body, body_refused
 
+
+@_report_unfinished_dry_run
+def main(defects: _Defects) -> int:
+    filing = _read_args(build_parser(), defects)
+    args = filing.args
+    parser = filing.parser
+    defects = filing.defects
+    handoff_mode = filing.handoff_mode
+    refuse = filing.refuse
+    # harmonic-forge#1382 C2: the deferral retry for an existing issue.
+    if args.defer_existing is not None:
+        return _defer_mode(filing)
+    _check_flags(filing)
+    deferral_given = filing.deferral_given
+    parked = filing.parked
+    _read_handoff(filing)
+    handoff_body = filing.handoff_body
+    _read_body(filing)
+    body = filing.body
+    body_refused = filing.body_refused
     tier = args.tier
 
     # harmonic-forge#283: requiredness is derived from live state — does this
