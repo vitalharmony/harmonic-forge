@@ -29,6 +29,7 @@ import subprocess
 import sys
 from types import SimpleNamespace
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -1929,29 +1930,55 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-@_report_unfinished_dry_run
-def main(defects: _Defects) -> int:
-    parser = build_parser()
+@dataclass
+class _Filing:
+    """One filing's arguments and what the checks before creation learned about it.
+    Each step of `main` names the fields it sets."""
+
+    parser: argparse.ArgumentParser
+    args: argparse.Namespace
+    defects: _Defects
+    handoff_mode: bool = False
+    stdin_refused: bool = False
+
+    def refuse(self, message: str) -> None:
+        """Exit at the first problem in a real run; collect it and go on in a dry run."""
+        if not self.args.dry_run:
+            self.parser.error(message)
+        self.defects.append(message)
+
+
+def _read_args(parser: argparse.ArgumentParser, defects: _Defects) -> _Filing:
+    """Parse the command line. Sets `handoff_mode` and `stdin_refused`; under --dry-run
+    it also clears each flag --handoff-file refused, so no later check counts it again."""
     args = parser.parse_args()
     if args.dry_run and args.defer_existing is not None:
         parser.error("--dry-run checks a new filing; --defer-existing files nothing and "
                      "writes at once. Pass one (harmonic-forge#1879).")
     defects.collecting = args.dry_run
 
-    def refuse(message: str) -> None:
-        if not args.dry_run:
-            parser.error(message)
-        defects.append(message)
-
-    handoff_mode = _handoff_file_flag_errors(refuse, args)
-    stdin_refused = handoff_mode and args.body_file == "-"
-    if handoff_mode and args.dry_run:
+    filing = _Filing(parser, args, defects)
+    filing.handoff_mode = _handoff_file_flag_errors(filing.refuse, args)
+    filing.stdin_refused = filing.handoff_mode and args.body_file == "-"
+    if filing.handoff_mode and args.dry_run:
         # Each of these was refused just above; no later check counts it again.
         if args.handoff_exception:
             args.handoff_exception = args.handoff_exception_reason = args.blocked_by = None
         args.deferral_trigger = args.deferral_owner = args.parked_with_handoff = None
         args.project_owner = args.project_number = None
         args.mutates_live = False
+    return filing
+
+
+@_report_unfinished_dry_run
+def main(defects: _Defects) -> int:
+    filing = _read_args(build_parser(), defects)
+    args = filing.args
+    parser = filing.parser
+    defects = filing.defects
+    handoff_mode = filing.handoff_mode
+    stdin_refused = filing.stdin_refused
+    refuse = filing.refuse
     # harmonic-forge#1382 C2: the deferral retry for an existing issue.
     if args.defer_existing is not None:
         if args.parked_with_handoff is not None:
