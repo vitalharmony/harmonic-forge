@@ -8,9 +8,9 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from review_fixtures import FORGE, git  # noqa: E402
-from test_review import VERSIONS, Case as ReviewCase  # noqa: E402
-import review_preflight  # noqa: E402
+from review_fixtures import FORGE, git
+from test_review import VERSIONS, Case as ReviewCase
+import review_preflight
 
 
 class Conditions(ReviewCase):
@@ -78,7 +78,7 @@ class Conditions(ReviewCase):
     def test_a_program_that_does_not_answer_fails(self):
         guarded = review_preflight.measure.run
         for program, condition in (("claude", "model"), ("codex", "cross-family")):
-            silent = lambda argv, cwd=None, program=program: (  # noqa: E731
+            silent = lambda argv, cwd=None, program=program: (
                 subprocess.CompletedProcess(argv, 127, "", "not found") if argv[0] == program else guarded(argv, cwd))
             with self.subTest(program), mock.patch.object(review_preflight.measure, "run", silent):
                 self.fails(condition)

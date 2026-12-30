@@ -1,0 +1,13 @@
+# Limits that reports compare measurements with. One table per reader.
+
+# The release review (harmonic-forge#1788), "<kind>.<measurement>" = limit. A row
+# crosses when it was at or below the limit at the last review and is above it now.
+[release_review]
+# A check that was clean now has findings: check_rule_drift or
+# check_cross_registry. context_budget (a size), failure_store (every recorded
+# failure), replay_harness and memory_lint also print a count, but theirs were
+# above 0 on 2026-12-29, so they cannot cross until they reach 0. effects and
+# sync_rules record only an exit code, which this limit does not see.
+script.count = 0
+# A state folder that held no expired record now holds one.
+state.expired = 0

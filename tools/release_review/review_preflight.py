@@ -19,9 +19,9 @@ import measure
 
 for _name in ("gh", "hooks", "models"):
     sys.path.insert(0, str(measure.FORGE / "tools" / _name))
-import bounded_scan  # noqa: E402
-import resolve_model  # noqa: E402
-import scan_grant  # noqa: E402
+import bounded_scan
+import resolve_model
+import scan_grant
 
 SCOPE = "open-issues"
 AGENT_CAP = 5

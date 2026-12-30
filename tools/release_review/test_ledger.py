@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import ledger  # noqa: E402
+import ledger
 
 REPO = "vitalharmony/harmonic-forge"
 OPEN = {"verdict": "cut", "status": "open", "date": "2026-12-01"}
@@ -57,11 +57,8 @@ class DiffTests(unittest.TestCase):
             "crossed": [{"id": "area:at", "measurement": "lines", "previous": 10, "current": 11, "limit": 10},
                         {"id": "area:kept", "measurement": "lines", "previous": 9, "current": 11, "limit": 10}]})
 
-    def test_with_no_limits_crossed_is_unavailable(self):
-        self.assertEqual(ledger.diff_rows([], [], None)["crossed"], ledger.NO_THRESHOLDS)
-
     def test_with_no_earlier_machine_ledger_it_is_a_baseline(self):
-        self.assertEqual(sorted(ledger.diff_rows([row("a")], None, None)), ["baseline", "reason"])
+        self.assertEqual(sorted(ledger.diff_rows([row("a")], None, {})), ["baseline", "reason"])
         by_hand = ledger.Past("forge-v0.4.0", [{"repo": REPO}], None)
         self.assertIsNone(ledger.rows_of(by_hand, REPO))
 
@@ -77,7 +74,7 @@ class DiffTests(unittest.TestCase):
         second, third = ([row(REPO, "rule", unavailable="gone")] for _ in range(2))
         ledger.carry(second, first)
         ledger.carry(third, second)
-        self.assertEqual(ledger.diff_rows(third, second, None)["open"], ["rule:R-0001"])
+        self.assertEqual(ledger.diff_rows(third, second, {})["open"], ["rule:R-0001"])
         last = [row("R-0001", "rule"), row("R-0002", "rule")]
         ledger.carry(last, third)
         self.assertEqual([one["last_decision"] for one in last], [OPEN, None])

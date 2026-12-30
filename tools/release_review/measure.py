@@ -4,6 +4,9 @@ Each function returns rows `{id, repo, kind, measurements, last_decision}`. An
 input that is missing, times out or does not parse becomes
 `{"unavailable": "<reason>"}`, never a zero. No agent and no network: every
 subprocess goes through `run`, which the tests wrap.
+
+Size analysis: one responsibility, turning each input into ledger rows. Every
+kind shares `row`, `missing` and `run`, so a split would only add imports.
 """
 from __future__ import annotations
 
@@ -20,8 +23,8 @@ from pathlib import Path
 FORGE = Path(__file__).resolve().parents[2]
 for _name in ("telemetry", "rules"):
     sys.path.insert(0, str(FORGE / "tools" / _name))
-import emit  # noqa: E402
-import query_rules  # noqa: E402
+import emit
+import query_rules
 
 HOST = "host"
 TIMEOUT_SECONDS = 120
@@ -31,6 +34,9 @@ STATE_RELPATH = Path(".claude") / "state"
 CONTENTS_NOT_READ = "auto-ae"
 OVER_NETWORK = "lists issues over the network"
 NOT_FOUND = 127
+REVIEWED, FORCED = "preclose.pass.completed", "preclose.force"
+#: The store's first FORCE event is from this day (read 2026-12-29).
+FORCE_EVENTS_BEGIN = datetime.datetime(2026, 10, 24, tzinfo=datetime.UTC)
 
 
 def run(argv: list[str], cwd: Path | None = None) -> subprocess.CompletedProcess:
@@ -223,6 +229,38 @@ def state(now: datetime.datetime) -> list[dict]:
     return rows or missing("state", HOST, f"{root} is empty")
 
 
+def reviews(repo: str, start: datetime.datetime, end: datetime.datetime) -> list[dict]:
+    """The issues whose preclose review completed after `start` and up to
+    `end`, and the share of them the operator closed out with a plain FORCE."""
+    if start < FORCE_EVENTS_BEGIN:
+        return missing("review", repo, f"FORCE events begin on {FORCE_EVENTS_BEGIN.date()}, after this range's start")
+    first, last = (when.astimezone(datetime.UTC).strftime("%Y-%m") for when in (start, end))
+    parts = [part for part in sorted((emit.store_root() / "events").glob("*/*/advisory/*.jsonl"))
+             if first <= part.stem <= last]
+    if not parts:
+        return missing("review", repo, "the store holds no advisory events for this range")
+    reviewed, forced = set(), set()
+    try:
+        for part in parts:
+            for line in filter(str.strip, part.read_text(encoding="utf-8").splitlines()):
+                event = json.loads(line)
+                if event["event_type"] not in (REVIEWED, FORCED) or event["repo"].lower() != repo.lower():
+                    continue
+                if not start < parse_time(event["ts"]) <= end:
+                    continue
+                if event["event_type"] == REVIEWED:
+                    reviewed.add(event["issue"])
+                elif event["attrs"]["mode"] == "force" and event["attrs"]["outcome"] == "recorded":
+                    forced.add(event["issue"])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        return missing("review", repo, f"advisory events: {type(exc).__name__}: {exc}")
+    if not reviewed:
+        return missing("review", repo, "no review completed in this range")
+    plain = len(reviewed & forced)
+    return [row("review", repo, repo, {"reviewed": len(reviewed), "plain_forced": plain,
+                                       "plain_force_percent": round(100 * plain / len(reviewed))})]
+
+
 #: name: (arguments, exit codes that mean "it ran", the count it prints, what
 #: it prints when it did not measure). `{work}` is the run's own folder.
 SCRIPTS: dict[str, tuple[list[str], set[int], str | None, str | None]] = {
@@ -231,7 +269,7 @@ SCRIPTS: dict[str, tuple[list[str], set[int], str | None, str | None]] = {
     "llm_usage_report": (["tools/telemetry/llm_usage_report.py", "report"], {0}, None, None),
     "failure_store": (["tools/memory/failure_store.py", "--db", "{work}/failures.db", "build"],
                       {0}, r"(\d+) failures", None),
-    "memory_lint": (["tools/memory/memory_lint.py"], {0}, r"(\d+) gating finding", None),
+    "memory_lint": (["tools/memory/memory_lint.py"], {0}, r"(\d+|no) gating finding", None),
     "context_budget": (["tools/memory/context_budget.py", "--json", "--repo", "{root}"],
                        {0}, r'"total_bytes": (\d+)', None),
     "effects": (["tools/registry/effects.py", "validate"], {0, 1}, None, None),
@@ -242,7 +280,7 @@ SCRIPTS: dict[str, tuple[list[str], set[int], str | None, str | None]] = {
     "replay_harness": (["tools/precheck/replay_harness.py", "score", "--layers",
                         "tools/precheck/layersets/registry-v1.json"], {0, 4}, r"UNCOVERED: (\d+)", None),
 }
-NOT_RUN = ("lane_transition_report", "repo_hygiene")
+NOT_RUN = ("repo_hygiene",)
 
 
 def _script(name: str, root: Path, work: Path) -> dict:
@@ -262,7 +300,7 @@ def _script(name: str, root: Path, work: Path) -> dict:
     if count:
         match = re.search(count, text)
         if match:
-            result["count"] = int(match.group(1))
+            result["count"] = 0 if match.group(1) == "no" else int(match.group(1))
         elif done.returncode or ran == {0}:
             return unavailable("its output holds no count")
         else:

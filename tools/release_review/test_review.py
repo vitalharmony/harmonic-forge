@@ -10,11 +10,11 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from review_fixtures import FORGE, HRSE, NOW, Fixture, git  # noqa: E402
-import review  # noqa: E402
+from review_fixtures import DRIFT, FORGE, HRSE, NOW, Fixture, git
+import review
 
 sys.path.insert(0, str(review.measure.FORGE / "tools" / "transaction-log"))
-import transaction_log  # noqa: E402
+import transaction_log
 
 VERSIONS = ("claude --version", "codex --version")
 
@@ -210,6 +210,44 @@ class CommandTests(Case):
             self.write(work, name, "{}")
         review.install(work, self.root / "forge-v0.4.0")
         self.assertEqual([p.name for p in (self.root / "forge-v0.4.0/detector-report").iterdir()], ["new.md"])
+
+    def test_changing_only_the_thresholds_file_changes_what_crossed(self):
+        self.guard_programs(*VERSIONS)
+        self.write(self.forge, "tools/rules/check_rule_drift.py", "print('clean')\n")
+        self.commit(self.forge, "v0.5.0")
+        self.assertEqual(self.run_review("--to", "v0.5.0")[0], 0)
+        self.write(self.forge, "tools/rules/check_rule_drift.py", DRIFT)
+        self.commit(self.forge, "v0.6.0")
+        high = self.write(self.top, "high.toml", "[release_review]\nscript.count = 2\n")
+        for extra, crossed in ((("--thresholds", str(high)), []), ((), ["script:check_rule_drift"])):
+            with self.subTest(extra):
+                self.assertEqual(self.run_review("--to", "v0.6.0", *extra)[0], 0)
+                found = self.read("forge-v0.6.0", "diff.json")[FORGE]["crossed"]
+                self.assertEqual([one["id"] for one in found], crossed)
+                for name in ("ledger.json", "diff.json"):
+                    (self.root / "forge-v0.6.0" / name).unlink()
+
+    def test_a_run_counts_the_reviews_between_its_two_tags(self):
+        self.guard_programs(*VERSIONS)
+        for tag, day in (("v0.5.0", "2026-12-10"), ("v0.6.0", "2026-12-20")):
+            with mock.patch.dict("os.environ", {"GIT_COMMITTER_DATE": f"{day}T12:00:00-08:00"}):
+                self.commit(self.forge, tag)
+        events = [{"event_type": review.measure.REVIEWED, "repo": FORGE, "issue": issue, "ts": ts, "attrs": {}}
+                  for issue, ts in ((1, "2026-12-10T19:00:00Z"), (2, "2026-12-10T21:00:00Z"),
+                                    (3, "2026-12-20T19:00:00Z"), (4, "2026-12-20T21:00:00Z"))]
+        self.write(self.top / "store", "events/a/b/advisory/2026-12.jsonl", "\n".join(map(json.dumps, events)))
+        self.assertEqual(self.run_review("--to", "v0.6.0")[0], 0)
+        rows = {row["id"]: row["measurements"] for row in self.read("forge-v0.6.0")["rows"]}
+        self.assertEqual(rows[f"review:{FORGE}"]["reviewed"], 2)
+
+    def test_a_missing_thresholds_file_is_refused(self):
+        code, shown = self.run_review("--to", "v0.4.0", "--thresholds", str(self.top / "none.toml"))
+        self.assertEqual(code, 2)
+        self.assertIn("none.toml", shown)
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_the_shipped_thresholds_file_reads(self):
+        self.assertEqual(review.limits_from(review.THRESHOLDS), {"script.count": 0, "state.expired": 0})
 
     def test_thresholds_are_read_in_both_toml_forms_and_a_bad_one_is_refused(self):
         good = self.write(self.top, "t.toml", '[release_review]\narea.lines = 5\n"state.files" = 2.5\n')

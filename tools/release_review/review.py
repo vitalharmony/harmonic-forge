@@ -30,11 +30,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import ledger  # noqa: E402
-import measure  # noqa: E402
-import review_preflight  # noqa: E402
+import ledger
+import measure
+import review_preflight
 
 DEFAULT_ROOT = Path.home() / "Harmonic_Projects" / "reports" / "release-reviews"
+THRESHOLDS = measure.FORGE / "tools" / "telemetry" / "views" / "thresholds.toml"
 FORGE_NAME = "harmonic-forge"
 _TAG = re.compile(r"^v(\d+)\.(\d+)\.0$")
 BOOTSTRAP = ("no lower vX.Y.0 tag is an ancestor of {to}, and no earlier ledger covers {repo}: "
@@ -116,28 +117,31 @@ def resolve(path: Path, repo: str, to: str | None, start: str | None, past: list
     return Range(repo, path, to, first, end, kind, commits)
 
 
-def limits_from(path: Path | None) -> dict[str, float] | None:
-    if path is None:
-        return None
+def limits_from(path: Path) -> dict[str, float]:
     try:
         return ledger.flatten_thresholds(tomllib.loads(path.read_text(encoding="utf-8"))
                                          .get("release_review"))
     except (OSError, ValueError) as exc:
-        raise Refused(f"--thresholds {path}: {exc}") from None
+        raise Refused(f"thresholds file {path}: {exc}") from None
+
+
+def _committed(path: Path, sha: str) -> datetime.datetime:
+    return datetime.datetime.fromisoformat(_git(path, "show", "-s", "--format=%cI", sha))
 
 
 def measurements(ranges: list[Range], work: Path, now: datetime.datetime) -> list[dict]:
     rows = measure.state(now) + measure.clis(measure.FORGE)  # one machine, whichever repos are given
     for one in ranges:
         snapshot = review_preflight.bounded_scan.snapshot_path(one.repo, review_preflight.SCOPE)
-        rows += measure.issues(one.repo, snapshot, now) + measure.areas(one.repo, one.path)
+        rows += (measure.issues(one.repo, snapshot, now) + measure.areas(one.repo, one.path)
+                 + measure.reviews(one.repo, _committed(one.path, one.start), _committed(one.path, one.end)))
         if one.repo.endswith(f"/{FORGE_NAME}"):  # its rules, pins and scripts; hrse measures its own
             rows += (measure.rules(one.repo, one.path) + measure.pins(one.repo, one.path)
                      + measure.scripts(one.repo, one.path, work))
     return rows
 
 
-def build(ranges: list[Range], past: list[ledger.Past], limits: dict[str, float] | None,
+def build(ranges: list[Range], past: list[ledger.Past], limits: dict[str, float],
           work: Path, now: datetime.datetime) -> None:
     """Measure, then write diff.json and ledger.json into `work`."""
     rows, repos, compared = measurements(ranges, work, now), [], {}
@@ -177,7 +181,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--repo", action="append", type=Path, help="a checkout (default: this forge)")
     parser.add_argument("--from", dest="start", help="where the first repo's range starts")
     parser.add_argument("--root", type=Path, default=DEFAULT_ROOT, help="where the review folders are")
-    parser.add_argument("--thresholds", type=Path, help="a TOML file with a [release_review] table")
+    parser.add_argument("--thresholds", type=Path, default=THRESHOLDS,
+                        help="a TOML file with a [release_review] table (default: forge's own)")
     parser.add_argument("--family", default="opus", help="the Claude model family to check")
     parser.add_argument("--agents", type=int, default=0, help="agents the review will use")
     parser.add_argument("--preflight-only", action="store_true")

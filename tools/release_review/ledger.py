@@ -16,8 +16,7 @@ HERE = Path(__file__).resolve().parent
 SCHEMA_FILE = HERE / "ledger.schema.json"
 LEDGER, DIFF = "ledger.json", "diff.json"
 HOST = "host"
-NO_THRESHOLDS = {"unavailable": "no thresholds file (harmonic-forge#1857)"}
-KINDS = ("issue", "area", "rule", "dependency", "state", "script")
+KINDS = ("issue", "area", "rule", "dependency", "state", "script", "review")
 
 _TYPES = {"object": dict, "array": list, "string": str, "null": type(None),
           "integer": int, "number": (int, float)}
@@ -176,7 +175,7 @@ def _crossed(old: dict[str, dict], new: dict[str, dict], limits: dict[str, float
     return found
 
 
-def diff_rows(rows: list[dict], previous: list[dict] | None, limits: dict[str, float] | None) -> dict:
+def diff_rows(rows: list[dict], previous: list[dict] | None, limits: dict[str, float]) -> dict:
     """The four lists for one repo, or the baseline marker when it has no
     earlier machine ledger."""
     if previous is None:
@@ -188,5 +187,4 @@ def diff_rows(rows: list[dict], previous: list[dict] | None, limits: dict[str, f
     for row in rows:
         open_ids |= {i for i, made in row.get("carried", {}).items() if made["status"] == "open"}
     return {"new": sorted(new.keys() - old.keys()), "removed": sorted(old.keys() - new.keys()),
-            "crossed": NO_THRESHOLDS if limits is None else _crossed(old, new, limits),
-            "open": sorted(open_ids)}
+            "crossed": _crossed(old, new, limits), "open": sorted(open_ids)}

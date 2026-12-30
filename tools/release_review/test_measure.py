@@ -1,6 +1,7 @@
 """The release review's measurements (harmonic-forge#1788)."""
 from __future__ import annotations
 
+import datetime
 import json
 import sys
 import unittest
@@ -8,8 +9,8 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from review_fixtures import FORGE, NOW, Fixture, git  # noqa: E402
-import measure  # noqa: E402
+from review_fixtures import FORGE, HRSE, NOW, Fixture, git
+import measure
 
 
 def by_id(rows: list[dict]) -> dict[str, dict]:
@@ -78,9 +79,66 @@ class MeasureTests(Fixture):
             self.assertTrue(rows[0]["measurements"]["unavailable"])
 
 
+class ReviewTests(Fixture):
+    START, END = (datetime.datetime(2026, 12, day, 12, tzinfo=datetime.UTC) for day in (10, 20))
+
+    def event(self, issue: int, mode: str | None = None, ts: str = "2026-12-15T12:00:00Z",
+              repo: str = FORGE, outcome: str = "recorded") -> dict:
+        """A completed review, or a FORCE when it has a `mode`."""
+        return {"event_type": measure.FORCED if mode else measure.REVIEWED, "repo": repo, "issue": issue,
+                "ts": ts, "attrs": {"mode": mode, "outcome": outcome} if mode else {"pass": 1}}
+
+    def reviews(self, *events: dict | str, start: datetime.datetime = START, month: str = "2026-12") -> dict:
+        lines = [one if isinstance(one, str) else json.dumps(one) for one in events]
+        self.write(self.top / "store", f"events/a/b/advisory/{month}.jsonl", "\n".join(lines) + "\n")
+        (found,) = measure.reviews(FORGE, start, self.END)
+        self.assertEqual((found["id"], found["kind"]), (f"review:{FORGE}", "review"))
+        return found["measurements"]
+
+    def test_only_a_recorded_plain_force_counts_and_each_issue_counts_once(self):
+        found = self.reviews(
+            *(self.event(n) for n in (1, 1, 2, 3, 4, 5, 6)), self.event(1, "force"), self.event(1, "force"),
+            self.event(2, "force"), self.event(3, "reforge"), self.event(4, "cluster-verdict"),
+            self.event(5, "rebase"), self.event(6, "force", outcome="reserved-not-recorded"),
+            self.event(7, "force"), {"event_type": "preclose.stoprule.shadow"} | {"repo": FORGE})
+        self.assertEqual(found, {"reviewed": 6, "plain_forced": 2, "plain_force_percent": 33})
+
+    def test_the_window_leaves_out_its_start_and_takes_in_its_end(self):
+        outside = ("2026-12-10T12:00:00Z", "2026-12-20T12:00:01Z")
+        found = self.reviews(self.event(1, ts="2026-12-20T12:00:00Z"), self.event(1, "force", ts=outside[0]),
+                             *(self.event(n, ts=ts) for n, ts in enumerate(outside, 2)))
+        self.assertEqual(found, {"reviewed": 1, "plain_forced": 0, "plain_force_percent": 0})
+
+    def test_another_repos_events_do_not_count(self):
+        found = self.reviews(self.event(1), self.event(2, repo=FORGE.upper()), self.event(3, repo=HRSE),
+                             self.event(1, "force", repo=HRSE))
+        self.assertEqual((found["reviewed"], found["plain_forced"]), (2, 0))
+
+    def test_what_cannot_be_read_is_unavailable_and_never_a_zero(self):
+        early = datetime.datetime(2026, 10, 23, tzinfo=datetime.UTC)
+        (none,) = measure.reviews(FORGE, self.START, self.END)
+        for reason, found in (("no advisory events", none["measurements"]),
+                              ("JSONDecodeError", self.reviews(self.event(1), "{torn")),
+                              ("TypeError", self.reviews(self.event(1, ts="not a time"))),
+                              ("no review completed", self.reviews(self.event(1, "force"))),
+                              ("begin on 2026-10-24", self.reviews(self.event(1), start=early))):
+            with self.subTest(reason):
+                self.assertEqual(list(found), ["unavailable"])
+                self.assertIn(reason, found["unavailable"])
+
+    def test_a_torn_line_in_a_month_outside_the_window_is_not_read(self):
+        self.write(self.top / "store", "events/a/b/advisory/2026-11.jsonl", "{torn\n")
+        self.assertEqual(self.reviews(self.event(1))["reviewed"], 1)
+
+
 class ScriptTests(Fixture):
     def scripts(self) -> dict[str, dict]:
         return by_id(measure.scripts(FORGE, self.forge, self.top))
+
+    def test_a_clean_memory_lint_counts_zero(self):
+        for printed, count in (("no gating findings.", 0), ("14 gating finding(s).", 14)):
+            self.write(self.forge, "tools/memory/memory_lint.py", f"print('{printed}')\n")
+            self.assertEqual(self.scripts()["script:memory_lint"], {"exit": 0, "count": count})
 
     def test_a_drift_scripts_exit_1_is_a_result(self):
         self.assertEqual(self.scripts()["script:check_rule_drift"], {"exit": 1, "count": 2})
