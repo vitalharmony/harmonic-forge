@@ -4,11 +4,30 @@ Shared by `record_failed_command.py` (PostToolUseFailure, Bash) and
 `block_blind_repeat.py` (PreToolUse, Bash).
 
 The key is a digest of the literal command string plus the state it ran
-against: cwd, git HEAD, and the working tree's content (`git diff HEAD` plus
-untracked file contents). Nothing in the command is parsed, so there is no
-grammar to recognize (harmonic-forge#1076's ruling) and the only command it
-can refuse is a byte-identical repeat against an unchanged tree inside the
-TTL. It is a speed bump, not enforcement: changing one byte clears it.
+against: cwd, git HEAD, the working tree's content (`git diff HEAD` plus
+untracked file contents), and the files the command names, inside the repo or
+not. Those are found by splitting the command on spaces, with no shell grammar.
+A wrong split can only allow: it adds to the key, and a longer key never makes
+two different states equal. This replaces the ruling in harmonic-forge#1216
+comment 6460596406, which the operator reversed on 2026-12-30
+(harmonic-forge#2323). The only command it can refuse is still a byte-identical
+repeat inside the TTL. It is a speed bump, not enforcement: changing one byte
+clears it.
+
+Size analysis: one responsibility, what makes a retry the same as the failure
+before it. It is better kept together than split because `record` and `refusal`
+must build the same key, and most of this header states the guard's limits.
+
+Limits of the named files, by design (harmonic-forge#2323):
+- A path is not seen when it has a space in it, comes from a variable, or is
+  joined to shell punctuation or an assignment (`>path`, `path;`, `@path`,
+  `NAME=path`, `(tool path)`).
+- A relative path after a `cd` inside the command is not seen: words are joined
+  to the folder the call started in.
+- A file edited while the failing command was still running is recorded in its
+  edited state.
+- A read that hangs in the kernel, on a stalled network mount for example, is
+  not stopped by the time budget. Untracked-file hashing has the same limit.
 
 `git status --porcelain` is deliberately not the tree key: re-editing an
 already-modified file does not change it, so a real fix would be refused.
@@ -99,8 +118,22 @@ def _hash_file(path: Path, deadline: float) -> bytes | None:
         return None
 
 
+def _named_words(command: str) -> list[str]:
+    """The words of a command that may name a file, split on whitespace only
+    (harmonic-forge#2323). `--option=value` gives the value."""
+    words = []
+    for word in command.split():
+        word = word.strip("'\"")
+        if word.startswith("-") and "=" in word:
+            word = word.split("=", 1)[1].strip("'\"")
+        if word:
+            words.append(os.path.expanduser(word))
+    return words
+
+
 def state_key(command: str, cwd: str, budget: float = STATE_BUDGET_SECONDS) -> str | None:
-    """The digest of command plus repo state, or None outside a git repo.
+    """The digest of command, repo state and the files the command names, or
+    None outside a git repo.
 
     harmonic-forge#1608 P1: every git read and file hash shares one wall-clock
     budget; running out of it means the tree is undecidable, so None (allow).
@@ -141,6 +174,17 @@ def state_key(command: str, cwd: str, budget: float = STATE_BUDGET_SECONDS) -> s
         if file_digest is None:
             return None
         digest.update(file_digest)
+    for word in _named_words(command):  # harmonic-forge#2323
+        if time.monotonic() >= deadline:
+            return None
+        named = os.path.join(cwd, word)
+        if os.path.isfile(named):
+            file_digest = _hash_file(Path(named), deadline)
+            if file_digest is None:
+                return None
+            digest.update(os.fsencode(named) + b"\0" + file_digest)
+        elif "/" in word and not os.path.exists(named):
+            digest.update(os.fsencode(named) + b"\0absent\0")  # shorter than any file digest
     return digest.hexdigest()
 
 
