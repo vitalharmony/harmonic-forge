@@ -45,13 +45,14 @@ grant checks still read live.
 
 ## Checks
 
-These rules are for the code checks built under harmonic-forge#2275. Three exist:
+These rules are for the code checks built under harmonic-forge#2275. Four exist:
 
 | Script in `tools/rules/` | Refuse | Ask | Report |
 |---|---|---|---|
 | `check_file_size.py` | | a file or a Python function that passes its size threshold | growth past a threshold; comments cut from a file that ends just under it |
 | `check_imports.py` (Python) | a new import cycle at load time | a new cycle through an import inside a function | a new file used only by the file it came from |
 | `check_bypasses.py` | a check switched off with no reason | | |
+| `check_copies.py` (Python, TypeScript, JavaScript) | | a new copy of six or more lines of code | |
 
 Each time one of them asks or refuses, it logs which check, which repo, when and
 the outcome, never the code.
@@ -74,3 +75,4 @@ each such change is recorded in the table below with its date and reason.
 |---|---|---|
 | 2026-12-28 | First version. It replaces the 80% line-coverage rule. | Coverage does not show that a test would catch a break. |
 | 2026-12-29 | A function past 100 lines, its docstring not counted, asks for a written reason. The import and bypass checks start with the strengths in the table under Checks. | Long functions, import cycles and unexplained bypasses entered unseen. Approved by the operator on 2026-12-28 under harmonic-forge#2275. |
+| 2026-12-30 | A new copy of six or more lines of code asks for a written reason. | Copied blocks entered unseen. It was approved by the operator on 2026-12-28 under harmonic-forge#2275. |

@@ -57,6 +57,8 @@ class PrecheckWiringTests(unittest.TestCase):
         # harmonic-forge#2283: import cycles and unexplained bypasses.
         "test ! -f tools/rules/check_imports.py || python3 tools/rules/check_imports.py",
         "test ! -f tools/rules/check_bypasses.py || python3 tools/rules/check_bypasses.py",
+        # harmonic-forge#2284: copied code.
+        "test ! -f tools/rules/check_copies.py || python3 tools/rules/check_copies.py",
         # harmonic-forge#2286: the move-only commit gate.
         "test ! -f tools/refactor/move_only.py || python3 tools/refactor/move_only.py",
         # harmonic-forge#332: the linter.
