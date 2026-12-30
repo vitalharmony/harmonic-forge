@@ -74,7 +74,9 @@ def _resolve_real_gh() -> str:
 #: `l1_post` reads one branch's open PR (`pulls?head=`). harmonic-forge#1032:
 #: `gh_issue` runs one title search (`search/issues`) before each filing (R-0397).
 #: harmonic-forge#1356: `ui_grant` lists open PRs once to find the PR a merge grant names.
-SANCTIONED_CALLERS = frozenset({"item_list_cache", "batch_preflight", "l1_post", "gh_issue", "ui_grant"})
+#: harmonic-forge#2298: `extract_threads` lists the issues changed since its last run.
+SANCTIONED_CALLERS = frozenset({"item_list_cache", "batch_preflight", "l1_post", "gh_issue", "ui_grant",
+                                "extract_threads"})
 
 #: harmonic-forge#1363: the only argv `bounded_scan` may scan with:
 #: `api [-i] [-H "If-None-Match: <etag>"] repos/<owner>/<repo>/(issues|pulls)?<query>`.
