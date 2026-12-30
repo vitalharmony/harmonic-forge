@@ -286,22 +286,23 @@ class CorpusDeclaration(unittest.TestCase):
         self.assertFalse(hasattr(cm, "_BY_LANE"), "_BY_LANE is a second list")
 
     def test_r0407_states_the_same_reading_list(self):
-        """harmonic-forge#2045: the rule is built from CORPUS here and looked for
-        as exact text, so neither can change without the other."""
+        """harmonic-forge#2045: the whole rule is built from CORPUS here, so a
+        file added to either one alone fails."""
         def named(routing, lane=None):
             return ", ".join(f"`{entry.path}`" for entry in cm.CORPUS
                              if entry.routing is routing and entry.lane == lane)
 
         lanes = sorted({entry.lane for entry in cm.CORPUS if entry.lane})
-        expected = "; ".join([
+        expected = "Before its first protocol action a lane session reads, in full, " + "; ".join([
             f"every lane: {named(cm.Routing.ALWAYS)}",
             *(f"Lane {lane} also: {named(cm.Routing.BY_LANE, lane)}" for lane in lanes),
-            f"a session inside the platform repo also: {named(cm.Routing.FORGE_REPO)}. ",
-        ])
+            f"a session in the platform repo's main checkout also: {named(cm.Routing.FORGE_REPO)}",
+        ]) + (". `CORPUS` in `tools/hooks/compaction_marker.py` is the list. "
+              "A protocol question is never answered from memory.")
         root = Path(__file__).resolve().parents[2]
         rows = tomllib.loads((root / "tools/rules/registry.toml").read_text(encoding="utf-8"))["rule"]
         statement = next(row["statement"] for row in rows if row["id"] == "R-0407")
-        self.assertIn(expected, statement)
+        self.assertEqual(expected, statement)
         self.assertIn(statement, (root / "3-lane-protocol.md").read_text(encoding="utf-8"))
 
     def test_every_real_entry_routes_somewhere_or_states_why_not(self):

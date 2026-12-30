@@ -557,13 +557,13 @@ count = 1
 [[finding]]
 rule = "gh-slot"
 path = "tools/rules/registry.toml"
-text = "statement = \"Each repo has a dedicated git worktree per lane; Lane 2 always operates in <repo>-lane2/, Lane 3 in <repo>-lane3/, Lane 1 and the operator in the main checkout. A lane whose worktree does not exist stops and asks rather than falling back.\""
+text = "statement = \"Before its first protocol action a lane session reads, in full, every lane: `3-lane-protocol.md`, `rules/universal-agent.md`, `rules/universal-claude.md`; Lane 1 also: `rules/universal-lane1.md`; Lane 3 also: `rules/testing-gate.md`; a session in the platform repo's main checkout also: `docs/agent-foundation.md`. `CORPUS` in `tools/hooks/compaction_marker.py` is the list. A protocol question is never answered from memory.\""
 count = 1
 
 [[finding]]
 rule = "gh-slot"
 path = "tools/rules/registry.toml"
-text = "statement = \"Before its first protocol action a lane session reads, in full, every lane: `3-lane-protocol.md`, `rules/universal-agent.md`, `rules/universal-claude.md`; Lane 1 also: `rules/universal-lane1.md`; Lane 3 also: `rules/testing-gate.md`; a session inside the platform repo also: `docs/agent-foundation.md`. `CORPUS` in `tools/hooks/compaction_marker.py` is the list. A protocol question is never answered from memory.\""
+text = "statement = \"Each repo has a dedicated git worktree per lane; Lane 2 always operates in <repo>-lane2/, Lane 3 in <repo>-lane3/, Lane 1 and the operator in the main checkout. A lane whose worktree does not exist stops and asks rather than falling back.\""
 count = 1
 
 [[finding]]

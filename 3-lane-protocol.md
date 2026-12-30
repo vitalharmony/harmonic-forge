@@ -3,7 +3,7 @@
 Condensed operational directives. For philosophy/rationale, see
 `harmonic-forge.md`. This file is what agents load — no narrative prose.
 <!-- R-0407 -->
-Before its first protocol action a lane session reads, in full, every lane: `3-lane-protocol.md`, `rules/universal-agent.md`, `rules/universal-claude.md`; Lane 1 also: `rules/universal-lane1.md`; Lane 3 also: `rules/testing-gate.md`; a session inside the platform repo also: `docs/agent-foundation.md`. `CORPUS` in `tools/hooks/compaction_marker.py` is the list. A protocol question is never answered from memory.
+Before its first protocol action a lane session reads, in full, every lane: `3-lane-protocol.md`, `rules/universal-agent.md`, `rules/universal-claude.md`; Lane 1 also: `rules/universal-lane1.md`; Lane 3 also: `rules/testing-gate.md`; a session in the platform repo's main checkout also: `docs/agent-foundation.md`. `CORPUS` in `tools/hooks/compaction_marker.py` is the list. A protocol question is never answered from memory.
 <!-- /R-0407 -->
 
 ```
