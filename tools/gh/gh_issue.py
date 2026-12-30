@@ -36,7 +36,6 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from retired_artifacts import RETIRED_ARTIFACTS, RETIRED_COMMAND_FRAGMENTS
 import board_rest  # (harmonic-forge#2055)
 import deferral_store  # (harmonic-forge#1564)
 import gh_copy  # (harmonic-forge#2167: never raises)
