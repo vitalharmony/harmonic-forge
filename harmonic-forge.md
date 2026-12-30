@@ -120,7 +120,8 @@ harmonic-forge/
 │   │                                # (harmonic-forge#235)
 │   └── gh/                         # published, repo-agnostic GitHub helpers (harmonic-forge#53)
 │                                    # — post_comment.py (self-checking --body-file post) +
-│                                    # gh_issue.py (create + optional board-add); --repo is
+│                                    # gh_issue.py (create + optional board-add; its parts are
+│                                    # the gh_issue_*.py files beside it); --repo is
 │                                    # required with no default on both (see README.md there
 │                                    # for the mis-post incident that caused this)
 ├── agents/                         # universal, project-agnostic subagents only —

@@ -17,6 +17,11 @@ writes (`Status`, `Tier`) share one `project view` + `field-list` fetch
 per `add_to_board()` call instead of each independently re-fetching —
 GitHub's GraphQL limiting is cost-based (query complexity/node count, not
 per-request), so halving the fetch count is a real, not cosmetic, saving.
+
+Size analysis: one job, which is to run one filing: read the flags, make every check
+before the issue exists, create it, then run each step after. The steps share the
+filing's state and must run in this order, so they are read together. The work each
+step calls on is in the gh_issue_* files beside this one.
 """
 
 import argparse
@@ -111,7 +116,7 @@ def create_issue(repo: str, title: str, body: str, labels: list[str],
     return issue_url
 
 
-# --- harmonic-forge#1751: --handoff-file, filing and handoff in one pass ------
+# --- One filing: its refusals, its flags, then its steps in the order they run ------
 
 #: The registry path `_preflight` keys this tool's precheck receipt by.
 TOOL_PATH = "tools/gh/gh_issue.py"
