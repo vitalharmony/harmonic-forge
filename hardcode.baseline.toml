@@ -190,12 +190,6 @@ count = 1
 
 [[finding]]
 rule = "gh-slot"
-path = "tools/gh/repo_hygiene.py"
-text = "PROTECTED_WORKTREE_NAMES = frozenset({\"HRSE2-lane2\", \"HRSE2-lane3\"})"
-count = 1
-
-[[finding]]
-rule = "gh-slot"
 path = "tools/gh/retired_artifacts.py"
 text = "\"tools/gemini/install-lane3-context-extension\": _GEMINI_CLI_RETIRED,"
 count = 1

@@ -68,7 +68,6 @@ regenerate; tools/registry/test_effects.py fails when the two differ.
 | `projects_token.py` | migrate <slot>... | shared-state | gap: moves a gh account slot's oauth_token into its bare 0600 token file and rewrites its hosts.yml; idempotent, refuses a conflict (harmonic-forge#1577) |
 | `receipt_runner.py` | --issue N -- <command> | shared-state | gap: writes the command receipt and, on failure, the issue lock l2_post reads |
 | `record_deferral.py` | record | shared-state | gap: no precheck; the belt re-verifies the deferral comment each tick |
-| `repo_hygiene.py` | --prune-worktrees | irreversible | precheck: `--prune-worktrees --dry-run` |
 | `sticky_receipt.py` | record --operator-ruling | shared-state | precheck: `record --operator-ruling --dry-run` |
 | `sticky_receipt.py` | record --xf | shared-state | gap: writes a pending entry, runs Astra's cross-family call (cross_family_call.sh) and records its verdict or a refused entry in the sticky-wicket receipt (harmonic-forge#1736 AC3) |
 | `sticky_receipt.py` | record --attach | shared-state | gap: attaches Astra's posted verdict comment to its receipt entry, which makes it cover the round (harmonic-forge#1736 D160) |

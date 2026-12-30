@@ -289,14 +289,11 @@ class TestUnmatchedCall(unittest.TestCase):
         # preclose pass 2 (F1290): argv is never parsed below the ceiling.
         mode = effects.resolve_mode(REGISTRY, "tools/gh/l2_post.py", ["post", "--status", "snapshot"])
         self.assertEqual(mode["class"], "external-publish")
-        self.assertEqual(effects.resolve_mode(REGISTRY, "tools/gh/repo_hygiene.py", ["--prune"])["class"],
-                         "irreversible")
+        self.assertEqual(effects.resolve_mode(REGISTRY, "tools/gh/check_lane3_ready.py", ["--mark"])["class"],
+                         "shared-state")
         for argv in (["--dry-run", "--stop-lanes"], ["--session", "--dry-run"]):
             mode = effects.resolve_mode(REGISTRY, "tools/lane/lanes-claude", argv)
             self.assertEqual(mode["class"], "shared-state", argv)
-        # Not an exact form, so the ceiling: the safe direction.
-        mode = effects.resolve_mode(REGISTRY, "tools/gh/repo_hygiene.py", ["--prune-worktrees", "--dry-run"])
-        self.assertEqual(mode["class"], "irreversible")
 
     def test_alias_resolves_to_its_target(self):
         mode = effects.resolve_mode(REGISTRY, "tools/lane/lane1-rebase", ["repo", "1", "b"])
@@ -551,7 +548,7 @@ class TestSchema(unittest.TestCase):
         # harmonic-forge#1771: the content check over the live registry's precheck modes
         # (harmonic-forge#1905 added post_comment; harmonic-forge#1751, gh_issue --handoff-file;
         # harmonic-forge#1880, preclose --complete).
-        self.assertEqual(len(list(effects.precheck_modes(REGISTRY))), 11)
+        self.assertEqual(len(list(effects.precheck_modes(REGISTRY))), 10)
         effects.backstop_problems(REGISTRY)
 
     def test_backstop_problems_reads_each_cited_file_once(self):
@@ -1017,7 +1014,7 @@ class TestGateInputs(unittest.TestCase):
         # harmonic-forge#1905: post_comment is the eighth; harmonic-forge#1751:
         # gh_issue.py handoff-file is the ninth; harmonic-forge#1880: preclose
         # --complete is the tenth.
-        self.assertEqual(len(modes), 11)
+        self.assertEqual(len(modes), 10)
         for tool, mode in modes:
             self.assertIn("precheck_form", mode, tool["path"])
             self.assertIn("backstop", mode, tool["path"])
@@ -1061,13 +1058,13 @@ class TestExamples(unittest.TestCase):
     def test_required_modes_carry_examples(self):
         # AC1: every forge precheck and exact mode, 15 at d6455720; 16 with harmonic-forge#1905;
         # 17 with harmonic-forge#1751; 18 with harmonic-forge#1880; 19 with harmonic-forge#1920;
-        # 20 with harmonic-forge#2136.
+        # 20 with harmonic-forge#2136; 19 with harmonic-forge#2262.
         self.assertEqual(effects.examples_missing(REGISTRY), [])
         required = {(t["path"], m["name"]) for t in REGISTRY["tools"] for m in t["modes"]
                     if "precheck" in m or m.get("exact")}
         carrying = {(t["path"], m["name"]) for t in REGISTRY["tools"] for m in t["modes"] if "examples" in m}
         self.assertEqual(carrying, required)
-        self.assertEqual(len(required), 20)
+        self.assertEqual(len(required), 19)
 
     def test_a_missing_example_is_named_by_validate(self):
         registry = live_copy(KILL_EXAMPLES, "")

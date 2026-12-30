@@ -102,12 +102,13 @@ class ReceiptBinding(Store):
         self.assertIsNotNone(self.gate("python3 tools/gh/kill_check.py " + " ".join(argv[:-1])))
 
     def test_unbound_mode_expires_after_1800s(self) -> None:
-        argv = ["--prune-worktrees", "--dry-run"]
-        self.record("tools/gh/repo_hygiene.py", argv, now=1000.0)
-        tool = R.precheck_tool("tools/gh/repo_hygiene.py")
-        mode, real = R.classify(tool, ["--prune-worktrees"])
+        argv = ["--session", "x", "--dry-run"]
+        self.record("tools/lane/lanes-claude", argv, now=1000.0)
+        tool = R.precheck_tool("tools/lane/lanes-claude")
+        mode, real = R.classify(tool, ["--session", "x"])
         self.assertTrue(real)
-        fp = R.fingerprint(tool, mode, ["--prune-worktrees"], self.repo)
+        self.assertEqual(mode["binds"], [])
+        fp = R.fingerprint(tool, mode, ["--session", "x"], self.repo)
         self.assertIsNotNone(R.live_receipt(SESSION, fp, now=1000.0 + 1799))
         self.assertIsNone(R.live_receipt(SESSION, fp, now=1000.0 + 1800))
 

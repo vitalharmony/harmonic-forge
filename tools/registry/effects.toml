@@ -716,36 +716,16 @@ path = "tools/gh/record_deferral.py"
 [[tool]]
 path = "tools/gh/repo_hygiene.py"
   [[tool.mode]]
-  name = "--prune-worktrees --dry-run"
-  match = ["--prune-worktrees", "--dry-run"]
-  class = "local-write"
-  note = "cache: the report pass fetches first; the dry run only stops the removal"
-  cite = ["tools/gh/repo_hygiene.py:1462", "tools/gh/repo_hygiene.py:1165-1168"]
-  [[tool.mode]]
-  name = "--prune-worktrees"
-  match = ["--prune-worktrees"]
-  class = "irreversible"
-  precheck = "--prune-worktrees --dry-run"
-  examples = {match = [["--prune-worktrees"]], precheck = [["--prune-worktrees", "--dry-run"]], not_match = [["--checkout", "x"]]}
-  provenance = "no-body"
-  binds = []
-  precheck_form = {strip = [], add = ["--dry-run"]}
-  bind_args = {}
-  receipt_writer = true
-  backstop = "tools/gh/repo_hygiene.py"
-  prefix = true
-  cite = ["tools/gh/repo_hygiene.py:1175", "tools/gh/repo_hygiene.py:1185"]
-  [[tool.mode]]
   name = "report with --checkout"
   match = ["--checkout"]
   class = "local-write"
   note = "cache: git fetch origin main"
-  cite = ["tools/gh/repo_hygiene.py:1462", "tools/gh/repo_hygiene.py:1302"]
+  cite = ["tools/gh/repo_hygiene.py:1317", "tools/gh/repo_hygiene.py:1177"]
   [[tool.mode]]
   name = "report, --repo or --manifest-repos only"
   match = []
   class = "read"
-  cite = ["tools/gh/repo_hygiene.py:1425", "tools/gh/repo_hygiene.py:1436"]
+  cite = ["tools/gh/repo_hygiene.py:1249", "tools/gh/repo_hygiene.py:1293"]
 
 [[tool]]
 path = "tools/gh/run_lane1_transport_tests.py"
