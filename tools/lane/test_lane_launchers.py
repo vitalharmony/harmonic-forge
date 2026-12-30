@@ -597,6 +597,31 @@ class RegistryIntegrity(unittest.TestCase):
                 self.assertFalse(cell["launched"], cell.get("stderr"))
                 self.assertNotEqual(cell["returncode"], 0)
 
+    def test_every_lane_slot_of_the_default_tables_is_required(self):
+        """harmonic-forge#1325: a default missing for any agent at any lane
+        refuses a Lane 1 launch too. The message is asserted, since
+        `registry_lookup` also refuses when Lane 1's own slot is missing."""
+        import re
+        for attr, what in (("AGENT_MODEL_FLAG_VALUE", "model"),
+                           ("AGENT_EFFORT_FLAG_VALUE", "effort")):
+            for agent in ("claude", "codex"):
+                for lane in (1, 2, 3):
+                    with self.subTest(attr=attr, agent=agent, lane=lane):
+                        def drop(path: Path, attr=attr, agent=agent, lane=lane) -> None:
+                            text = path.read_text()
+                            block = re.search(rf"declare -A {attr}=\(\n(.*?)\n\)", text, re.S)
+                            self.assertIsNotNone(block, attr)
+                            body, dropped = re.subn(
+                                rf"\[{agent}:{lane}\]=(\"[^\"]*\"|\S*)", "", block.group(1))
+                            self.assertEqual(dropped, 1, f"{attr}[{agent}:{lane}]")
+                            path.write_text(text[:block.start(1)] + body + text[block.end(1):])
+
+                        cell = self._run_with_broken_registry(drop)
+                        self.assertFalse(cell["launched"], cell.get("stderr"))
+                        self.assertIn(
+                            f"no default {what} declared for {agent} at lane {lane}",
+                            cell["stderr"])
+
     def test_an_unmutated_copy_launches(self):
         """What makes every refusal in this class non-vacuous."""
         cell = self._run_with_broken_registry(lambda path: None)
