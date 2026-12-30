@@ -592,21 +592,21 @@ count = 1
 
 [[finding]]
 rule = "import"
-path = "tools/gh/gh_issue.py"
+path = "tools/gh/gh_issue_common.py"
+text = "tools/gh/projects_token.py"
+count = 2
+
+[[finding]]
+rule = "import"
+path = "tools/gh/gh_issue_route.py"
 text = "tools/telemetry/archive.py"
 count = 1
 
 [[finding]]
 rule = "import"
-path = "tools/gh/gh_issue.py"
+path = "tools/gh/gh_issue_route.py"
 text = "tools/telemetry/emit.py"
 count = 1
-
-[[finding]]
-rule = "import"
-path = "tools/gh/gh_issue_common.py"
-text = "tools/gh/projects_token.py"
-count = 2
 
 [[finding]]
 rule = "import"

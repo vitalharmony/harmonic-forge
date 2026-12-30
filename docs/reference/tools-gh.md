@@ -51,6 +51,7 @@ Tests excluded.
 | [`gh_issue_exceptions.py`](../../tools/gh/gh_issue_exceptions.py) | R-0039 exceptions to the handoff obligation: the blocker link, the comment, the discharge. |
 | [`gh_issue_milestones.py`](../../tools/gh/gh_issue_milestones.py) | gh_issue.py's milestone reads: open milestones, release lines, what counts as parking. |
 | [`gh_issue_owners.py`](../../tools/gh/gh_issue_owners.py) | R-0397 for gh_issue.py: which existing issue may already own a new title. |
+| [`gh_issue_route.py`](../../tools/gh/gh_issue_route.py) | Evaluate and record the route of a new issue, and the escape it names. |
 | [`gh_issue_text_rules.py`](../../tools/gh/gh_issue_text_rules.py) | What gh_issue.py checks in an issue's own text: retired names it cites, and its labels. |
 | [`gh_read.py`](../../tools/gh/gh_read.py) | One GitHub reader that picks REST or GraphQL by what is left (harmonic-forge#2166). |
 | [`gh_read_graphql.py`](../../tools/gh/gh_read_graphql.py) | The GraphQL side of `gh_read` (harmonic-forge#2166): its queries, and their answers turned into the REST shape that `gh_read` lists. |
