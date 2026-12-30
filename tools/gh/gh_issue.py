@@ -19,22 +19,18 @@ GitHub's GraphQL limiting is cost-based (query complexity/node count, not
 per-request), so halving the fetch count is a real, not cosmetic, saving.
 """
 
-import json
 import argparse
 import functools
 import os
-import re
 import shlex
 import subprocess
 import sys
 from types import SimpleNamespace
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import board_rest  # (harmonic-forge#2055)
 import gh_copy  # (harmonic-forge#2167: never raises)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "hooks"))

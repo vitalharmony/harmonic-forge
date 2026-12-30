@@ -203,8 +203,8 @@ class PathWrite(unittest.TestCase):
     def _board(self, set_single_select):
         ctx = {"project_id": "P", "fields": []}
         with patch("gh_issue_common._run", return_value=SimpleNamespace(returncode=0, stdout='{"id": "I1"}', stderr="")), \
-             patch("gh_issue._fetch_project_context", return_value=ctx), \
-             patch("gh_issue._set_single_select", side_effect=set_single_select) as setter:
+             patch("gh_issue_board_write._fetch_project_context", return_value=ctx), \
+             patch("gh_issue_board_write._set_single_select", side_effect=set_single_select) as setter:
             ok = gh_issue.add_to_board(URL, "o", "1", None, route_path="2")
         return ok, setter
 
@@ -225,8 +225,8 @@ class PathWrite(unittest.TestCase):
     def test_no_path_means_no_path_write(self):
         ctx = {"project_id": "P", "fields": []}
         with patch("gh_issue_common._run", return_value=SimpleNamespace(returncode=0, stdout='{"id": "I1"}', stderr="")), \
-             patch("gh_issue._fetch_project_context", return_value=ctx), \
-             patch("gh_issue._set_single_select", return_value=True) as setter:
+             patch("gh_issue_board_write._fetch_project_context", return_value=ctx), \
+             patch("gh_issue_board_write._set_single_select", return_value=True) as setter:
             gh_issue.add_to_board(URL, "o", "1", None)
         self.assertNotIn("Path", [c.args[3] for c in setter.call_args_list])
 
@@ -252,9 +252,9 @@ class RouteNoticeEveryExit(TempStore):
                     ("gh_issue._discharge_exception", {"return_value": discharge_ok}),
                     ("gh_issue.resolve_board_for_repo", {"return_value": board}),
                     ("gh_issue_common._run", {"return_value": run or self.OK_ITEM}),
-                    ("gh_issue._find_existing_item", {"return_value": find_existing}),
-                    ("gh_issue._fetch_project_context", {"return_value": ctx if context == "ok" else None}),
-                    ("gh_issue._set_single_select", {"side_effect": set_single_select or (lambda *a, **k: True)})):
+                    ("gh_issue_board_write._find_existing_item", {"return_value": find_existing}),
+                    ("gh_issue_board_write._fetch_project_context", {"return_value": ctx if context == "ok" else None}),
+                    ("gh_issue_board_write._set_single_select", {"side_effect": set_single_select or (lambda *a, **k: True)})):
                 stack.enter_context(patch(target, **kwargs))
             stack.enter_context(patch.object(sys, "argv", self.ARGV))
             stack.enter_context(redirect_stderr(err))

@@ -20,7 +20,7 @@ write as `#N: <current> -> <target>` (an unchanged one marked skip), and
 writes nothing.
 
 Writes only the fields it is given, never Status: it deliberately does not
-call `gh_issue.add_to_board`, which resets Status to Todo (`gh_issue.py:486`)
+call `add_to_board` (gh_issue_board_write.py), which resets Status to Todo
 and would move an in-progress card. Every written field is re-read fresh and
 compared, so a write never fails silently (harmonic-forge#263). Every board
 command is built here from typed values and routed by `gh_issue_common._run_board`,

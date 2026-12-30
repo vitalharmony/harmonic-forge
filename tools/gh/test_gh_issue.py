@@ -1199,24 +1199,24 @@ class TestTierWriteFailureIsLoud(unittest.TestCase):
     def test_failed_tier_write_makes_add_to_board_fail(self):
         """AC1, at the level main() branches on."""
         with patch("gh_issue_common._run", return_value=_completed('{"id":"IT_1"}')), \
-             patch("gh_issue._fetch_project_context", return_value=self._ctx()), \
-             patch("gh_issue._set_single_select", return_value=True), \
-             patch("gh_issue._set_tier", return_value=False):
+             patch("gh_issue_board_write._fetch_project_context", return_value=self._ctx()), \
+             patch("gh_issue_board_write._set_single_select", return_value=True), \
+             patch("gh_issue_board_write._set_tier", return_value=False):
             self.assertFalse(gh_issue.add_to_board("https://x/1", "o", "1", "fast"))
 
     def test_successful_tier_write_still_succeeds(self):
         with patch("gh_issue_common._run", return_value=_completed('{"id":"IT_1"}')), \
-             patch("gh_issue._fetch_project_context", return_value=self._ctx()), \
-             patch("gh_issue._set_single_select", return_value=True), \
-             patch("gh_issue._set_tier", return_value=True):
+             patch("gh_issue_board_write._fetch_project_context", return_value=self._ctx()), \
+             patch("gh_issue_board_write._set_single_select", return_value=True), \
+             patch("gh_issue_board_write._set_tier", return_value=True):
             self.assertTrue(gh_issue.add_to_board("https://x/1", "o", "1", "fast"))
 
     def test_no_tier_requested_is_unaffected(self):
         """AC4: omitting --tier must still exit 0."""
         with patch("gh_issue_common._run", return_value=_completed('{"id":"IT_1"}')), \
-             patch("gh_issue._fetch_project_context", return_value=self._ctx()), \
-             patch("gh_issue._set_single_select", return_value=True), \
-             patch("gh_issue._set_tier", return_value=False) as tier:
+             patch("gh_issue_board_write._fetch_project_context", return_value=self._ctx()), \
+             patch("gh_issue_board_write._set_single_select", return_value=True), \
+             patch("gh_issue_board_write._set_tier", return_value=False) as tier:
             self.assertTrue(gh_issue.add_to_board("https://x/1", "o", "1", None))
         tier.assert_not_called()
 
@@ -1457,7 +1457,7 @@ class TestSetSingleSelectSharedHelper(unittest.TestCase):
 
     def test_set_tier_delegates_to_set_single_select(self):
         fields = json.loads(FIELDS_JSON)["fields"]
-        with patch("gh_issue._set_single_select", return_value=True) as shared:
+        with patch("gh_issue_board_write._set_single_select", return_value=True) as shared:
             ok = gh_issue._set_tier("IT_1", "PVT_1", fields, "fast", owner="vitalharmony")
         self.assertTrue(ok)
         shared.assert_called_once_with("IT_1", "PVT_1", fields, "Tier", "fast", owner="vitalharmony",
@@ -1521,27 +1521,27 @@ class TestThemeVentureWriteFailureIsLoud(unittest.TestCase):
 
     def test_failed_theme_write_makes_add_to_board_fail(self):
         with patch("gh_issue_common._run", return_value=_completed('{"id":"IT_1"}')), \
-             patch("gh_issue._fetch_project_context", return_value=self._ctx()), \
-             patch("gh_issue._set_single_select", side_effect=self._status_ok(fail_fields=("Theme",))):
+             patch("gh_issue_board_write._fetch_project_context", return_value=self._ctx()), \
+             patch("gh_issue_board_write._set_single_select", side_effect=self._status_ok(fail_fields=("Theme",))):
             self.assertFalse(gh_issue.add_to_board("https://x/1", "o", "1", None, theme="Career"))
 
     def test_failed_venture_write_makes_add_to_board_fail(self):
         with patch("gh_issue_common._run", return_value=_completed('{"id":"IT_1"}')), \
-             patch("gh_issue._fetch_project_context", return_value=self._ctx()), \
-             patch("gh_issue._set_single_select", side_effect=self._status_ok(fail_fields=("Venture",))):
+             patch("gh_issue_board_write._fetch_project_context", return_value=self._ctx()), \
+             patch("gh_issue_board_write._set_single_select", side_effect=self._status_ok(fail_fields=("Venture",))):
             self.assertFalse(gh_issue.add_to_board("https://x/1", "o", "1", None, venture="CymaGraph"))
 
     def test_successful_theme_and_venture_write_succeeds(self):
         with patch("gh_issue_common._run", return_value=_completed('{"id":"IT_1"}')), \
-             patch("gh_issue._fetch_project_context", return_value=self._ctx()), \
-             patch("gh_issue._set_single_select", return_value=True):
+             patch("gh_issue_board_write._fetch_project_context", return_value=self._ctx()), \
+             patch("gh_issue_board_write._set_single_select", return_value=True):
             self.assertTrue(gh_issue.add_to_board(
                 "https://x/1", "o", "1", None, theme="Career", venture="CymaGraph"))
 
     def test_no_theme_or_venture_requested_is_unaffected(self):
         with patch("gh_issue_common._run", return_value=_completed('{"id":"IT_1"}')), \
-             patch("gh_issue._fetch_project_context", return_value=self._ctx()), \
-             patch("gh_issue._set_single_select", side_effect=self._status_ok()) as shared:
+             patch("gh_issue_board_write._fetch_project_context", return_value=self._ctx()), \
+             patch("gh_issue_board_write._set_single_select", side_effect=self._status_ok()) as shared:
             self.assertTrue(gh_issue.add_to_board("https://x/1", "o", "1", None))
         called_fields = [c.args[3] for c in shared.call_args_list]
         self.assertEqual(called_fields, ["Status"])

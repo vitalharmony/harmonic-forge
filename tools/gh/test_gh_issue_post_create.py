@@ -49,7 +49,9 @@ def tearDownModule():
 
 
 #: The file that looks a replaced name up, for each name gh_issue.py does not use itself.
-LOOKED_UP_IN = {"_run": "gh_issue_common", "_run_board": "gh_issue_common", "_post_comment": "gh_issue_common"}
+LOOKED_UP_IN = {"_run": "gh_issue_common", "_run_board": "gh_issue_common", "_post_comment": "gh_issue_common",
+                **dict.fromkeys(("_find_existing_item", "_fetch_project_context", "_set_single_select",
+                                 "_set_tier"), "gh_issue_board_write")}
 
 
 def _drive(argv, post_stdout="", **over):
@@ -157,9 +159,9 @@ class AC1FailedDischargeExitsOne(unittest.TestCase):
 class AC2EveryFieldIsAttempted(unittest.TestCase):
     def _board(self, select):
         with patch("gh_issue_common._run_board", return_value=base._completed('{"id": "IT_1"}')), \
-             patch("gh_issue._fetch_project_context", return_value=CTX), \
-             patch("gh_issue._set_single_select", side_effect=select) as sel, \
-             patch("gh_issue._set_tier", return_value=True) as tier:
+             patch("gh_issue_board_write._fetch_project_context", return_value=CTX), \
+             patch("gh_issue_board_write._set_single_select", side_effect=select) as sel, \
+             patch("gh_issue_board_write._set_tier", return_value=True) as tier:
             code, err, _ = _drive(PARKING, add_to_board=None)
         return code, err, [c.args[3:5] for c in sel.call_args_list], tier
 
@@ -223,7 +225,7 @@ class AC4SummaryMatchesWhatRan(unittest.TestCase):
 
     def test_a_failed_board_add_names_the_skipped_fields(self):
         with patch("gh_issue_common._run_board", return_value=base._completed("", returncode=1)), \
-             patch("gh_issue._find_existing_item", return_value=None):
+             patch("gh_issue_board_write._find_existing_item", return_value=None):
             code, err, _ = _drive(PARKING, add_to_board=None)
         self.assertEqual(code, 1, err)
         self.assertIn("- board add: not added, so Status/Tier/Theme/Venture not attempted; add "
@@ -240,8 +242,8 @@ class Round1Survivors(unittest.TestCase):
     def _board(self, select=lambda *a, **k: True, ctx=None, fields=()):
         ctx = ctx or {"return_value": {"project_id": "PVT_1", "fields": list(fields)}}
         with patch("gh_issue_common._run_board", return_value=base._completed('{"id": "IT_1"}')), \
-             patch("gh_issue._fetch_project_context", **ctx), \
-             patch("gh_issue._set_single_select", side_effect=select) as sel:
+             patch("gh_issue_board_write._fetch_project_context", **ctx), \
+             patch("gh_issue_board_write._set_single_select", side_effect=select) as sel:
             code, err, _ = _drive(PARKING, add_to_board=None, _route_at_filing={"return_value": "2"})
         return code, err, [c.args[3] for c in sel.call_args_list]
 
@@ -264,7 +266,7 @@ class Round1Survivors(unittest.TestCase):
                   {"name": "Path", "id": "F3", "options": [{"name": "2", "id": "O3"}]},
                   {"name": "Theme", "id": "F4", "options": [{"name": "Other", "id": "O4"}]}]
         with patch("gh_issue_common._run_board", return_value=base._completed('{"id": "IT_1"}')), \
-             patch("gh_issue._fetch_project_context", return_value={"project_id": "P", "fields": fields}):
+             patch("gh_issue_board_write._fetch_project_context", return_value={"project_id": "P", "fields": fields}):
             code, err, _ = _drive(PARKING, add_to_board=None)
         self.assertEqual(code, 1, err)
         self.assertIn("- Theme=Tooling: not written; the Theme field has no 'Tooling' option", err)
@@ -484,7 +486,7 @@ class P3NotAttemptedListsComeFromOneHelper(unittest.TestCase):
 
     def test_a_board_early_return_with_a_route_names_path(self):
         with patch("gh_issue_common._run_board", return_value=base._completed("", returncode=1)), \
-             patch("gh_issue._find_existing_item", return_value=None):
+             patch("gh_issue_board_write._find_existing_item", return_value=None):
             code, err, _ = _drive(PARKING, add_to_board=None, _route_at_filing={"return_value": "2"})
         self.assertEqual(code, 1, err)
         self.assertIn("- board add: not added, so Path/Status/Tier/Theme/Venture not attempted", err)

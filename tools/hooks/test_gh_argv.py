@@ -301,7 +301,7 @@ class NormalTraffic(unittest.TestCase):
         """Pitch change 1: GraphQL reads with variables stay allowed."""
         shapes = dict((loc.rsplit(":", 1)[0] + ":" + argv[1], argv) for loc, argv in gh_traffic.shapes()
                       if argv[:2] == ["api", "graphql"])
-        for caller in ("tools/gh/gh_issue.py", "tools/gh/item_list_cache.py", "tools/gh/board_fields.py",
+        for caller in ("tools/gh/gh_issue_board_write.py", "tools/gh/item_list_cache.py", "tools/gh/board_fields.py",
                        "tools/gh/repo_hygiene.py"):
             argv = shapes.get(f"{caller}:graphql")
             with self.subTest(caller=caller):
