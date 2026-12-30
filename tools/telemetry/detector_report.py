@@ -178,11 +178,13 @@ def event_of(record: dict, position: int) -> str:
 
 def miss_rows(records: list[dict], account: str | None, org: str | None, repo: str | None) -> list[tuple]:
     """Partition filters keep a matching row and an `unresolved` one: an
-    unresolved row is never dropped by a guess about where it belongs."""
+    unresolved row is never dropped by a guess about where it belongs. A repo
+    the capture derived from its folder is such a guess (harmonic-forge#1783)."""
     rows = []
     for position, record in enumerate(records):
         acct, rec_org, rec_repo = partition(record)
-        if any(want and have not in (want, UNRESOLVED)
+        if record.get("repo_source") != "derived" and any(
+               want and have not in (want, UNRESOLVED)
                for want, have in ((account, acct), (org, rec_org), (repo, rec_repo))):
             continue
         rows.append((record.get("ts"), record.get("caught_by"), record.get("rule_existed"),

@@ -325,6 +325,12 @@ class TestWhereItWasCaptured(unittest.TestCase):
         self.assertEqual((record["repo"], record["repo_source"], record["cwd"]),
                          (None, "unresolved", str(self.checkout)))
 
+    def test_a_lookup_that_raises_never_loses_the_capture(self):
+        (self.checkout / "mise.toml").write_bytes(b'[env]\nGH_REPO = "OWNER/REPO"\n# \xff\n')
+        record = self.capture(self.checkout)
+        self.assertEqual((record["repo"], record["repo_source"], record["cwd"]),
+                         (None, "unresolved", str(self.checkout)))
+
     def test_an_explicit_repo_wins_and_a_mismatch_is_kept(self):
         record = self.capture(self.checkout, "--repo", "OTHER/REPO")
         self.assertEqual((record["repo"], record["repo_source"], record["repo_derived"]),
