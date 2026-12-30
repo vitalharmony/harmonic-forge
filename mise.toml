@@ -61,6 +61,8 @@ test ! -f tools/docs/check_doc_refs.py || python3 tools/docs/check_doc_refs.py |
 # harmonic-forge#2251: a source file that passes the size threshold carries a
 # written size analysis.
 test ! -f tools/rules/check_file_size.py || python3 tools/rules/check_file_size.py || { echo "[PRECHECK] FAILED: check_file_size.py; the full check did not run" >&2; exit 1; }
+# harmonic-forge#2286: a commit marked `Move-only: yes` holds a pure move and nothing else.
+test ! -f tools/refactor/move_only.py || python3 tools/refactor/move_only.py || { echo "[PRECHECK] FAILED: move_only.py; the full check did not run" >&2; exit 1; }
 echo "[PRECHECK] effects registry and rules scripts clean"
 """
 
@@ -154,6 +156,7 @@ set -e
 wroot=$(git rev-parse --show-toplevel); lock=$(python3 tools/worktree/busy_lock.py path --root "$wroot") || lock=; fd=; if [ -n "$lock" ] && mkdir -p "$(dirname "$lock")" && command exec 9>"$lock"; then fd=9; fi; begun=$(python3 tools/worktree/busy_lock.py begin --root "$wroot" --fd "$fd" --pid $$); eval "$begun"  # worktree-busy lock (harmonic-forge#1560)
 head=$(git rev-parse HEAD)
 python3 tools/gate/touched_tests.py  # harmonic-forge#2147: a shared module needs `check`; else run the touched files' tests
+python3 tools/refactor/move_only.py  # harmonic-forge#2286: the same script as `precheck`
 python3 tools/lane/check_installed_lane_sources.py --bin-dir "$HOME/.local/bin" --skip-if-absent
 ! command -v claude > /dev/null || claude plugin test tools/routing/mod
 ! command -v claude > /dev/null || claude plugin test tools/approval/mod
