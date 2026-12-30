@@ -21,17 +21,26 @@ HOOK = Path(__file__).resolve().parent / "lane3_cloud_cli_policy.py"
 
 
 class SafePrefixTests(unittest.TestCase):
-    """AC1 — mirrors .devin/agents/lane3-gate/AGENT.md:67-76 exactly."""
+    """Each prefix only lists or describes, and a bare program is never one."""
 
     def test_every_safe_prefix_is_allowed(self):
         for prefix in policy.SAFE_PREFIXES:
             with self.subTest(prefix=prefix):
                 self.assertIsNone(policy.denial_reason(" ".join(prefix) + " some-target"))
 
-    def test_the_list_is_the_devin_list(self):
-        self.assertEqual(len(policy.SAFE_PREFIXES), 10)
-        self.assertIn(("kubectl", "get"), policy.SAFE_PREFIXES)
-        self.assertIn(("doctl", "kubernetes", "cluster", "list"), policy.SAFE_PREFIXES)
+    def test_the_list_is_exactly_the_read_only_commands(self):
+        self.assertEqual(set(policy.SAFE_PREFIXES), {
+            ("kubectl", "get"),
+            ("kubectl", "describe"),
+            ("doctl", "kubernetes", "cluster", "list"),
+            ("doctl", "kubernetes", "cluster", "get"),
+            ("doctl", "compute", "domain", "list"),
+            ("doctl", "compute", "domain", "records", "list"),
+            ("doctl", "compute", "droplet", "list"),
+            ("doctl", "vpcs", "list"),
+            ("doctl", "projects", "list"),
+            ("doctl", "projects", "resources", "list"),
+        })
         # Never a bare guarded program — that would match delete/create/apply.
         self.assertNotIn(("kubectl",), policy.SAFE_PREFIXES)
         self.assertNotIn(("doctl",), policy.SAFE_PREFIXES)
@@ -95,7 +104,7 @@ class WrapperBypassTests(unittest.TestCase):
         self.assertIsNotNone(policy.denial_reason("KUBECONFIG=x kubectl delete pod p"))
 
     def test_absolute_path_is_resolved_by_basename(self):
-        # Stricter than the Devin file's string-prefix match, deliberately.
+        # Matched by base name, so an absolute path does not get past.
         self.assertIsNotNone(policy.denial_reason("/usr/bin/kubectl delete pod p"))
 
     def test_wrappers_do_not_block_a_safe_command(self):

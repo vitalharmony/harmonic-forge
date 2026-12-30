@@ -22,7 +22,7 @@ for — caught only because the operator happened to notice before the PR
 merged, not because any guard existed at the time.
 
 Also denies `mise run gate-checkout`/`gate-restart`/`gate-e2e` — categorically
-Lane-3-only per `.devin/skills/lane3-gate/SKILL.md`. Three-case `LANE`
+Lane-3-only per `.claude/skills/lane3-gate/SKILL.md`. Three-case `LANE`
 precedence (harmonic-forge#151, restructured from a marker-only check):
 `LANE == "3"` allows outright; `LANE` set to anything else denies
 unconditionally, even with a fresh `LANE3_ACTIVE` marker present (fixes a
@@ -64,10 +64,8 @@ project, not just HRSE2.
 Also denies `Edit`/`Write` calls anywhere outside
 `<projects root>/testplan/` (instance.toml `projects_root`, harmonic-forge#1529;
 unset allows no target) when this process's own `LANE`
-environment variable is `"3"` (harmonic-forge#150) — the first
-mechanical enforcement of Lane 3's "never fixes anything, ever" rule
-for Claude Code sessions, mirroring the hard tool-level enforcement
-Devin has had all along (`.devin/agents/lane3-gate/AGENT.md`). This
+environment variable is `"3"` (harmonic-forge#150) — this hook is what
+enforces Lane 3's "never fixes anything, ever" rule for Claude Code. This
 Claude-Code-side hook has no true Codex-side mechanical counterpart for
 general file-write scoping — `~/.codex/agents/lane3-gate.toml` is a
 subagent-spawn config, never applied to a real top-level Lane 3 session
@@ -787,10 +785,9 @@ def lane3_write_outside_testplan(file_path: str) -> bool:
     an issue comment) and, as of harmonic-forge#797, a `feedback_*.md`
     lesson file inside MEMORY_ROOT (so an in-session correction survives
     past the session's own context — no other file in that directory is
-    writable, in particular never the shared `MEMORY.md` index). This is
-    the first mechanical enforcement of the "never fixes anything, ever"
-    rule for Claude Code, closing a gap Devin has had a hard profile for
-    all along (`.devin/agents/lane3-gate/AGENT.md`). Codex has no true
+    writable, in particular never the shared `MEMORY.md` index). This hook
+    is what enforces the "never fixes anything, ever" rule for Claude Code.
+    Codex has no true
     equivalent for general file-write scoping — `~/.codex/agents/
     lane3-gate.toml` is a subagent-spawn config, never applied to a real
     top-level Lane 3 session (harmonic-forge#184); Codex's actual working

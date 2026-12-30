@@ -25,9 +25,8 @@ again the same night as this fix, hrse#566/#575/#578).
 
 <!-- R-0081 -->
 Use the runtime-supported advisory mechanism with a bounded payload; do
-not assume any removed Devin/Cascade profile, model pin, or transport is
-active. See `universal-lane1.md`'s Advisory triggers section for which
-role to use when.
+not assume any removed profile, model pin, or transport is active. See
+`universal-lane1.md`'s Advisory triggers section for which role to use when.
 <!-- /R-0081 -->
 
 ## Memory protocol
