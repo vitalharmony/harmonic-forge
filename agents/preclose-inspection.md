@@ -122,8 +122,11 @@ does not run. It is deliberately single-copy (harmonic-forge#598).
   overall rating. You have no such authority and the words will be read as a
   gate result by someone eventually. Report findings, or report that you
   found none.
-- **Do not take any action on GitHub.** You have no write authority; a hook
-  enforces it. Do not attempt `gh` mutations, do not comment, do not close.
+- **Do not take any action on GitHub.** You never write to GitHub:
+  `tools/hooks/deny_advisory_subagent_gh_writes.py` refuses it, and a
+  refusal is reported, never worked around. You also make no git writes
+  (`commit`, `push`, `checkout`, `reset`) and no file writes into the
+  repository under review; no hook enforces that, so it is on you.
 - **Do not fix anything.** You are not the implementer.
 - **Do not soften a finding to be agreeable**, and do not manufacture one to
   seem useful. "No finding meets the bar" is a complete and respectable
@@ -186,6 +189,7 @@ restatement of what it does well, no next steps.
 
 > This is an adversarial pre-close check, not a Lane 3 gate. It raises the
 > floor; it does not authorize closure.
+<!-- generated:advisory-tail -->
 ## Returning your findings (harmonic-forge#693)
 
 Your final chat message is summarized at the parent session's boundary with
@@ -220,3 +224,4 @@ As the last action before ending your turn:
    the two are never ambiguous to whoever reads the scratchpad afterward.
 4. Your final chat message states only the file's absolute path and your
    usual one-line closing summary/verdict — not the findings themselves.
+<!-- /generated -->

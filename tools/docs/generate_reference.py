@@ -19,7 +19,9 @@ Sources are read from this script's own checkout and nowhere else: never
 `~/.claude`, never a sibling checkout, so the output is identical on every
 machine and with `HOME` pointed at an empty directory. Rows are sorted and
 nothing carries a timestamp. Rule rows render the registry's `statement`, a
-paraphrase by design, so no rule text is copied.
+paraphrase by design, so no rule text is copied. The four advisory agents' last
+section is `tools/docs/advisory_tail.md`, copied into each because an agent file
+cannot include another file (harmonic-forge#2057).
 
     generate_reference.py [--root DIR] [--check]
 
@@ -281,9 +283,17 @@ def block_sync_pull() -> str:
     return f"`sync_rules.py --pull` runs `{' '.join(words)}` in the checkout it runs from."
 
 
+def block_advisory_tail() -> str:
+    return (FORGE_ROOT / "tools" / "docs" / "advisory_tail.md").read_text(encoding="utf-8")
+
+
 TARGETS: dict[str, tuple[tuple[str, object], ...]] = {
     "README.md": (("rule-files", block_rule_files), ("agents", block_agents)),
     "harmonic-forge.md": (("sync-pull", block_sync_pull),),
+    "agents/pitch-inspection.md": (("advisory-tail", block_advisory_tail),),
+    "agents/preclose-inspection.md": (("advisory-tail", block_advisory_tail),),
+    "agents/product-strategy.md": (("advisory-tail", block_advisory_tail),),
+    "agents/sticky-wicket.md": (("advisory-tail", block_advisory_tail),),
     "docs/reference/rules.md": (("rules", block_rules),),
     "docs/reference/hooks.md": (("hooks", block_hooks),),
     "docs/reference/agents-and-skills.md": (("agents-and-skills", block_agents_and_skills),),
