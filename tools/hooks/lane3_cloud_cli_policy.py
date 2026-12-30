@@ -1,15 +1,11 @@
 #!/usr/bin/env python3
 """Lane 3 read-only policy for cloud CLIs (`kubectl`, `doctl`).
 
-`.devin/agents/lane3-gate/AGENT.md` carries a narrow `Exec(kubectl get)` /
-`Exec(doctl … list)` allow-list, but that is a **Devin-runtime** mechanism.
-This repo's Lane 3 gates actually run under Claude Code or Codex, and a live
-gate once proved the point: `kubectl delete pod <nonexistent>` reached
-the real Kubernetes API and came back `NotFound` — refused by the API for
-lack of a target, not by any permission layer. `3-lane-protocol.md:154-158`
-already says a non-Devin Lane 3 tool needs "its own equivalent mechanism";
-this module is that equivalent, shared by both CLIs so one list cannot drift
-into two.
+Lane 3 gates run under Claude Code or Codex, and a live gate once showed why
+they need this: `kubectl delete pod <nonexistent>` reached the real
+Kubernetes API and came back `NotFound` — refused by the API for lack of a
+target, not by any permission layer. Both runtimes share this module, so one
+list cannot drift into two.
 
 **Deny-on-non-match, not allow-on-match.** Every hook here is
 deny-on-match/default-fall-through — `allow()` is a bare `return 0`, i.e. *no
@@ -25,8 +21,7 @@ this is a safety guard, and the failure directions are opposite).
 
 Known and deliberate limits, stated so nobody "fixes" them into a hole:
   * `kubectl --context=foo get nodes` is DENIED. A flag before the subcommand
-    breaks the argv prefix, and the Devin list — which this mirrors exactly
-    per AC1 — rejects it too. Mirroring beats convenience here.
+    breaks the argv prefix, so it is denied on purpose.
   * Wrapper resolution covers the set in `_COMMAND_WRAPPERS` below. A wrapper
     outside that set (say a user shell function) is not resolved through.
     Adding one is a one-line change; leaving it silently open is not.
@@ -53,9 +48,8 @@ assert _canonical_spec and _canonical_spec.loader
 _canonical = importlib.util.module_from_spec(_canonical_spec)
 _canonical_spec.loader.exec_module(_canonical)
 
-# Mirrors .devin/agents/lane3-gate/AGENT.md:67-76 exactly — read-only listing
-# and describe subcommands only, never a bare kubectl/doctl prefix that would
-# also match delete/create/apply.
+# Each prefix is a subcommand that only lists or describes. A bare kubectl or
+# doctl is never a prefix: it would also match delete, create and apply.
 SAFE_PREFIXES: tuple[tuple[str, ...], ...] = (
     ("kubectl", "get"),
     ("kubectl", "describe"),
@@ -94,9 +88,8 @@ def _resolve_program(segment: list[str]) -> tuple[str, list[str]] | None:
     """Strip leading `VAR=value` assignments and known wrappers, returning
     (program_basename, effective_argv) — or None if nothing is left.
 
-    `Path(...).name` handles an absolute path (`/usr/bin/kubectl delete`),
-    which the Devin file's own string-prefix matching would miss. Stricter
-    than the thing it mirrors, deliberately.
+    The program is matched by its base name (`Path(...).name`), so an
+    absolute path (`/usr/bin/kubectl delete`) does not get past.
     """
     argv = list(segment)
     while argv:

@@ -64,7 +64,7 @@ subprocess; it only excludes the author evading their own guard.
 ### Lane 3 Gate Variant
 {standard (`rules/testing-gate.md`) | UI golden path
 (`rules/frontend-ui-golden-path.md`) | project-specific skill, e.g. HRSE2's
-`.devin/skills/lane3-gate/SKILL.md`} — name it explicitly so Lane 3 doesn't
+`.claude/skills/lane3-gate/SKILL.md`} — name it explicitly so Lane 3 doesn't
 have to infer which gate applies.
 
 ### Affected Files

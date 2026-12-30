@@ -27,10 +27,8 @@ already distinguishes the agent CLIs correctly for both, and
 `LANE` itself propagates through either tool's subprocess tree by its own
 mechanism (harmonic-forge#142/#148) — this is deliberate dual-CLI
 support, not an unaccounted-for gap. This is a live-state note, distinct
-from `3-lane-protocol.md`'s generic reference-tool framing (Devin
-Local/Devin AA as the default example, never updated to track actual
-current assignment) — check here, or ask the operator, for what's
-actually running today.
+from `3-lane-protocol.md`'s generic framing — check here, or ask the
+operator, for what's actually running today.
 
 Lanes are independent roles, not a license to collapse review into
 implementation. Follow the project rules when an operator explicitly

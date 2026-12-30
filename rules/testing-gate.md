@@ -5,7 +5,7 @@ for the UI-only variant.
 
 | Metric | Threshold | Enforced by |
 |---|---|---|
-| Test pass rate | 100% | Devin AA — hard block on commit |
+| Test pass rate | 100% | Lane 3's gate: the `merge-record` status blocks a merge whose newest Lane 3 report is not a PASS |
 | Test spec approval | HITL (Tech Lead) | Required before test execution begins |
 | Max auto-fix retries | 3 | Escalates to Tech Lead on failure |
 
@@ -78,7 +78,7 @@ for the UI-only variant.
      BLOCKED naming the gap.** This shifts the check from "trust Lane 1
      remembered" to "Lane 3 verifies before starting" — see each project's
      Lane 3 skill/directive file (e.g. HRSE2's
-     `.devin/skills/lane3-gate/SKILL.md` and `AGENTS.md`) for the
+     `.claude/skills/lane3-gate/SKILL.md` and `AGENTS.md`) for the
      identical rule stated at the actual entry point.
      **The sweep leads with `Write tier <R|W|P>` — exactly one literal
      letter, the ceiling of every TC's tier. Prose ("mixed", "read-only")

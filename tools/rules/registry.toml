@@ -716,7 +716,7 @@ id = "R-0081"
 file = "rules/universal-claude.md"
 anchor = "advisory-trigger-invocation"
 statement = "Use the runtime-supported advisory mechanism with a bounded payload; do not assume a removed profile, model pin, or transport is active."
-text_sha = "c2a8da48150fddec"
+text_sha = "afd938aa8b5bc2e0"
 hooks = []
 
 [[rule]]
@@ -1119,7 +1119,7 @@ id = "R-0128"
 file = "rules/testing-gate.md"
 anchor = "rules"
 statement = "The sweep comment must use the mechanically required heading format, which exists because the rule failed twice as prose."
-text_sha = "196289630b28fd06"
+text_sha = "cb140017f8aca30d"
 hooks = []
 
 [[rule]]
@@ -1388,7 +1388,7 @@ id = "R-0161"
 file = "3-lane-protocol.md"
 anchor = "Lane 3 — Control Gate"
 statement = "Any tool assigned to Lane 3 must meet every Lane 3 requirement via its own equivalent mechanism, and should carry a hard permission/sandbox restriction rather than prose alone."
-text_sha = "c21e8d2ce6174aa3"
+text_sha = "1ca6b76c7bbb3abe"
 hooks = []
 
 [[rule]]

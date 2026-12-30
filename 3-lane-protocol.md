@@ -147,10 +147,9 @@ other and this one did not, so this one was the outlier. Recorded rather
 than silently corrected, so the old wording is not restored as a fix.
 <!-- /R-0350 -->
 
-*Devin Local was this section's original reference implementation — retired
-as of 2026-08 (harmonic-forge#317). An operator assigning Claude, Codex, or
+*An operator assigning Claude, Codex, or
 another tool to Lane 2 follows the same requirements below, with that
-tool's own equivalent mechanism where a Devin-specific file/path is named.
+tool's own equivalent mechanism where a tool-specific file/path is named.
 See the project's own rules file (e.g. HRSE2's
 `.claude/rules/hrse2-extended/lane-protocol.md` "Codex role" section) for how a given tool's Lane 2 assignment is actually
 triggered and scoped.*
@@ -239,8 +238,7 @@ Narrows the global BLUF rule and R-0356 for Lane 2: Lane 2 hands the operator no
 ## Lane 3 — Control Gate (qualified agents: see ADR-007 § 8 — Codex's Lane 3 cells are *unqualified*, meaning no suite has been run, not that it is unsafe)
 
 <!-- R-0161 -->
-*Devin AA was this section's original reference implementation — retired
-as of 2026-08 (harmonic-forge#317). An operator assigning Claude, Codex,
+*An operator assigning Claude, Codex,
 or another tool to Lane 3 must still meet every requirement below
 (independent read before gating, no edits/fixes/commits, FAIL-and-report
 rather than work around a blocker, no close/merge without explicit
