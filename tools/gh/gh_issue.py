@@ -28,7 +28,7 @@ import shlex
 import subprocess
 import sys
 from types import SimpleNamespace
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path

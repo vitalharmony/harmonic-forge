@@ -507,7 +507,7 @@ class SetAndOrder(_Case):
 
     def test_order_without_a_project_id_writes_nothing(self):
         board = FakeBoard()
-        with mock.patch.object(gh_issue, "_project_id", return_value=None) as read:
+        with mock.patch("gh_issue_board._project_id", return_value=None) as read:
             self.assertEqual(self.main(board, "order", "--issues", str(ISSUE)), 1)
         self.assertEqual((read.call_count, board.values), (1, {}))
         self.assertIn("the project id could not be read", self.err.getvalue())

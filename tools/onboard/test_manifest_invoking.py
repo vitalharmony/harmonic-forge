@@ -499,7 +499,7 @@ class HooksArePinnedOut(unittest.TestCase):
 
     def test_only_the_named_files_name_the_module(self) -> None:
         found = [f for f in self.grep("-l", "manifest_invoking", "--", "*.py", ":!**/test_*") if f]
-        self.assertEqual(sorted(found), ["tools/gh/gate_ci.py", "tools/gh/gh_issue.py",
+        self.assertEqual(sorted(found), ["tools/gh/gate_ci.py", "tools/gh/gh_issue_board.py",
                                          "tools/gh/l1_post.py", "tools/gh/preclose_check.py",
                                          "tools/onboard/manifest_identity.py",
                                          "tools/onboard/manifest_invoking.py",

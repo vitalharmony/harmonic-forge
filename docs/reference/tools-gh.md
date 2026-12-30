@@ -45,6 +45,7 @@ Tests excluded.
 | [`gh_budget.py`](../../tools/gh/gh_budget.py) | What is left in an account's two GitHub budgets (harmonic-forge#2164). |
 | [`gh_copy.py`](../../tools/gh/gh_copy.py) | One local copy of GitHub threads, shared by every lane (harmonic-forge#2167). |
 | [`gh_issue.py`](../../tools/gh/gh_issue.py) | Create a GitHub issue and, if a project board is configured, add it there. |
+| [`gh_issue_board.py`](../../tools/gh/gh_issue_board.py) | Find a repo's project board and read its fields, for gh_issue.py and board_fields.py. |
 | [`gh_issue_common.py`](../../tools/gh/gh_issue_common.py) | What every gh_issue file shares: run gh, post a comment, report an unfinished step. |
 | [`gh_issue_deferral.py`](../../tools/gh/gh_issue_deferral.py) | R-0352 deferrals: post one at filing, or on an issue that already exists. |
 | [`gh_issue_exceptions.py`](../../tools/gh/gh_issue_exceptions.py) | R-0039 exceptions to the handoff obligation: the blocker link, the comment, the discharge. |

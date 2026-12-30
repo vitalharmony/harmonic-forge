@@ -74,7 +74,7 @@ class ACallThatFails(unittest.TestCase):
     def test_an_unreadable_board_field_list_gives_no_context(self):
         def board(cmd, check=True, owner=None):
             return _done('{"id": "PVT_1"}') if "view" in cmd else _done("", 1, "HTTP 502")
-        with patch("gh_issue._rest_fields", return_value=None), \
+        with patch("gh_issue_board._rest_fields", return_value=None), \
              patch("gh_issue_common._run_board", side_effect=board):
             context, _, err = _quiet(gh_issue._fetch_project_context, "vitalharmony", "3", ["Tier"])
         self.assertIsNone(context)
