@@ -761,6 +761,11 @@ class MachineTextAndTotalCap(unittest.TestCase):
         output, fetches = self._context("H26 H27 H28 H29")
         self.assertLessEqual(len(output), 9500)
         self.assertEqual(fetches, 4)
+        blocks = output.split("\n### ")[1:]
+        self.assertEqual(len(blocks), 4)
+        for block in blocks:
+            self.assertGreater(block.count("x"), 1500)
+            self.assertIn("more characters]", block)
         last = output.splitlines()[-1]
         for number in (26, 27, 28, 29):
             self.assertIn(f"### vitalharmony/hrse#{number} -- t [OPEN]", output)
@@ -880,6 +885,39 @@ class MachineTextAndTotalCap(unittest.TestCase):
         self.assertIn("x" * 4000 + "\n...[truncated, 5000 more characters]", output)
         self.assertIn("`gh api repos/vitalharmony/hrse/issues/26 --jq .body`", output.splitlines()[-1])
 
+    def test_a_body_cut_only_at_its_own_limit_is_named(self):
+        """H26 fits without a cut; only the 4,000-character body limit trimmed it."""
+        def view(argv, **_):
+            body, count = {"26": ("x" * 9000, 0)}.get(argv[3], ("short", 8))
+            return _fake_gh_result(stdout=json.dumps({
+                "title": "t", "state": "OPEN", "updatedAt": "u", "body": body,
+                "comments": [{"author": {"login": "u"}, "createdAt": "d", "body": f"c{i} " + "z" * 1400}
+                             for i in range(count)]}))
+        with mock.patch.dict(os.environ, {"LANE": "1"}), mock.patch.object(m.subprocess, "run", side_effect=view):
+            output = _run("H26 H27")["hookSpecificOutput"]["additionalContext"]
+        self.assertLessEqual(len(output), 9500)
+        self.assertIn("x" * 4000 + "\n...[truncated, 5000 more characters]", output)
+        self.assertEqual(output.splitlines()[-1], (
+            "Trimmed to fit this hook's size limit. Read the rest with -- "
+            "vitalharmony/hrse#26: `gh api repos/vitalharmony/hrse/issues/26/comments --paginate`"
+            " and `gh api repos/vitalharmony/hrse/issues/26 --jq .body`; "
+            "vitalharmony/hrse#27: `gh api repos/vitalharmony/hrse/issues/27/comments --paginate`"))
+
+    def test_every_receipt_length_near_the_limit_accounts_for_each_issue(self):
+        block = [(("o/r", "1"), "### o/r#1 -- t\nbody")]
+        for size in range(8900, 9390):
+            for skipped in ([], [("o/r", "2")]):
+                output = m._fit("R" * size, "", block, skipped)
+                self.assertLessEqual(len(output), 9500, size)
+                if f"{1 + len(skipped)} named issue(s) are not shown" not in output:
+                    self.assertIn("### o/r#1 -- t", output, size)
+                    self.assertEqual("o/r#2" in output, bool(skipped), size)
+
+    def test_a_long_prompt_beside_a_large_issue_keeps_half_the_space(self):
+        output, _ = self._context("L3F H26 " + "word " * 3000)
+        self.assertLessEqual(len(output), 9500)
+        self.assertGreater(output.count("word"), 850)
+
     def test_a_subagent_report_is_not_expanded_and_keeps_its_receipt(self):
         text = '<agent-message from="a1">\nH26 is L3F\n</agent-message>'
         self.assertEqual(self._context(text), ("", 0))
@@ -905,7 +943,13 @@ class MachineTextAndTotalCap(unittest.TestCase):
     def test_an_output_under_the_cap_is_not_rebuilt(self):
         with mock.patch.object(m, "_fit", side_effect=AssertionError("rebuilt")):
             output, fetches = self._context("H26", body="b", comments=1)
-        self.assertTrue(output.endswith(m._render_issue("vitalharmony/hrse", "26", 8, 4000)))
+        # Recorded from the hook as it was before harmonic-forge#1778.
+        self.assertEqual(output, (
+            "Lane-shorthand expansion (harmonic-forge#383):\nH26 [vitalharmony/hrse#26]\n\n"
+            "Live issue re-read, mechanically enforced on every trigger (harmonic-forge#397, R-0212):\n\n"
+            "### vitalharmony/hrse#26 -- t [OPEN]\nUpdated: 2026-01-01T00:00:00Z | Comments: 1\n\n"
+            "Body:\nb\n\nComments:\n--- u @ 2026-01-01T00:00:00Z ---\nc0 " + "z" * 1400
+            + "\n<!-- l1-post v1; kind=discussion; posted-by=LANE1 -->"))
         self.assertEqual(fetches, 1)
 
 
