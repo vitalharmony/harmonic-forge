@@ -23,16 +23,18 @@ rules symlinked in by `sync_rules.py`; a session started here does not — it
 is editing the source those symlinks point at. Before harmonic-forge#321
 that session had no directive entrypoint at all.
 
-## Read first
+## What each file holds
+
+R-0407 in `3-lane-protocol.md` says which of these a lane session reads.
 
 | File | What it holds |
 |---|---|
 | `3-lane-protocol.md` | The agent-readable protocol — lane roles, launchers, Tooling Exception, escalation. The operative document. |
 | `harmonic-forge.md` | The human-facing specification and philosophy behind it. |
 | `rules/universal-agent.md` | Universal agent rules — the filing bar, standing-rule violations, modularity. |
-| `rules/universal-lane1.md` | Lane 1 role requirements and the handoff format. Required reading for Lane 1 only. |
+| `rules/universal-lane1.md` | Lane 1 role requirements and the handoff format. |
 | `rules/universal-claude.md` | Claude-Code-CLI mechanics specifically. |
-| `rules/testing-gate.md` | What a verification claim has to be backed by. Required reading for Lane 3 only. |
+| `rules/testing-gate.md` | What a verification claim has to be backed by. |
 | `rules/lane-shorthand.md` | Lane shorthand (`L2S`/`L3F`/`H<N>`/`F<N>`), `BATCH`, and EOQ for chat and belt events. |
 | `rules/lane-tooling-reference.md` | Reference for `lane_state.py`'s derived states, moved out of `lane-shorthand.md` (harmonic-forge#909). Linked into no session. |
 

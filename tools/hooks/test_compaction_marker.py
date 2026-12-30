@@ -303,7 +303,8 @@ class CorpusDeclaration(unittest.TestCase):
         rows = tomllib.loads((root / "tools/rules/registry.toml").read_text(encoding="utf-8"))["rule"]
         statement = next(row["statement"] for row in rows if row["id"] == "R-0407")
         self.assertEqual(expected, statement)
-        self.assertIn(statement, (root / "3-lane-protocol.md").read_text(encoding="utf-8"))
+        self.assertIn(f"<!-- R-0407 -->\n{statement}\n<!-- /R-0407 -->",
+                      (root / "3-lane-protocol.md").read_text(encoding="utf-8"))
 
     def test_every_real_entry_routes_somewhere_or_states_why_not(self):
         """The two dropped files were dropped by being in no branch at all. An
