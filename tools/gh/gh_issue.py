@@ -1950,6 +1950,7 @@ class _Filing:
     milestone_number: int | None = None
     parking: bool = False
     milestone_refused: bool = False
+    gate_board: tuple[str, str] | None = None
 
     def refuse(self, message: str) -> None:
         """Exit at the first problem in a real run; collect it and go on in a dry run."""
@@ -2296,11 +2297,41 @@ def _check_board_pair_and_body(filing: _Filing) -> None:
         )
 
 
+def _check_board_fields(filing: _Filing) -> None:
+    """Sets `gate_board`, and refuses a board field that is missing or not an option."""
+    args = filing.args
+    gate_board: tuple[str, str] | None
+    # harmonic-forge#1748: the handoff that must follow this filing (R-0039) is
+    # refused without board Tier/Theme/Venture wherever the board defines them,
+    # so a missing or invalid one refuses here, before the issue exists. The
+    # board resolves as the post-create block resolves it; an unresolved board
+    # is not gated here (that block still reports it, as before).
+    if args.project_owner and args.project_number:
+        gate_board = (args.project_owner, args.project_number)
+    elif filing.handoff_mode:
+        gate_board = _handoff_board(filing.refuse, args.repo)
+    else:
+        try:
+            gate_board = resolve_board_for_repo(args.repo)
+        except (SystemExit, Exception):
+            gate_board = None
+    filing.gate_board = gate_board
+    # harmonic-forge#1751: in --handoff-file mode this check runs once, as the
+    # handoff's own `validate_board_fields_set` pre-issue form (l1_post.PRE_ISSUE).
+    if gate_board and gate_board[0] and gate_board[1] and not filing.handoff_mode:
+        field_errors = filing_board_field_errors(
+            gate_board[0], str(gate_board[1]),
+            {"tier": args.tier, "theme": args.theme, "venture": args.venture})
+        if field_errors and args.dry_run:
+            filing.defects.extend(field_errors)
+        elif field_errors:
+            filing.parser.error("\n".join(field_errors))
+
+
 @_report_unfinished_dry_run
 def main(defects: _Defects) -> int:
     filing = _read_args(build_parser(), defects)
     args = filing.args
-    parser = filing.parser
     defects = filing.defects
     handoff_mode = filing.handoff_mode
     refuse = filing.refuse
@@ -2335,31 +2366,8 @@ def main(defects: _Defects) -> int:
     parking = filing.parking
     milestone_refused = filing.milestone_refused
     _check_board_pair_and_body(filing)
-    # harmonic-forge#1748: the handoff that must follow this filing (R-0039) is
-    # refused without board Tier/Theme/Venture wherever the board defines them,
-    # so a missing or invalid one refuses here, before the issue exists. The
-    # board resolves as the post-create block resolves it; an unresolved board
-    # is not gated here (that block still reports it, as before).
-    if args.project_owner and args.project_number:
-        gate_board: tuple[str, str] | None = (args.project_owner, args.project_number)
-    elif handoff_mode:
-        gate_board = _handoff_board(refuse, args.repo)
-    else:
-        try:
-            gate_board = resolve_board_for_repo(args.repo)
-        except (SystemExit, Exception):
-            gate_board = None
-    # harmonic-forge#1751: in --handoff-file mode this check runs once, as the
-    # handoff's own `validate_board_fields_set` pre-issue form (l1_post.PRE_ISSUE).
-    if gate_board and gate_board[0] and gate_board[1] and not handoff_mode:
-        field_errors = filing_board_field_errors(
-            gate_board[0], str(gate_board[1]),
-            {"tier": tier, "theme": args.theme, "venture": args.venture})
-        if field_errors and args.dry_run:
-            defects.extend(field_errors)
-        elif field_errors:
-            parser.error("\n".join(field_errors))
-
+    _check_board_fields(filing)
+    gate_board = filing.gate_board
     # harmonic-forge#1032 (R-0397): before filing, look for an existing owner.
     # Last pre-create check, so a refusal leaves nothing filed.
     if args.title:
