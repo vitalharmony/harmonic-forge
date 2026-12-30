@@ -12,7 +12,7 @@ from pathlib import Path
 _ROOT = Path(__file__).resolve().parents[2]
 AGENTS_DIR = _ROOT / "agents"
 # The high-tier families (`model_tier_gate.CLAUDE_HIGH_FAMILIES`): an advisory
-# agent on `sonnet`, `haiku` or `inherit` (the session model, Sonnet in a lane)
+# agent on `sonnet`, `haiku` or `inherit` (the session model, Sonnet in Lanes 2 and 3)
 # would review at a lower tier than it is meant to.
 ALLOWED = {"opus", "fable"}
 

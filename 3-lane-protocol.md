@@ -582,7 +582,7 @@ slot, an operator-facing display name, a default flag. An unrecognized
 
 | agent | what the launcher injects | why |
 |---|---|---|
-| `claude` (default) | `--permission-mode auto` (override with `LANE_PERMISSION_MODE`, or pass `--permission-mode` explicitly); `--model sonnet` (override with `LANE_DEFAULT_MODEL`, or pass `--model`); `--effort <level>` only when `LANE_DEFAULT_EFFORT` is set (or pass `--effort`). Refuses to launch while `CLAUDE_CODE_EFFORT_LEVEL` or `ANTHROPIC_MODEL` is set. `LANE_MODEL` is a tier-hook bypass and is never read here | harmonic-forge#179, #665 |
+| `claude` (default) | `--permission-mode auto` (override with `LANE_PERMISSION_MODE`, or pass `--permission-mode` explicitly); `--model opus` at Lane 1 and `--model sonnet` at Lanes 2 and 3 (override with `LANE_DEFAULT_MODEL`, or pass `--model`); `--effort medium` at every lane (override with `LANE_DEFAULT_EFFORT`, or pass `--effort`). Refuses to launch while `CLAUDE_CODE_EFFORT_LEVEL` or `ANTHROPIC_MODEL` is set. `LANE_MODEL` is a tier-hook bypass and is never read here | harmonic-forge#179, #665, #1325 |
 | `codex` | `--no-daemon` at every lane, before any subcommand (a top-level flag); a passthrough `--no-daemon` or `--remote` is refused | Codex >= 0.157 otherwise runs tool commands in a shared app-server daemon with no `LANE`, disabling every LANE-keyed guard (harmonic-forge#754). Earlier flag injection broke Codex's argument parsing only because it was placed after the subcommand (harmonic-forge#179) |
 
 <!-- R-0185 -->

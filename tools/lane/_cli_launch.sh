@@ -351,7 +351,7 @@ unset _lane_has_hook_set
 
 # An explicit but EMPTY --model/--effort (`--model=`, or `--model ""`) is
 # treated as not given, by operator ruling 2026-09-15: it is dropped from the
-# passthrough, so the launch default applies (sonnet, and no --effort). Left in,
+# passthrough, so the lane's launch default applies. Left in,
 # it would suppress the default and hand the CLI nothing.
 for _table in AGENT_MODEL_FLAG AGENT_EFFORT_FLAG; do
   _flag="$(registry_lookup "$_table" "$_lane_agent")"
@@ -421,10 +421,11 @@ cli_args+=("$_lane_command")
 #    explicitly (spaced or `=` form, before or after a bare `--`). This is the
 #    harmonic-forge#179 override affordance, retained unchanged at every lane
 #    including Lane 3 (harmonic-forge#322, Lane 1 decision 3). `--model` and
-#    `--effort` joined `--permission-mode` in harmonic-forge#665; an empty
-#    resolved value injects nothing, which is how an unset effort stays unset.
+#    `--effort` joined `--permission-mode` in harmonic-forge#665, and their
+#    default values are per lane (harmonic-forge#1325): the optional fourth
+#    argument is the value table's key. An empty resolved value injects nothing.
 _lane_inject_default() {
-  local flag_table="$1" env_table="$2" value_table="$3"
+  local flag_table="$1" env_table="$2" value_table="$3" value_key="${4:-$_lane_agent}"
   local flag env_name value arg
   flag="$(registry_lookup "$flag_table" "$_lane_agent")"
   [ -n "$flag" ] || return 0
@@ -434,7 +435,7 @@ _lane_inject_default() {
     fi
   done
   env_name="$(registry_lookup "$env_table" "$_lane_agent")"
-  value="$(registry_lookup "$value_table" "$_lane_agent")"
+  value="$(registry_lookup "$value_table" "$value_key")"
   if [ -n "$env_name" ] && [ -n "${!env_name:-}" ]; then
     value="${!env_name}"
   fi
@@ -442,8 +443,8 @@ _lane_inject_default() {
   cli_args+=("$flag" "$value")
 }
 _lane_inject_default AGENT_DEFAULT_FLAG AGENT_DEFAULT_FLAG_ENV AGENT_DEFAULT_FLAG_VALUE
-_lane_inject_default AGENT_MODEL_FLAG AGENT_MODEL_FLAG_ENV AGENT_MODEL_FLAG_VALUE
-_lane_inject_default AGENT_EFFORT_FLAG AGENT_EFFORT_FLAG_ENV AGENT_EFFORT_FLAG_VALUE
+_lane_inject_default AGENT_MODEL_FLAG AGENT_MODEL_FLAG_ENV AGENT_MODEL_FLAG_VALUE "$_lane_agent:$LANE"
+_lane_inject_default AGENT_EFFORT_FLAG AGENT_EFFORT_FLAG_ENV AGENT_EFFORT_FLAG_VALUE "$_lane_agent:$LANE"
 unset -f _lane_inject_default
 
 # 3b. A brevity directive for the chat surface (hrse#1703 AC6). Comment-time

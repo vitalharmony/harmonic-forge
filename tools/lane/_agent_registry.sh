@@ -35,10 +35,8 @@
 #   AGENT_DEFAULT_FLAG_VALUE fallback when that env var is unset
 #   AGENT_MODEL_FLAG         launch-default model flag, same injection rule
 #   AGENT_MODEL_FLAG_ENV     env var supplying the model
-#   AGENT_MODEL_FLAG_VALUE   fallback model when that env var is unset
 #   AGENT_EFFORT_FLAG        launch-default effort flag, same injection rule
 #   AGENT_EFFORT_FLAG_ENV    env var supplying the effort level
-#   AGENT_EFFORT_FLAG_VALUE  fallback effort; "" injects nothing (CLI default)
 #   AGENT_EFFORT_LEVELS      accepted effort values, space-separated
 #   AGENT_LAUNCH_REFUSED_ENV env vars whose presence refuses the launch
 #   AGENT_POLICY_FLAG       the flag a per-lane policy file is passed with
@@ -51,6 +49,9 @@
 #                            block may set at a lane with a hook set
 #
 # Per agent x lane, keyed "<agent>:<lane>":
+#   AGENT_MODEL_FLAG_VALUE   fallback model when its env var is unset; ""
+#                            injects nothing
+#   AGENT_EFFORT_FLAG_VALUE  fallback effort, same rule
 #   AGENT_LANE_POLICY        policy filename under tools/lane/policies/, or ""
 #                            for a DECLARED-EMPTY slot (NC7 -- a later issue
 #                            fills a slot rather than reopening the launcher)
@@ -124,14 +125,14 @@ declare -A AGENT_DEFAULT_FLAG_VALUE=(
 
 # harmonic-forge#665: a lane's model comes from the launch, never from whatever
 # ~/.claude/settings.json last held -- `/model` confirmed with Enter rewrites
-# that file, which silently re-routed every lane. Effort comes from the launch
-# only when LANE_DEFAULT_EFFORT is set; unset, the CLI's settings-resolved effort
-# still applies, by operator ruling (no effort fallback).
+# that file, which silently re-routed every lane. The default model AND effort
+# are set here per lane (harmonic-forge#1325), by operator ruling 2026-11-09:
+# Lane 1 opus, Lanes 2 and 3 sonnet, all at medium. That replaced the earlier
+# ruling that effort had no fallback.
 #
 # NOT `LANE_MODEL`: both tier hooks read a set LANE_MODEL as "skip the check"
 # (tier_model_trigger_check.py, model_tier_gate.py), so feeding it into --model
-# would switch escalation off on every lane. Effort has no fallback, so an unset
-# LANE_DEFAULT_EFFORT injects nothing. Codex: empty, per #179 above.
+# would switch escalation off on every lane. Codex: empty, per #179 above.
 declare -A AGENT_MODEL_FLAG=(
   [claude]="--model"
   [codex]=""
@@ -141,8 +142,8 @@ declare -A AGENT_MODEL_FLAG_ENV=(
   [codex]=""
 )
 declare -A AGENT_MODEL_FLAG_VALUE=(
-  [claude]="sonnet"
-  [codex]=""
+  [claude:1]="opus" [claude:2]="sonnet" [claude:3]="sonnet"
+  [codex:1]=""      [codex:2]=""        [codex:3]=""
 )
 # harmonic-forge#1250: the flag that loads the route-floor mod (tools/routing/mod).
 # Empty for an agent that has no mods, so a Codex launch carries nothing.
@@ -159,8 +160,8 @@ declare -A AGENT_EFFORT_FLAG_ENV=(
   [codex]=""
 )
 declare -A AGENT_EFFORT_FLAG_VALUE=(
-  [claude]=""
-  [codex]=""
+  [claude:1]="medium" [claude:2]="medium" [claude:3]="medium"
+  [codex:1]=""        [codex:2]=""        [codex:3]=""
 )
 declare -A AGENT_EFFORT_LEVELS=(
   [claude]="low medium high xhigh max"
@@ -465,8 +466,8 @@ _REGISTRY_REQUIRED_ATTRS=(
   AGENT_ENV_PREFIX AGENT_DEFAULT_FLAG AGENT_DEFAULT_FLAG_ENV
   AGENT_DEFAULT_FLAG_VALUE AGENT_POLICY_FLAG AGENT_POLICY_CHECK
   AGENT_SYSTEM_PROMPT_FLAG
-  AGENT_MODEL_FLAG AGENT_MODEL_FLAG_ENV AGENT_MODEL_FLAG_VALUE
-  AGENT_EFFORT_FLAG AGENT_EFFORT_FLAG_ENV AGENT_EFFORT_FLAG_VALUE
+  AGENT_MODEL_FLAG AGENT_MODEL_FLAG_ENV
+  AGENT_EFFORT_FLAG AGENT_EFFORT_FLAG_ENV
   AGENT_EFFORT_LEVELS AGENT_LAUNCH_REFUSED_ENV
   AGENT_SESSION_FLAGS AGENT_SESSION_DENIED AGENT_QUEUE_SANDBOX AGENT_NONINTERACTIVE_WORDS
   AGENT_NAME_FLAG AGENT_HOOK_SET AGENT_HOOKS_REFUSED_ENV AGENT_SETTINGS_ENV_ALLOWED
@@ -519,6 +520,10 @@ registry_assert_integrity() {
         || _registry_die "agent registry: no add-dir slot declared for $agent at lane $lane -- declare it empty rather than omitting it (harmonic-forge#644)"
       [ -v "AGENT_LANE_SANDBOX[$agent:$lane]" ] \
         || _registry_die "agent registry: no sandbox slot declared for $agent at lane $lane -- declare it empty rather than omitting it (harmonic-forge#644)"
+      [ -v "AGENT_MODEL_FLAG_VALUE[$agent:$lane]" ] \
+        || _registry_die "agent registry: no default model declared for $agent at lane $lane -- declare it empty rather than omitting it (harmonic-forge#1325)"
+      [ -v "AGENT_EFFORT_FLAG_VALUE[$agent:$lane]" ] \
+        || _registry_die "agent registry: no default effort declared for $agent at lane $lane -- declare it empty rather than omitting it (harmonic-forge#1325)"
     done
   done
 }
