@@ -496,16 +496,22 @@ _REREAD_HEAD = ("Live issue re-read, mechanically enforced on every trigger "
 
 
 def _shrink_issue(ref: tuple[str, str], block: str, limit: int) -> tuple[str, bool]:
-    """`(block, body was cut)` in at most `limit` characters: oldest comments go
-    first, one at a time, then the body. The heading line always stays."""
-    if ref not in _FETCHED:
-        return _cut(block, limit), True
-    for count in range(min(len(_FETCHED[ref]["comments"]), _MAX_COMMENTS_SHOWN), -1, -1):
+    """`(block, whether the printed body is shorter than the real one)` in at
+    most `limit` characters: oldest comments go first, one at a time, then the
+    body. The heading line always stays, whatever the limit."""
+    data = _FETCHED.get(ref)
+    body_cut = data is not None and len(data["body"]) > _BODY_CHAR_CAP
+    if len(block) <= limit:
+        return block, body_cut
+    heading = block.split("\n", 1)[0]
+    if data is None:
+        return (_cut(block, limit) if limit >= len(heading) + _TRUNCATE_SUFFIX else heading), True
+    for count in range(min(len(data["comments"]), _MAX_COMMENTS_SHOWN), -1, -1):
         smaller = _render_issue(*ref, count, _BODY_CHAR_CAP)
         if len(smaller) <= limit:
-            return smaller, False
+            return smaller, body_cut
     room = limit - len(_render_issue(*ref, 0, 0))
-    return (_render_issue(*ref, 0, room) if room > 0 else block.split("\n", 1)[0]), True
+    return (_render_issue(*ref, 0, room) if room > 0 else heading), True
 
 
 def _trim_note(trimmed: list[tuple[tuple[str, str], bool]], lane: str) -> str:
@@ -522,40 +528,60 @@ def _trim_note(trimmed: list[tuple[tuple[str, str], bool]], lane: str) -> str:
     return "Trimmed to fit this hook's size limit. Read the rest with -- " + "; ".join(notes)
 
 
+def _unfetched_line(skipped: list[tuple[str, str]], limit: int) -> str:
+    """The issues past the fetch cap, in one line of at most `limit` characters.
+    The names that do not fit are counted. Empty when not even one name fits."""
+    lead = (f"Not fetched -- more than {_MAX_LIVE_FETCHES} issue references in one prompt; "
+            "re-read these manually before acting: ")
+    names = [f"{repo}#{number}" for repo, number in skipped]
+    for count in range(len(names), 0, -1):
+        left_out = len(names) - count
+        line = lead + ", ".join(names[:count]) + (
+            f"; {left_out} more named issue(s) are not listed here: re-read them manually." if left_out else "")
+        if len(line) <= limit:
+            return line
+    return ""
+
+
 def _fit(receipt: str, expanded: str, blocks: list[tuple[tuple[str, str], str | None]],
          skipped: list[tuple[str, str]]) -> str:
     """The same content as `main` prints, inside `_TOTAL_CHAR_CAP`
     (harmonic-forge#1778). `blocks` pairs each issue with its full block, or
-    None when the fetch failed. The receipt is never trimmed."""
-    lane = os.environ.get("LANE", "")
+    None when the fetch failed. The receipt is never trimmed.
+
+    Space is reserved before anything is cut, and nothing is cut after the parts
+    are joined, so the trim note is always whole and always last. What a small
+    part leaves unused goes to the larger ones."""
     left = _TOTAL_CHAR_CAP - (len(receipt) + 2 if receipt else 0)
-    named = bool(blocks or skipped)
+    named = len(blocks) + len(skipped)
+    fetched = [(ref, block) for ref, block in blocks if block is not None]
+    note = _trim_note([(ref, True) for ref, _ in fetched], os.environ.get("LANE", "")) if fetched else ""
     if expanded:
-        expanded = _cut(_EXPANSION_HEAD + expanded, left // 2 if named else left)
+        whole = [*(block or _failed_block(ref) for ref, block in blocks),
+                 _unfetched_line(skipped, sys.maxsize), note]
+        needed = len(_REREAD_HEAD) + sum(len(p) + 2 for p in whole)
+        expanded = _cut(_EXPANSION_HEAD + expanded, max(left // 2, left - needed) if named else left)
+        left -= len(expanded) + 2
     if not named:
         return "\n\n".join(p for p in (receipt, expanded) if p)
-    parts = {ref: _failed_block(ref) for ref, block in blocks if block is None}
-    fetched = [(ref, block) for ref, block in blocks if block is not None]
-    tail = [f"Not fetched -- more than {_MAX_LIVE_FETCHES} issue references in one prompt; re-read "
-            "these manually before acting: " + ", ".join(f"{r}#{n}" for r, n in skipped)] if skipped else []
-    fixed = (len(expanded) + 2 + len(_REREAD_HEAD) + sum(len(p) + 2 for p in [*parts.values(), *tail])
-             + len(_trim_note([(ref, True) for ref, _ in fetched], lane)))
-    trimmed = []
-    for ref, block in fetched:
-        limit = max(0, (left - fixed) // len(fetched) - 2)
-        parts[ref] = block
-        if len(block) > limit:
-            parts[ref], body_cut = _shrink_issue(ref, block, limit)
-            trimmed.append((ref, body_cut))
-    if trimmed:
-        tail.append(_trim_note(trimmed, lane))
-    reread = _REREAD_HEAD + "\n\n".join([*(parts[ref] for ref, _ in blocks), *tail])
-    room = left - (len(expanded) + 2 if expanded else 0)
-    if len(reread) > room:
-        reread = reread[:max(0, room - 80)]
-        missing = sum(not re.search(rf"{re.escape(f'{r}#{n}')}(?!\d)", reread)
-                      for r, n in [*(ref for ref, _ in blocks), *skipped])
-        reread += f"\n{missing} named issue(s) are not listed here: re-read them manually."
+    parts = {ref: block.split("\n", 1)[0] if block else _failed_block(ref) for ref, block in blocks}
+    room = left - len(_REREAD_HEAD) - sum(len(p) + 2 for p in [*parts.values(), note])
+    unfetched = _unfetched_line(skipped, room - 2)
+    if room < 0 or (skipped and not unfetched):
+        reread = f"{named} named issue(s) are not shown here: re-read them manually."
+        return "\n\n".join(p for p in (receipt, expanded, reread) if p)
+    room -= len(unfetched) + 2 if unfetched else 0
+    trimmed: dict[tuple[str, str], bool] = {}
+    smallest_first = sorted(fetched, key=lambda pair: len(pair[1]))
+    for done, (ref, block) in enumerate(smallest_first):
+        heading = len(parts[ref])
+        parts[ref], body_cut = _shrink_issue(ref, block, heading + room // (len(fetched) - done))
+        room -= len(parts[ref]) - heading
+        if body_cut or parts[ref] != block:
+            trimmed[ref] = body_cut
+    note = _trim_note([(ref, trimmed[ref]) for ref, _ in blocks if ref in trimmed],
+                      os.environ.get("LANE", "")) if trimmed else ""
+    reread = _REREAD_HEAD + "\n\n".join(p for p in (*parts.values(), unfetched, note) if p)
     return "\n\n".join(p for p in (receipt, expanded, reread) if p)
 
 
@@ -566,11 +592,15 @@ def _failed_block(ref: tuple[str, str]) -> str:
 
 def _machine_written(prompt: str) -> bool:
     """Whether the harness wrote this prompt, not a person (harmonic-forge#1778).
-    An import or test that fails reads as a person: the prompt is expanded."""
+    An import or test that fails reads as a person: the prompt is expanded.
+    A subagent's report is tested here only: `injected_envelope` also decides
+    grants, which this rule does not change."""
+    if "<agent-message from=" in prompt:
+        return True
     try:
-        from batch_provenance import injected_envelope  # noqa: PLC0415
+        from batch_provenance import injected_envelope
         return injected_envelope(prompt) is not None
-    except Exception:  # noqa: BLE001
+    except Exception:
         return False
 
 

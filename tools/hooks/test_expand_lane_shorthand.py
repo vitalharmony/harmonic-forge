@@ -790,10 +790,103 @@ class MachineTextAndTotalCap(unittest.TestCase):
         line = next(li for li in output.splitlines() if li.startswith("Not fetched"))
         self.assertEqual([n for n in numbers if f"vitalharmony/hrse#{n}" not in line], [1300, 1301, 1302, 1303])
 
-    def test_more_issues_than_fit_ends_with_a_count(self):
-        output, _ = self._context(" ".join(f"H{n}" for n in range(1000, 1600)))
+    def _assert_accounted(self, output: str, numbers, repo: str, fetched: int = 4):
+        """Every named issue is printed or counted, and the trim note is whole."""
         self.assertLessEqual(len(output), 9500)
-        self.assertRegex(output.splitlines()[-1], r"^[1-9]\d* named issue\(s\) are not listed here")
+        lines = output.splitlines()
+        self.assertTrue(lines[-1].startswith("Trimmed to fit this hook's size limit."), lines[-1][:80])
+        for number in list(numbers)[:fetched]:
+            self.assertIn(f"### {repo}#{number} -- t [OPEN]", lines)
+            self.assertIn(f"`gh api repos/{repo}/issues/{number} --jq .body`", lines[-1])
+        line = next(li for li in lines if li.startswith("Not fetched"))
+        listed = line.count(f"{repo}#")
+        missing = len(numbers) - fetched - listed
+        if missing:
+            self.assertIn(f"; {missing} more named issue(s) are not listed here", line)
+        else:
+            self.assertNotIn("not listed here", line)
+        return listed
+
+    def test_more_issues_than_fit_ends_with_an_exact_count(self):
+        numbers = range(1000, 1600)
+        output, _ = self._context(" ".join(f"H{n}" for n in numbers))
+        self.assertLess(self._assert_accounted(output, numbers, "vitalharmony/hrse"), 596)
+
+    def test_the_trim_note_stays_whole_on_both_sides_of_the_list_limit(self):
+        listed = {}
+        for total in (*range(100, 134, 2), 184):
+            numbers = range(1000, 1000 + total)
+            output, _ = self._context("L3F " + " ".join(f"F{n}" for n in numbers) + " word" * 1000)
+            listed[total] = self._assert_accounted(output, numbers, "vitalharmony/harmonic-forge")
+        self.assertEqual(listed[100], 96)
+        self.assertLess(listed[184], 180)
+
+    def test_every_part_survives_the_limit_together(self):
+        """Receipt, gloss, large issues, a failed fetch, unfetched issues, trim note."""
+        real, receipt = m.fetch_issue_context, "RECEIPT " + "r" * 300
+        with mock.patch.object(m, "authorize_batch", return_value=receipt), \
+             mock.patch.object(m, "fetch_issue_context",
+                               side_effect=lambda r, n: None if n == "27" else real(r, n)):
+            output, _ = self._context("L3F H26 H27 H28 H29 H30 H31")
+        self.assertLessEqual(len(output), 9500)
+        self.assertTrue(output.startswith(receipt + "\n\n" + m._EXPANSION_HEAD + "L3F ["), output[:500])
+        self.assertIn("### vitalharmony/hrse#27\n(live fetch failed", output)
+        for number in (26, 28, 29):
+            self.assertIn(f"### vitalharmony/hrse#{number} -- t [OPEN]", output)
+        self.assertIn("before acting: vitalharmony/hrse#30, vitalharmony/hrse#31\n", output)
+        last = output.splitlines()[-1]
+        self.assertTrue(last.startswith("Trimmed to fit this hook's size limit."))
+        self.assertTrue(last.endswith("`gh api repos/vitalharmony/hrse/issues/29 --jq .body`"))
+
+    def test_the_receipt_is_first_and_unchanged(self):
+        for blocks, skipped in (([], []), ([(("o/r", "1"), "### o/r#1 -- t\n" + "x" * 9000)], []),
+                                ([(("o/r", "1"), None)], [("o/r", str(n)) for n in range(900)])):
+            receipt = "R" * 4000
+            output = m._fit(receipt, "gloss " + "g" * 9000, blocks, skipped)
+            self.assertTrue(output.startswith(receipt + "\n\n" + m._EXPANSION_HEAD + "gloss "))
+            self.assertLessEqual(len(output), 9500)
+
+    def test_a_receipt_that_leaves_no_room_still_counts_the_issues(self):
+        output = m._fit("R" * 9300, "", [(("o/r", "1"), "### o/r#1 -- t\nbody")], [("o/r", "2")])
+        self.assertTrue(output.endswith("\n\n2 named issue(s) are not shown here: re-read them manually."))
+        self.assertLessEqual(len(output), 9500)
+
+    def test_space_small_issues_leave_goes_to_the_large_one(self):
+        sizes = {"26": ("b" * 3000, 8), "27": ("tiny", 0), "28": ("tiny", 0), "29": ("tiny", 0)}
+
+        def view(argv, **_):
+            body, count = sizes.get(argv[3], ("", 0))
+            return _fake_gh_result(stdout=json.dumps({
+                "title": "t", "state": "OPEN", "updatedAt": "u", "body": body,
+                "comments": [{"author": {"login": "u"}, "createdAt": "d", "body": f"c{i} " + "z" * 1400}
+                             for i in range(count)]}))
+        with mock.patch.dict(os.environ, {"LANE": "1"}), mock.patch.object(m.subprocess, "run", side_effect=view):
+            output = _run("H26 H27 H28 H29")["hookSpecificOutput"]["additionalContext"]
+        self.assertLessEqual(len(output), 9500)
+        self.assertIn("b" * 3000, output)
+        for kept in ("\nc7 ", "\nc6 "):
+            self.assertIn(kept, output)
+        self.assertEqual(output.splitlines()[-1].count("gh api"), 1)
+
+    def test_space_small_issues_leave_goes_to_the_prompt(self):
+        prompt = "L3F H26 " + "word " * 1650
+        output, _ = self._context(prompt, body="b" * 1000, comments=0)
+        self.assertLessEqual(len(output), 9500)
+        self.assertGreater(output.count("word"), 1400)
+        self.assertIn("b" * 1000, output)
+
+    def test_a_body_past_its_own_limit_is_named(self):
+        output, _ = self._context("H26")
+        self.assertIn("x" * 4000 + "\n...[truncated, 5000 more characters]", output)
+        self.assertIn("`gh api repos/vitalharmony/hrse/issues/26 --jq .body`", output.splitlines()[-1])
+
+    def test_a_subagent_report_is_not_expanded_and_keeps_its_receipt(self):
+        text = '<agent-message from="a1">\nH26 is L3F\n</agent-message>'
+        self.assertEqual(self._context(text), ("", 0))
+        output, fetches = self._context("BATCH F1\n" + text)
+        self.assertIn("BATCH", output)
+        self.assertNotIn(m._EXPANSION_HEAD, output)
+        self.assertEqual(fetches, 0)
 
     def test_a_long_prompt_naming_no_issue_fits(self):
         output, fetches = self._context("L3F " + "word " * 6000)
