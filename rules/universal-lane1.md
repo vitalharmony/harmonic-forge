@@ -578,10 +578,9 @@ The advisory roles are read-only advice, never implementation authority.
   head.
 <!-- /R-0108 -->
 <!-- R-0109 -->
-- `pitch-inspection` — before a Lane 1 handoff when alternatives were
-  considered, a load-bearing assumption remains, the implementation
-  mutates Git/live data, the issue is labeled `tooling-exception`
-  (harmonic-forge#838), or the operator explicitly requests it.
+- `pitch-inspection` — before a Lane 1 handoff when any condition in R-0238
+  (`3-lane-protocol.md` § Pre-Flight Second Read) holds, or when the operator
+  explicitly requests it.
 <!-- /R-0109 -->
 
 <!-- R-0110 -->
