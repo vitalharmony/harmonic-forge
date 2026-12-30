@@ -1780,8 +1780,7 @@ def _report_unfinished_dry_run(run):
     return main
 
 
-@_report_unfinished_dry_run
-def main(defects: _Defects) -> int:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Create a GitHub issue and optionally add it to a project board")
     parser.add_argument("--repo", required=True, help="Target repo, e.g. vitalharmony/hrse (no default — must be explicit)")
     parser.add_argument("--title", default=None, help="Issue title (required unless --defer-existing)")
@@ -1927,6 +1926,12 @@ def main(defects: _Defects) -> int:
                         help="Run every pre-create check, file nothing and print every defect "
                              "(harmonic-forge#1879). With --handoff-file, a clean run records the "
                              "receipt the real run requires (harmonic-forge#1751).")
+    return parser
+
+
+@_report_unfinished_dry_run
+def main(defects: _Defects) -> int:
+    parser = build_parser()
     args = parser.parse_args()
     if args.dry_run and args.defer_existing is not None:
         parser.error("--dry-run checks a new filing; --defer-existing files nothing and "
