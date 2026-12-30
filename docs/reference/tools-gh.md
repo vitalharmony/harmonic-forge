@@ -46,6 +46,7 @@ Tests excluded.
 | [`gh_copy.py`](../../tools/gh/gh_copy.py) | One local copy of GitHub threads, shared by every lane (harmonic-forge#2167). |
 | [`gh_issue.py`](../../tools/gh/gh_issue.py) | Create a GitHub issue and, if a project board is configured, add it there. |
 | [`gh_issue_common.py`](../../tools/gh/gh_issue_common.py) | What every gh_issue file shares: run gh, post a comment, report an unfinished step. |
+| [`gh_issue_milestones.py`](../../tools/gh/gh_issue_milestones.py) | gh_issue.py's milestone reads: open milestones, release lines, what counts as parking. |
 | [`gh_issue_owners.py`](../../tools/gh/gh_issue_owners.py) | R-0397 for gh_issue.py: which existing issue may already own a new title. |
 | [`gh_issue_text_rules.py`](../../tools/gh/gh_issue_text_rules.py) | What gh_issue.py checks in an issue's own text: retired names it cites, and its labels. |
 | [`gh_read.py`](../../tools/gh/gh_read.py) | One GitHub reader that picks REST or GraphQL by what is left (harmonic-forge#2166). |
