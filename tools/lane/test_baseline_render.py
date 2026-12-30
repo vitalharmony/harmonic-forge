@@ -25,10 +25,10 @@ CFG = {"glob": "frontend/e2e/visual/*-snapshots/*.png",
 
 
 class RenderFixture(base._Fixture):
-    write = base.VersionConflictTests.write
-    on_branch = base.VersionConflictTests.on_branch
-    on_main = base.VersionConflictTests.on_main
-    run_captured = base.VersionConflictTests.run_captured
+    write = base._ConflictFixture.write
+    on_branch = base._ConflictFixture.on_branch
+    on_main = base._ConflictFixture.on_main
+    run_captured = base._ConflictFixture.run_captured
 
     def setUp(self):
         super().setUp()

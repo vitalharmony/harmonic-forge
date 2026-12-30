@@ -49,7 +49,7 @@ DEFAULT_ROOT = roots.under_projects(".worktrees")
 STALE_SCAN_BUDGET_S = 15.0
 #: harmonic-forge#1677: R-0390's clean-rebase tool, resolved from this checkout.
 LANE1_REBASE = Path(__file__).resolve().parents[2] / "tools" / "lane" / "lane1_rebase.py"
-#: harmonic-forge#1677 pass 1: the only place "rework" appears, per lane1_rebase.py:15-64.
+#: harmonic-forge#1677 pass 1: the only place "rework" appears, per lane1_rebase.py:15-55.
 REWORK_CLAUSE = ("Post a rebase rework only when that run exits 2 (a conflict: name the "
                  "conflicting paths) or 3 (the local branch cannot be moved: name the two SHAs).")
 

@@ -16,10 +16,10 @@ Exit codes:
   0  `refs/heads/<branch>` (local) and `origin/<branch>` both end at the new
      SHA, printed as `new=<sha>`. Post `ready-for-l3` on it (R-0338).
   1  any other failure (fetch, a lease mismatch, a busy stale prep worktree).
-  2  the rebase conflicts beyond a `package.json`/`package-lock.json` version
-     line and the project's declared generated files, or regenerating those
-     failed; aborted, nothing pushed, conflicting paths (or the task output)
-     listed.
+  2  the rebase conflicts outside the project's declared generated files and
+     visual baselines (a `package.json` version line included), or
+     regenerating those files failed; aborted, nothing pushed, conflicting
+     paths (or the task output) listed.
 
 Declared generated files (harmonic-forge#1057): a conflict in a path the
 target project lists under `[project.protocol] rebase_regenerate` takes
@@ -30,26 +30,9 @@ commits only those paths ("regenerate <paths> after rebase onto origin/main
 outside the declared paths, or a delete/modify conflict on a declared path is
 exit 2. Only files generated in full may be declared: taking main's side drops
 the branch's hand edits. A re-run after a crash that followed a regeneration
-exits 3, as for a version resolution.
+or a rendered baseline exits 3 (fail-closed); recover by resetting the local
+branch to `origin/<branch>`.
 
-A `package-lock.json` conflict confined to its root `"version"` and
-`packages[""].version` resolves to origin/main's lock unchanged
-(harmonic-forge#1057 gap 1, preclose); `T` comes from `package.json` alone, and
-any other lock difference is exit 2.
-
-A conflict confined to a `package.json`'s top-level `"version"` (both sides
-equal as JSON, numbers compared by literal text, once that key is removed) is resolved, not
-exit 2 (harmonic-forge#1035): the value becomes `origin/main`'s version plus
-one patch, `T`, computed once before the rebase, and exit 0 then prints
-`version-resolved=<T>` after `new=<sha>`. A branch version whose MAJOR or
-MINOR differs from `origin/main`'s is exit 2, so a minor or major bump is
-never discarded. The resolved commit keeps its old message (e.g. "Auto-bump
-to v2.9.44") while carrying `T`. A resolved commit is not patch-equivalent
-to the local one, so in the same run the local-ref step skips its cherry
-check only when the local branch is exactly this run's pre-rebase origin SHA.
-Nothing of that is persisted: a re-run after a crash that followed a
-resolution exits 3 (fail-closed); recover by resetting the local branch to
-`origin/<branch>`.
   3  the local branch cannot be moved (dirty impl worktree, missing ref, or
      local commits origin does not carry); both SHAs printed.
   4  a precondition failed (the newest lane marker is not one this tool
@@ -590,158 +573,10 @@ def push(prep: Path, branch: str, old: str, timeout: float | None = None) -> Non
     raise Exit(1, f"push failed:\n{err}")
 
 
-_SEMVER = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
-_TOP_VERSION = re.compile(rb'^(\s*"version"\s*:\s*")([^"\\]*)(")', re.MULTILINE)
-# Every `"version":` key anywhere in the file, nested or inline (F1035 post-verdict).
-_ANY_VERSION = re.compile(rb'"version"\s*:')
-
-
-def _json(text: str):
-    try:
-        # Numbers and constants kept as their literal text (sticky-wicket
-        # PATCH, F1035): parsed floats conflate 1e400/1e401 and 1.0/1.00.
-        value = json.loads(text, parse_int=str, parse_float=str, parse_constant=str)
-    except ValueError:
-        return None
-    return value if isinstance(value, dict) else None
-
-
-def _blank_version(raw: bytes) -> tuple[bytes, str] | None:
-    """The raw bytes with the top-level `"version"` value blanked, and that
-    value; None unless the file holds exactly one `"version":` key anywhere,
-    on its own line, and `json.loads` agrees it is the top-level value.
-    Equality is then a plain byte compare of the blanked bytes (operator ruling
-    on #1035): no newline translation, so CRLF vs LF differs too."""
-    if len(_ANY_VERSION.findall(raw)) != 1:
-        return None
-    found = _TOP_VERSION.findall(raw)
-    if len(found) != 1:
-        return None
-    try:
-        value = found[0][1].decode("utf-8")
-        data = _json(raw.decode("utf-8"))
-    except UnicodeDecodeError:
-        return None
-    if not data or data.get("version") != value:
-        return None
-    blanked, count = _TOP_VERSION.subn(lambda m: m.group(1) + m.group(3), raw)
-    return (blanked, value) if count == 1 else None
-
-
-_LOCK = "package-lock.json"
-_VERSIONED = ("package.json", _LOCK)
-
-
-def _blank_lock(raw: bytes) -> tuple[bytes, str] | None:
-    """harmonic-forge#1057 gap 1: a `package-lock.json`'s two package-version
-    keys (the root `"version"` and `packages[""].version`) blanked, and their
-    common value; None unless they are the file's first two `"version"` lines,
-    they agree, and `json.loads` confirms both were blanked."""
-    try:
-        data = _json(raw.decode("utf-8"))
-    except UnicodeDecodeError:
-        return None
-    # isinstance guards (F1057 pass 2): a malformed lock is None (exit 2), never a crash.
-    packages = data.get("packages") if data else None
-    root = packages.get("") if isinstance(packages, dict) else None
-    value = data.get("version") if data else None
-    if not isinstance(value, str) or not isinstance(root, dict) or root.get("version") != value:
-        return None
-    blanked, count = _TOP_VERSION.subn(lambda m: m.group(1) + m.group(3), raw, count=2)
-    check = _json(blanked.decode("utf-8")) if count == 2 else None
-    blanked_packages = check.get("packages") if check else None
-    blanked_root = blanked_packages.get("") if isinstance(blanked_packages, dict) else None
-    if (not check or check.get("version") != "" or not isinstance(blanked_root, dict)
-            or blanked_root.get("version") != ""):
-        return None
-    return blanked, value
-
-
-def _blank(path: str, raw: bytes) -> tuple[bytes, str] | None:
-    return _blank_lock(raw) if Path(path).name == _LOCK else _blank_version(raw)
-
-
-def _set_version(path: str, raw: bytes, target: str) -> bytes | None:
-    count = 2 if Path(path).name == _LOCK else 1
-    text, done = _TOP_VERSION.subn(
-        lambda m: m.group(1) + target.encode() + m.group(3), raw, count=count)
-    return text if done == count else None
-
-
 def _show_raw(prep: Path, spec: str) -> bytes | None:
     """`git show` as raw bytes: text mode would translate CRLF (F1035)."""
     proc = subprocess.run(["git", "-C", str(prep), "show", spec], capture_output=True)
     return None if proc.returncode else proc.stdout
-
-
-def version_target(repo_dir: str, old: str) -> tuple[str | None, dict[str, str]]:
-    """`T` (origin/main's `package.json` version plus one patch) and
-    origin/main's version per `package.json` the branch touches. No `T` when
-    those files disagree or none carries a MAJOR.MINOR.PATCH version."""
-    base = git(repo_dir, "merge-base", "refs/remotes/origin/main", old).stdout.strip()
-    touched = git(repo_dir, "diff", "--name-only", base, old).stdout.split()
-    mains: dict[str, str] = {}
-    for path in touched:
-        if Path(path).name not in _VERSIONED:
-            continue
-        shown = git(repo_dir, "show", f"refs/remotes/origin/main:{path}", check=False)
-        data = _json(shown.stdout) if shown.returncode == 0 else None
-        version = data.get("version") if data else None
-        if isinstance(version, str) and _SEMVER.match(version):
-            mains[path] = version
-    # `T` comes from package.json alone (F1057 preclose): hrse's auto-bump never
-    # updates the lock, so the lock's version lags and must not veto `T`. The
-    # lock's own main version stays in `mains` for its MAJOR/MINOR check.
-    packages = {v for p, v in mains.items() if Path(p).name == "package.json"}
-    if len(packages) != 1:
-        return None, mains
-    major, minor, patch = _SEMVER.match(next(iter(packages))).groups()
-    return f"{major}.{minor}.{int(patch) + 1}", mains
-
-
-def _resolve_versions(prep: Path, paths: list[str], target: str | None,
-                      mains: dict[str, str]) -> str | None:
-    """Resolve every unmerged path as a version-only `package.json` conflict
-    and stage it; return None on success, else why not (nothing staged is
-    pushed: the caller aborts)."""
-    if not target or not paths:
-        return "not confined to a package.json version line"
-    if any(Path(p).name not in _VERSIONED for p in paths):
-        return "not confined to a package.json version line"
-    staged: list[tuple[str, bytes]] = []
-    for path in paths:
-        ours, theirs = _show_raw(prep, f":2:{path}"), _show_raw(prep, f":3:{path}")
-        if ours is None or theirs is None:
-            return f"{path}: not a two-sided content conflict"
-        upstream, branch_side = _blank(path, ours), _blank(path, theirs)
-        if upstream is None or branch_side is None:
-            return f"{path}: not exactly one top-level version line per side"
-        if upstream[0] != branch_side[0]:
-            return f"{path}: differs beyond the top-level version"
-        branch_version = branch_side[1]
-        main_version = mains.get(path)
-        found = _SEMVER.match(branch_version) if isinstance(branch_version, str) else None
-        if not found or not main_version:
-            return f"{path}: version {branch_version!r} is not MAJOR.MINOR.PATCH"
-        # Operator ruling on #1035: a MAJOR or MINOR bump is never discarded.
-        if found.groups()[:2] != _SEMVER.match(main_version).groups()[:2]:
-            return (f"{path}: branch version {branch_version} differs from "
-                    f"origin/main's {main_version} in MAJOR or MINOR")
-        if Path(path).name == _LOCK:
-            # F1057 preclose (cross-family): the lock keeps origin/main's version.
-            # hrse's bump never writes the lock, and setting it to `T` alone would
-            # leave it disagreeing with a cleanly merged package.json.
-            staged.append((path, ours))
-            continue
-        text = _set_version(path, ours, target)
-        result = _blank(path, text) if text is not None else None
-        if result is None or result != (upstream[0], target):
-            return f"{path}: the top-level version could not be replaced alone"
-        staged.append((path, text))
-    for path, text in staged:
-        (prep / path).write_bytes(text)
-        git(prep, "add", "--", path)
-    return None
 
 
 def _take_upstream(prep: Path, paths: list[str]) -> None:
@@ -799,16 +634,16 @@ def _regenerate(prep: Path, declared: dict[str, str], provision: str | None,
 
 def rebase_and_push(repo_dir: str, issue: int, branch: str, old: str,
                     passed: str | None = None,
-                    root: Path | None = None) -> tuple[str, str | None, list[str], str | None]:
+                    root: Path | None = None) -> tuple[str, list[str], str | None]:
     prep = prep_path(repo_dir, issue, root)
     prune_stale_prep(repo_dir, prep)
     prep.parent.mkdir(parents=True, exist_ok=True)
-    target, mains = version_target(repo_dir, old)
+    # A branch that shares no history with main stops here (exit 1), before any work.
+    git(repo_dir, "merge-base", "refs/remotes/origin/main", old)
     declared, provision = regenerate_config(repo_dir)
     baselines = baseline_render.config(sys.modules[__name__], repo_dir)
     glob = baselines["glob"] if baselines else None
     git(repo_dir, "worktree", "add", "--detach", str(prep), old)
-    resolved = None
     regenerated: list[str] = []
     rebaselined = False
     failure: BaseException | None = None
@@ -825,17 +660,14 @@ def rebase_and_push(repo_dir: str, issue: int, branch: str, old: str,
                 pngs = [p for p in paths if p not in declared
                         and baseline_render.is_baseline(p, glob)]
                 rest = [p for p in paths if p not in declared and p not in pngs]
-                why = _resolve_versions(prep, rest, target, mains) if rest or not paths else None
-                if why:
+                # No path at all stops too: a failed rebase is never continued blind.
+                if rest or not paths:
                     listed = "\n".join(f"  {p}" for p in paths) or "  (none reported)"
-                    raise Exit(2, f"rebase of {branch} onto origin/main conflicts:\n"
-                                  f"{listed}\n  ({why})")
+                    raise Exit(2, f"rebase of {branch} onto origin/main conflicts:\n{listed}")
                 _take_upstream(prep, generated)
                 baseline_render.take_baselines(sys.modules[__name__], prep, pngs)
                 rebaselined = rebaselined or bool(pngs)
                 regenerated += [p for p in generated if p not in regenerated]
-                if rest:
-                    resolved = target
                 proc = git(prep, "rebase", "--continue", check=False,
                            env={**os.environ, "GIT_EDITOR": "true"})
         except BaseException:
@@ -867,7 +699,7 @@ def rebase_and_push(repo_dir: str, issue: int, branch: str, old: str,
                 rendered, new, passed, old)
         else:
             push(prep, branch, old)
-        return new, resolved, sorted(regenerated), render_run
+        return new, sorted(regenerated), render_run
     except BaseException as exc:
         failure = exc
         raise
@@ -902,11 +734,11 @@ def move_local_ref(repo_dir: str, branch: str, new: str,
                       "The operator finishes the local move by hand.")
     # Every local commit origin lacks must be patch-equivalent to one in
     # `new`; otherwise moving the ref would drop unpushed Lane 2 work.
-    # harmonic-forge#1035: a resolved version line makes the rebased commit
+    # A regeneration or a rendered baseline makes the rebased branch
     # non-equivalent. `rebased_from` is this run's own pre-rebase origin SHA,
-    # passed only when this run resolved a version and pushed `new`; a local
+    # passed only when this run did one of those and pushed `new`; a local
     # branch exactly at it carries nothing origin lacked. In-process only: a
-    # crash re-run after a resolution exits 3 (sticky-wicket PATCH, R-0381).
+    # crash re-run after either exits 3 (sticky-wicket PATCH F1035, R-0381).
     if rebased_from and local == rebased_from:
         cherry = []
     else:
@@ -930,7 +762,7 @@ def move_local_ref(repo_dir: str, branch: str, new: str,
 
 def run(repo_dir: str, issue: int, branch: str,
         checked: str | None = None,
-        checked_main: str | None = None) -> tuple[str, str | None, list[str], str | None]:
+        checked_main: str | None = None) -> tuple[str, list[str], str | None]:
     # preclose F1018-3: one run per issue at a time. The stale-prep busy check
     # ignores same-lane processes, so a concurrent Lane 1 run would look stale.
     # harmonic-forge#1529: the worktrees root is read ONCE per run, so the lock
@@ -950,7 +782,7 @@ def run(repo_dir: str, issue: int, branch: str,
 def _run_locked(repo_dir: str, issue: int, branch: str,
                 checked: str | None = None,
                 checked_main: str | None = None,
-                root: Path | None = None) -> tuple[str, str | None, list[str], str | None]:
+                root: Path | None = None) -> tuple[str, list[str], str | None]:
     fetch(repo_dir, branch)
     old = rev(repo_dir, f"refs/remotes/origin/{branch}")
     main = rev(repo_dir, "refs/remotes/origin/main")
@@ -968,16 +800,15 @@ def _run_locked(repo_dir: str, issue: int, branch: str,
     baseline_render.refuse_marked_head(sys.modules[__name__], repo_dir, branch, old)
     passed = check_preconditions(repo_dir, issue, branch, old)
     if git(repo_dir, "merge-base", "--is-ancestor", main, old, check=False).returncode == 0:
-        new, resolved, regenerated, render_run = old, None, [], None  # already on current main (incl. a crash re-run)
+        new, regenerated, render_run = old, [], None  # already on current main (incl. a crash re-run)
     else:
-        new, resolved, regenerated, render_run = rebase_and_push(
+        new, regenerated, render_run = rebase_and_push(
             repo_dir, issue, branch, old, passed, root=root)
-    # harmonic-forge#1057: a regeneration commit, like a resolved version or a
-    # rendered baseline (#1058), makes the rebase non-patch-equivalent to local.
-    move_local_ref(repo_dir, branch, new,
-                   old if (resolved or regenerated or render_run) else None)
+    # A regeneration commit (harmonic-forge#1057) or a rendered baseline (#1058)
+    # makes the rebase non-patch-equivalent to local.
+    move_local_ref(repo_dir, branch, new, old if (regenerated or render_run) else None)
     drop_receipt(repo_dir, issue)
-    return new, resolved, regenerated, render_run
+    return new, regenerated, render_run
 
 
 def remote_sha(repo_dir: str, ref: str) -> str | None:
@@ -988,8 +819,8 @@ def remote_sha(repo_dir: str, ref: str) -> str | None:
 
 
 #: Checks only the rebase itself can reveal; `--check` names them as unchecked.
-UNCHECKED_BY_CHECK = ("per-commit conflicts", "version-line resolution (exit 2)",
-                      "baseline regeneration", "the impl-worktree and cherry checks (exit 3)",
+UNCHECKED_BY_CHECK = ("per-commit conflicts", "baseline regeneration",
+                      "the impl-worktree and cherry checks (exit 3)",
                       "the pre-push hook (exit 5)", "a Render-Pending head (exit 6)")
 
 
@@ -1000,23 +831,6 @@ TOOL_PATH = "tools/lane/lane1_rebase.py"
 #: or a moved main after --check needs a new --check). The gate cannot make
 #: that network read, so the tool-side backstop binds it as receipt `extra`.
 _CHECKED: list[str | None] = [None]
-
-
-def _version_only_conflict(repo_dir: str, main: str, old: str, path: str) -> bool:
-    """pass 2 survivor 2: a conflict is version-only when the two sides'
-    files are byte-identical once each top-level version is blanked, judged on
-    content, never on the file name. Anything unreadable is not version-only."""
-    if Path(path).name not in ("package.json", "package-lock.json"):
-        return False
-    blanked = []
-    for sha in (main, old):
-        done = subprocess.run(["git", "-C", repo_dir, "show", f"{sha}:{path}"],
-                              capture_output=True, check=False)
-        got = _blank_version(done.stdout) if done.returncode == 0 else None
-        if got is None:
-            return False
-        blanked.append(got[0])
-    return blanked[0] == blanked[1]
 
 
 def check(repo_dir: str, issue: int, branch: str) -> tuple[int, list[str]]:
@@ -1054,10 +868,7 @@ def check(repo_dir: str, issue: int, branch: str) -> tuple[int, list[str]]:
                 break
             paths.append(p)
         paths = paths if done.returncode == 1 else []
-        version_only = bool(paths) and all(_version_only_conflict(repo_dir, main, old, p)
-                                           for p in paths)
-        lines.append("conflicts: none predicted" if not paths else
-                     f"conflicts: {', '.join(paths)} ({'version-only' if version_only else 'not version-only'})")
+        lines.append(f"conflicts: {', '.join(paths) or 'none predicted'}")
     lines.append("unchecked: " + "; ".join(UNCHECKED_BY_CHECK))
     _CHECKED[0] = f"{old}|{main}"
     return 0, lines
@@ -1092,15 +903,12 @@ def main(argv: list[str]) -> int:
         print(f"[lane1-rebase] {refusal}", file=sys.stderr)
         return 1
     try:
-        new, resolved, regenerated, render_run = run(args[0], int(args[1]), args[2],
-                                                     checked=old or None,
-                                                     checked_main=main_sha or None)
+        new, regenerated, render_run = run(args[0], int(args[1]), args[2],
+                                           checked=old or None, checked_main=main_sha or None)
     except Exit as exc:
         print(f"[lane1-rebase] exit {exc.code}: {exc.message}", file=sys.stderr)
         return exc.code
     print(f"new={new}")
-    if resolved:
-        print(f"version-resolved={resolved}")
     if regenerated:
         print(f"regenerated={','.join(regenerated)}")
     if render_run:

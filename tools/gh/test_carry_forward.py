@@ -95,7 +95,7 @@ def stub_git(slug="https://github.com/o/r.git"):
 class _Fixture(unittest.TestCase):
     """main: base. Branch: the code change plus a version bump (from_sha).
     main then moves (its own version bump). The rebase is rebuilt by hand on
-    main's tip, as `lane1-rebase` with F1035 would leave it."""
+    main's tip, as a hand-resolved rebase would leave it."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
