@@ -90,11 +90,13 @@ class AC4BoardWriteFailure(_TempStore):
         # too; the ordering that matters is against the post-create resolution.
         main = source[source.index("def main(defects"):]
         after_create = main[main.index("issue_url = create_issue("):]
-        steps = source[source.index("def _after_create("):source.index("def main(defects")]
+        steps = source[source.index("def _after_create("):source.index("def _board_then_exit(")]
         self.assertIn("handoff_owed.record,", steps)  # via _contained (harmonic-forge#1578)
         self.assertNotIn("resolve_board_for_repo(", steps)
+        board = source[source.index("def _board_then_exit("):source.index("def main(defects")]
+        self.assertIn("resolve_board_for_repo(args.repo)", board)
         self.assertLess(
-            after_create.index("_after_create("), after_create.index("resolve_board_for_repo(args.repo)"),
+            after_create.index("_after_create("), after_create.index("_board_then_exit("),
             "the obligation must be recorded before board resolution — "
             "hrse#1919 created the issue and then exited non-zero")
 

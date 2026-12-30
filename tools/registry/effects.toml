@@ -218,7 +218,7 @@ mise_tasks = [{task = "gh-new-issue", prefix = []}]
   receipt_writer = true
   backstop = "tools/gh/gh_issue.py"
   prefix = true
-  cite = ["tools/gh/gh_issue.py:2103", "tools/gh/gh_issue.py:2565"]
+  cite = ["tools/gh/gh_issue.py:2103", "tools/gh/gh_issue.py:2610"]
   validates = [
     {class = "receipt", cite = "tools/gh/gh_issue.py:2103"},
   ]

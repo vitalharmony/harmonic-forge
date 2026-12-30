@@ -1162,7 +1162,7 @@ class TestPostCreateFailureTable(unittest.TestCase):
         only as `_contained`'s callable argument (harmonic-forge#1578)."""
         import ast
         import inspect
-        steps = (gh_issue._after_create,)
+        steps = (gh_issue._after_create, gh_issue._board_then_exit)
         tree = ast.parse(inspect.getsource(gh_issue.main))
         create_line = next(n.lineno for n in ast.walk(tree) if isinstance(n, ast.Call)
                            and isinstance(n.func, ast.Name) and n.func.id == "create_issue")

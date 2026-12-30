@@ -2525,50 +2525,11 @@ def _after_create(filing: _Filing, issue_url: str, unfinished: list[str]) -> tup
     return route_path, filed
 
 
-@_report_unfinished_dry_run
-def main(defects: _Defects) -> int:
-    filing = _read_args(build_parser(), defects)
+def _board_then_exit(filing: _Filing, issue_url: str, unfinished: list[str],
+                     route_path: str | None, filed: _Filed) -> int:
+    """Add the issue to its board, write the fields, and return the exit code."""
     args = filing.args
-    # harmonic-forge#1382 C2: the deferral retry for an existing issue.
-    if args.defer_existing is not None:
-        return _defer_mode(filing)
-    _check_flags(filing)
-    _read_handoff(filing)
-    _read_body(filing)
-    body = filing.body
-    tier = args.tier
-
-    # harmonic-forge#283: requiredness is derived from live state — does this
-    # repo use milestones at all? — rather than a hardcoded per-repo list.
-    # A repo with none (openclaw-projects) is never gated;
-    # nothing invents a per-issue milestone concept for a repo that decided
-    # against having one.
-    # harmonic-forge#804: act as the repo's own account. Deliberately AFTER the flag
-    # validation above: a malformed invocation must exit 2 without a network probe.
-    # harmonic-forge#1579 ruling D13: an overlay-only repo has no board, so the
-    # filing refuses before any gh call and before the issue exists, not after
-    # (the board step would refuse post-create and leave an un-boarded issue).
-    refuse_overlay_only_board(args.repo, "board item-add (refused before the issue is created)")
-    apply_project_identity(args.repo)
-    filing.milestones = fetch_milestones(args.repo)
-    _check_milestone(filing)
-    labels = filing.labels
-    milestone_number = filing.milestone_number
-    _check_board_pair_and_body(filing)
-    _check_board_fields(filing)
-    _check_prior_owners(filing)
-    if (code := _check_handoff(filing)) is not None:
-        return code
-
-    print(f"[GH] Creating issue in {args.repo}")
-
-    issue_url = create_issue(args.repo, args.title, body, labels, milestone_number)
-    if issue_url is None:
-        return 1
-
-    unfinished: list[str] = []
-    route_path, filed = _after_create(filing, issue_url, unfinished)
-    board_fields = _requested(route_path, tier, args.theme, args.venture)  # P3
+    board_fields = _requested(route_path, args.tier, args.theme, args.venture)  # P3
     # harmonic-forge#107: derive from --repo. An explicit override still wins.
     if args.project_owner and args.project_number:
         project_owner, project_number = args.project_owner, args.project_number
@@ -2591,7 +2552,7 @@ def main(defects: _Defects) -> int:
         # harmonic-forge#263: a requested board field with no board to write it
         # to is not success. The issue itself is kept (a missing field beats a lost issue).
         requested = [f"--{name} {value}" for name, value in
-                     (("tier", tier), ("theme", args.theme), ("venture", args.venture))
+                     (("tier", args.tier), ("theme", args.theme), ("venture", args.venture))
                      if value is not None]
         if requested:
             print(f"[GH] ERROR: {', '.join(requested)} was requested but these are board "
@@ -2605,13 +2566,55 @@ def main(defects: _Defects) -> int:
     board_failures: list[str] = []
     ok = _contained(unfinished, "board add", f"add {issue_url} to board #{project_number} if it is "
                     f"not there, then set {'/'.join(board_fields)} by hand",
-                    add_to_board, issue_url, project_owner, project_number, tier, args.theme,
-                    args.venture, route_path, failures=board_failures)
+                    add_to_board, issue_url, project_owner, project_number, args.tier,
+                    args.theme, args.venture, route_path, failures=board_failures)
     unfinished.extend(board_failures)
     if ok is False and not board_failures:
         unfinished.append("board add or field write: did not finish (see the [GH] lines above); "
                           "set the requested fields on the board by hand")
     return _handoff_then_exit(args, issue_url, unfinished, filed)
+
+
+@_report_unfinished_dry_run
+def main(defects: _Defects) -> int:
+    filing = _read_args(build_parser(), defects)
+    args = filing.args
+    # harmonic-forge#1382 C2: the deferral retry for an existing issue.
+    if args.defer_existing is not None:
+        return _defer_mode(filing)
+    _check_flags(filing)
+    _read_handoff(filing)
+    _read_body(filing)
+    # harmonic-forge#283: requiredness is derived from live state — does this
+    # repo use milestones at all? — rather than a hardcoded per-repo list.
+    # A repo with none (openclaw-projects) is never gated;
+    # nothing invents a per-issue milestone concept for a repo that decided
+    # against having one.
+    # harmonic-forge#804: act as the repo's own account. Deliberately AFTER the flag
+    # validation above: a malformed invocation must exit 2 without a network probe.
+    # harmonic-forge#1579 ruling D13: an overlay-only repo has no board, so the
+    # filing refuses before any gh call and before the issue exists, not after
+    # (the board step would refuse post-create and leave an un-boarded issue).
+    refuse_overlay_only_board(args.repo, "board item-add (refused before the issue is created)")
+    apply_project_identity(args.repo)
+    filing.milestones = fetch_milestones(args.repo)
+    _check_milestone(filing)
+    _check_board_pair_and_body(filing)
+    _check_board_fields(filing)
+    _check_prior_owners(filing)
+    if (code := _check_handoff(filing)) is not None:
+        return code
+
+    print(f"[GH] Creating issue in {args.repo}")
+
+    issue_url = create_issue(args.repo, args.title, filing.body, filing.labels,
+                             filing.milestone_number)
+    if issue_url is None:
+        return 1
+
+    unfinished: list[str] = []
+    route_path, filed = _after_create(filing, issue_url, unfinished)
+    return _board_then_exit(filing, issue_url, unfinished, route_path, filed)
 
 
 def _repair(build: Callable[..., str], *args: Any) -> str:
