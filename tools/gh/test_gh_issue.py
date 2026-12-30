@@ -1157,11 +1157,12 @@ class TestPostCreateFailureTable(unittest.TestCase):
         self.assertIn("R-0352 deferral", err)
 
     def test_every_post_create_step_has_a_row(self):
-        """The enumeration: each gh_issue/handoff_owed call `main()` makes after
+        """The enumeration: each gh_issue/handoff_owed call made after
         `create_issue` is a row or a named non-failure step, and every row runs
         only as `_contained`'s callable argument (harmonic-forge#1578)."""
         import ast
         import inspect
+        steps = (gh_issue._after_create,)
         tree = ast.parse(inspect.getsource(gh_issue.main))
         create_line = next(n.lineno for n in ast.walk(tree) if isinstance(n, ast.Call)
                            and isinstance(n.func, ast.Name) and n.func.id == "create_issue")
@@ -1172,7 +1173,9 @@ class TestPostCreateFailureTable(unittest.TestCase):
             if isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id == "handoff_owed":
                 return f"handoff_owed.{f.attr}"
         calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and n.lineno > create_line]
-        found = {name(n.func) for n in calls} - {None}
+        for step in steps:
+            calls += [n for n in ast.walk(ast.parse(inspect.getsource(step))) if isinstance(n, ast.Call)]
+        found = {name(n.func) for n in calls} - {None} - {step.__name__ for step in steps}
         contained = {name(n.args[3]) for n in calls if name(n.func) == "_contained"}
         rows = {call for call, *_ in self.ROWS.values()}
         self.assertEqual((rows & found, rows - contained), (set(), set()), "a row step runs bare")

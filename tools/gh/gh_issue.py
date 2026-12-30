@@ -1930,6 +1930,10 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+#: What a --handoff-file filing created: (issue number, filled handoff or None, handoff text).
+_Filed = tuple[int, Path | None, str | None] | None
+
+
 @dataclass
 class _Filing:
     """One filing's arguments and what the checks before creation learned about it.
@@ -2408,51 +2412,10 @@ def _check_handoff(filing: _Filing) -> int | None:
     return None
 
 
-@_report_unfinished_dry_run
-def main(defects: _Defects) -> int:
-    filing = _read_args(build_parser(), defects)
+def _after_create(filing: _Filing, issue_url: str, unfinished: list[str]) -> tuple[str | None, _Filed]:
+    """Every step that needs the new issue's number, each failure added to `unfinished`.
+    Returns the route's Path option and, for --handoff-file, what `_handoff_then_exit` posts."""
     args = filing.args
-    handoff_mode = filing.handoff_mode
-    # harmonic-forge#1382 C2: the deferral retry for an existing issue.
-    if args.defer_existing is not None:
-        return _defer_mode(filing)
-    _check_flags(filing)
-    parked = filing.parked
-    _read_handoff(filing)
-    handoff_body = filing.handoff_body
-    _read_body(filing)
-    body = filing.body
-    tier = args.tier
-
-    # harmonic-forge#283: requiredness is derived from live state — does this
-    # repo use milestones at all? — rather than a hardcoded per-repo list.
-    # A repo with none (openclaw-projects) is never gated;
-    # nothing invents a per-issue milestone concept for a repo that decided
-    # against having one.
-    # harmonic-forge#804: act as the repo's own account. Deliberately AFTER the flag
-    # validation above: a malformed invocation must exit 2 without a network probe.
-    # harmonic-forge#1579 ruling D13: an overlay-only repo has no board, so the
-    # filing refuses before any gh call and before the issue exists, not after
-    # (the board step would refuse post-create and leave an un-boarded issue).
-    refuse_overlay_only_board(args.repo, "board item-add (refused before the issue is created)")
-    apply_project_identity(args.repo)
-    filing.milestones = fetch_milestones(args.repo)
-    _check_milestone(filing)
-    labels = filing.labels
-    milestone_number = filing.milestone_number
-    parking = filing.parking
-    _check_board_pair_and_body(filing)
-    _check_board_fields(filing)
-    _check_prior_owners(filing)
-    if (code := _check_handoff(filing)) is not None:
-        return code
-
-    print(f"[GH] Creating issue in {args.repo}")
-
-    issue_url = create_issue(args.repo, args.title, body, labels, milestone_number)
-    if issue_url is None:
-        return 1
-
     # harmonic-forge#687: R-0039 makes filing and handing off ONE action, so the
     # obligation is recorded immediately after creation, before any step that
     # can fail once the issue exists (hrse#1919). A failed creation records nothing.
@@ -2461,16 +2424,15 @@ def main(defects: _Defects) -> int:
     # harmonic-forge#1382 P1 and #1578: a post-create step that fails, or raises
     # (`_contained`), is one "<step>: <what did not happen>; <repair>" entry, the later
     # steps still run, and `_post_create_exit` prints them all and exits 1.
-    unfinished: list[str] = []
-    filed: tuple[int, Path, str] | None = None  # harmonic-forge#1751: (number, filled path, handoff)
+    filed: _Filed = None  # harmonic-forge#1751: (number, filled path, handoff)
     if issue_number is None and args.escape_of is not None:
         print(f"[GH] escape-of: not recorded — no issue number in {issue_url}", file=sys.stderr)
     if issue_number is None:
         # harmonic-forge#1578 P4: an unparseable creation URL skips every numbered step.
         skipped = [step for step in (
-            "parked-with-handoff route" if parked else
-            "Lane 1 handoff post" if handoff_mode else
-            "R-0352 deferral" if parking else
+            "parked-with-handoff route" if filing.parked else
+            "Lane 1 handoff post" if filing.handoff_mode else
+            "R-0352 deferral" if filing.parking else
             "R-0039 exception record" if args.handoff_exception else "",
             "R-0397 override comment" if args.no_prior_owner is not None else "") if step]
         steps = ("route filing checkpoint" + "".join(f", the {s}" for s in skipped[:-1])
@@ -2484,31 +2446,31 @@ def main(defects: _Defects) -> int:
         # with the reason its handoff's --milestone-ack carries.
         # harmonic-forge#1751 AC8: a --handoff-file filing's route names the
         # filled-in file, so every repair is the exact l1-post command.
-        filled = _filled_path(args.handoff_file, issue_number) if handoff_mode else None
+        filled = _filled_path(args.handoff_file, issue_number) if filing.handoff_mode else None
         # F1751 preclose pass 1: the filled handoff is written before the route is
         # recorded, so the route names a file only when this run wrote it; a file
         # already at that path (another repo's issue N) is never named.
-        if handoff_mode and not _contained(
+        if filing.handoff_mode and not _contained(
                 unfinished, "filled handoff",
                 f"write {filled} as the handoff with {{ISSUE}} filled in as {issue_number}",
-                _write_filled, filled, handoff_body, issue_number):
+                _write_filled, filled, filing.handoff_body, issue_number):
             unfinished.append(f"filled handoff: {filled} was not written (it exists already, or "
                               f"its directory is not writable); write the handoff with {{ISSUE}} "
                               f"filled in as {issue_number} to a new file, then post it with "
                               f"the command the obligation names, giving that file as --file")
             filled = None
-        filed = (issue_number, filled, handoff_body) if handoff_mode else None
-        owed_route = (_handoff_route(args, filled) if handoff_mode else
+        filed = (issue_number, filled, filing.handoff_body) if filing.handoff_mode else None
+        owed_route = (_handoff_route(args, filled) if filing.handoff_mode else
                       {"kind": "parked-handoff", "milestone": args.milestone,
-                       "reason": args.parked_with_handoff.strip()} if parked else
+                       "reason": args.parked_with_handoff.strip()} if filing.parked else
                       {"kind": "deferral", "milestone": args.milestone,
                        "trigger": (args.deferral_trigger or "").strip(),
-                       "owner": (args.deferral_owner or "").strip()} if parking else None)
+                       "owner": (args.deferral_owner or "").strip()} if filing.parking else None)
         # P2: the Stop hook cannot name an obligation that was never stored, so
         # a failed write prints its discharge now: the deferral retry, else in words.
         repair = (handoff_owed.discharge_command(args.repo, issue_number, owed_route)
-                  if parked or handoff_mode else
-                  _repair(lambda: _deferral_retry(args, issue_number)) if parking else
+                  if filing.parked or filing.handoff_mode else
+                  _repair(lambda: _deferral_retry(args, issue_number)) if filing.parking else
                   f"post the Lane 1 handoff, or the claimed R-0039 exception comment, on {issue_url} by hand")
         if _contained(unfinished, "obligation record", repair, handoff_owed.record,
                       args.repo, issue_number, issue_url, route=owed_route) is False:
@@ -2518,7 +2480,7 @@ def main(defects: _Defects) -> int:
             unfinished.append(f"obligation record: not stored, so no Stop hook will name it; {repair}")
         # harmonic-forge#1232: before `_discharge_exception`, which can return 1,
         # so the filing checkpoint is recorded on every exit below.
-        route_path = _route_at_filing(args.repo, body, labels, issue_number, unfinished)
+        route_path = _route_at_filing(args.repo, filing.body, filing.labels, issue_number, unfinished)
         if args.escape_of is not None:
             _record_escape(args.repo, issue_number, args.escape_of)
         # harmonic-forge#1825 (operator decision 38): the R-0397 override reason
@@ -2540,9 +2502,9 @@ def main(defects: _Defects) -> int:
                 print(f"[GH] ERROR: the R-0397 override comment could not be posted to "
                       f"{issue_url}:\n{getattr(posted, 'stderr', '')}", file=sys.stderr)
                 unfinished.append(f"R-0397 override comment: not posted; {by_hand}")
-        if parked:
+        if filing.parked:
             print(f"[GH] parked in {args.milestone} with its handoff owed; post it with:\n  {repair}")
-        elif parking:
+        elif filing.parking:
             if _contained(unfinished, "R-0352 deferral", repair, _post_deferral,
                           args, issue_number, issue_url) is False:
                 unfinished.append(f"R-0352 deferral: not posted or not cleared, so the obligation "
@@ -2560,7 +2522,52 @@ def main(defects: _Defects) -> int:
                     and len(unfinished) == before:
                 unfinished.append(f"R-0039 exception record: the exception was not recorded; "
                                   f"post the exception comment on {issue_url}, then {clear}")
+    return route_path, filed
 
+
+@_report_unfinished_dry_run
+def main(defects: _Defects) -> int:
+    filing = _read_args(build_parser(), defects)
+    args = filing.args
+    # harmonic-forge#1382 C2: the deferral retry for an existing issue.
+    if args.defer_existing is not None:
+        return _defer_mode(filing)
+    _check_flags(filing)
+    _read_handoff(filing)
+    _read_body(filing)
+    body = filing.body
+    tier = args.tier
+
+    # harmonic-forge#283: requiredness is derived from live state — does this
+    # repo use milestones at all? — rather than a hardcoded per-repo list.
+    # A repo with none (openclaw-projects) is never gated;
+    # nothing invents a per-issue milestone concept for a repo that decided
+    # against having one.
+    # harmonic-forge#804: act as the repo's own account. Deliberately AFTER the flag
+    # validation above: a malformed invocation must exit 2 without a network probe.
+    # harmonic-forge#1579 ruling D13: an overlay-only repo has no board, so the
+    # filing refuses before any gh call and before the issue exists, not after
+    # (the board step would refuse post-create and leave an un-boarded issue).
+    refuse_overlay_only_board(args.repo, "board item-add (refused before the issue is created)")
+    apply_project_identity(args.repo)
+    filing.milestones = fetch_milestones(args.repo)
+    _check_milestone(filing)
+    labels = filing.labels
+    milestone_number = filing.milestone_number
+    _check_board_pair_and_body(filing)
+    _check_board_fields(filing)
+    _check_prior_owners(filing)
+    if (code := _check_handoff(filing)) is not None:
+        return code
+
+    print(f"[GH] Creating issue in {args.repo}")
+
+    issue_url = create_issue(args.repo, args.title, body, labels, milestone_number)
+    if issue_url is None:
+        return 1
+
+    unfinished: list[str] = []
+    route_path, filed = _after_create(filing, issue_url, unfinished)
     board_fields = _requested(route_path, tier, args.theme, args.venture)  # P3
     # harmonic-forge#107: derive from --repo. An explicit override still wins.
     if args.project_owner and args.project_number:

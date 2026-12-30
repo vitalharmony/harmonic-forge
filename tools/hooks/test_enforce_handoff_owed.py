@@ -86,13 +86,15 @@ class AC4BoardWriteFailure(_TempStore):
         while reintroducing hrse#1919 exactly.
         """
         source = GH_ISSUE.read_text(encoding="utf-8")
-        record_at = source.index("handoff_owed.record,")  # via _contained (harmonic-forge#1578)
         # harmonic-forge#1748: the pre-create board gate resolves the board
         # too; the ordering that matters is against the post-create resolution.
-        board_at = source.index("resolve_board_for_repo(args.repo)",
-                                source.index("issue_url = create_issue("))
+        main = source[source.index("def main(defects"):]
+        after_create = main[main.index("issue_url = create_issue("):]
+        steps = source[source.index("def _after_create("):source.index("def main(defects")]
+        self.assertIn("handoff_owed.record,", steps)  # via _contained (harmonic-forge#1578)
+        self.assertNotIn("resolve_board_for_repo(", steps)
         self.assertLess(
-            record_at, board_at,
+            after_create.index("_after_create("), after_create.index("resolve_board_for_repo(args.repo)"),
             "the obligation must be recorded before board resolution — "
             "hrse#1919 created the issue and then exited non-zero")
 
