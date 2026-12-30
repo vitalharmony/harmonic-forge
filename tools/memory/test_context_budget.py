@@ -245,10 +245,11 @@ class ReportingTests(SurfaceTestBase):
         self.assertEqual(payload["total_bytes"], 1000)
 
     def test_the_table_states_the_ceiling_and_no_verdict(self) -> None:
+        self.write("CLAUDE.md", "x" * 70_000)
         text, total = cb.report(self.repo)
         self.assertIn("ceiling 48000 for the repo's own files", text)
         self.assertNotIn("OVER", text)
-        self.assertEqual(total, 1000)
+        self.assertEqual(total, 70_000)
 
 
 if __name__ == "__main__":
