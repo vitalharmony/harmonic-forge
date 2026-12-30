@@ -42,6 +42,7 @@ One move-only commit, and its move proof. Nothing else below is needed.
    For "keep whole", the reason becomes the file's `Size analysis:` line, and the work
    ends here.
 2. **Everything tied to the file.** Run `tied_to.py`, and read what it says it cannot see.
+   Check the registries' and docs' line citations of the file now: some may already be wrong.
 3. **One deliberate break per job and per guard.** Break it, see a test fail, put it back.
    A break that no test catches needs a test before any move.
 4. **The plan, as one table:** each new file, its job in one sentence, its estimated size,
@@ -51,9 +52,12 @@ One move-only commit, and its move proof. Nothing else below is needed.
 5. **The operator approves the plan.**
 6. **A huge function is cut up in place first,** one commit per piece, with the old and the
    new output compared. These commits are not marked.
-7. **One move-only commit per new file.** Protection by a regex is added for the new file in
-   an unmarked commit before it. What the move makes stale is updated in an unmarked commit
-   right after it: registries, baselines, line citations and generated docs.
+7. **One move-only commit per new file.** Protection by a regex goes in an unmarked commit
+   before the first move, once: one pattern that covers `name` and `name_<part>`. What a move
+   makes stale is updated in an unmarked commit right after it: test patches, imports the old
+   file no longer uses, registries, baselines, line citations and generated docs. For the
+   patches, list every replacement of each moved name on the old module, those made through a
+   loop or an alias too, and re-aim each one that a moved function reads.
 8. **After each move:** the move proof on the marked commit, then the tests after its
    follow-up commit.
 9. **At the end:** every break from step 3 again, and the full test suite.
@@ -68,8 +72,12 @@ Move-only: yes
 ```
 
 It holds the moved code, the imports both files need, and the old names imported back into
-the old file. It may also re-aim a test patch that the move needs, and add the new path to a
-protection list beside the old one. Both are listed for the reader.
+the old file. It may also add the new path to a protection list beside the old one, which is
+listed for the reader. Leave test edits and dropped imports to the commit after it. The check
+refuses a dropped import, and it accepts a re-aimed patch only when it can follow the name to
+one module and moved code there reads it; if the name itself moved, no code left in the old
+file may use it. In the first real split it refused nine of ten commits that made both kinds
+of edit.
 
 - `check_move.py` alone runs the plain proof: the moved code is identical, patches and
   protection lists changed only as above, and lost comments are listed.
