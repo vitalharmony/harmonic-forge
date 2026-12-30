@@ -1287,12 +1287,20 @@ class VersionConflictTests(_ConflictFixture):
         self.assert_stops_on(PKG)
 
     def test_a_package_lock_version_conflict_stops(self):
+        # A real lock's shape, and a package.json edit that does not conflict: a
+        # tool that still resolved lock versions would push here.
         lock = "frontend/package-lock.json"
-        self.on_main({lock: pkg("2.9.40")})
+
+        def body(version):
+            return json.dumps({"name": "app", "version": version, "lockfileVersion": 3,
+                               "packages": {"": {"name": "app", "version": version}}}, indent=2) + "\n"
+
+        self.on_main({lock: body("2.9.40")})
         sh(self.impl, "fetch", "-q", "origin")
         sh(self.impl, "reset", "-q", "--hard", "origin/main")
-        self.on_branch({lock: pkg("2.9.41")}, "bump")
-        self.on_main({lock: pkg("2.9.42")})
+        self.on_branch({lock: body("2.9.41"),
+                        PKG: pkg("2.9.40").replace('"module"', '"commonjs"')}, "bump")
+        self.on_main({lock: body("2.9.42")})
         self.assert_stops_on(lock)
 
     def test_a_failed_rebase_that_reports_no_path_stops(self):
