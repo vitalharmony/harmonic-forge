@@ -1,0 +1,13 @@
+// An assets-only Cloudflare Worker: no server code.
+// Live site: https://forge.cymagraph.ai, and the site is public.
+// The domain is attached to this Worker in Cloudflare's dashboard and recorded
+// nowhere else, so keep the name.
+// Deployed by .github/workflows/infographic.yml.
+// This file stays out of infographic/ because everything there is published.
+{
+  "name": "cymagraph-forge",
+  "compatibility_date": "2026-08-21",
+  "assets": {
+    "directory": "./infographic"
+  }
+}

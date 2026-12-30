@@ -1,0 +1,44 @@
+<!doctype html>
+<!-- hrse#2194: viewer for the Harmonic Forge poster, served at
+     https://forge.cymagraph.ai. The poster is a fixed 3600x3000 canvas, so it
+     is shown in an iframe at full size and scaled down to the window width. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Harmonic Forge</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700;800&amp;family=Manrope:wght@400;600;800&amp;family=JetBrains+Mono:wght@500;700&amp;display=swap">
+<style>
+  :root { --bg: #0b1020; --fg: #e8ecf7; --muted: #9aa4bf; --line: #2a3352; --accent: #7aa2ff; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font-family: Manrope, system-ui, sans-serif; }
+  header, footer { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 16px; }
+  header { border-bottom: 1px solid var(--line); }
+  footer { border-top: 1px solid var(--line); color: var(--muted); font-size: 14px; }
+  h1 { font-family: Sora, sans-serif; font-size: 20px; margin: 0 auto 0 0; }
+  a { color: var(--accent); }
+  .poster { position: relative; width: 100%; aspect-ratio: 3600 / 3000; overflow: hidden; }
+  .poster iframe { position: absolute; top: 0; left: 0; border: 0; transform-origin: 0 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Harmonic Forge</h1>
+  <a href="machine.html">Open full size</a>
+</header>
+<main class="poster" id="box">
+  <iframe id="poster" src="machine.html" width="3600" height="3000" title="The Harmonic Forge poster"></iframe>
+</main>
+<footer>
+  <a href="https://github.com/vitalharmony/harmonic-forge">vitalharmony/harmonic-forge</a>
+  <a href="https://info.cymagraph.ai">The product it builds</a>
+</footer>
+<script>
+  var box = document.getElementById('box');
+  var frame = document.getElementById('poster');
+  function fit() { frame.style.transform = 'scale(' + box.clientWidth / 3600 + ')'; }
+  window.addEventListener('resize', fit);
+  fit();
+</script>
+</body>
+</html>
