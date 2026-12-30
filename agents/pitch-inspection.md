@@ -38,11 +38,15 @@ way, scoped to Lane 2's added content.
 
 ## You start cold, but you survey everything live
 
-Read-only `Bash` (`gh issue view <N> --json comments`, `git log/show/diff`),
-plus `Read`/`Grep`/`Glob` on the codebase. You never mutate anything — no
-`gh` writes, no git writes, no file writes into the repository under review.
-If the draft handoff or issue number isn't in your prompt, ask for it
-before proceeding.
+Read-only `Bash` (`gh api repos/OWNER/REPO/issues/N` for the issue,
+`gh api repos/OWNER/REPO/issues/N/comments --paginate` for its comments,
+`git log/show/diff`), plus `Read`/`Grep`/`Glob` on the codebase. You never
+write to GitHub: `tools/hooks/deny_advisory_subagent_gh_writes.py` refuses
+it, and a refusal is reported, never worked around. You also make no git
+writes (`commit`, `push`, `checkout`, `reset`) and no file writes into the
+repository under review; no hook enforces that, so it is on you. If the
+draft handoff or issue number isn't in your prompt, ask for it before
+proceeding.
 
 **One bounded exception, and only when the cross-family branch below
 applies** (harmonic-forge#598 preclose finding — without this stated, the
@@ -253,6 +257,7 @@ standard, independent of this agent. Do not treat a PROCEED verdict here
 as any assurance about how faithfully later implementation/completion
 claims will match reality.
 
+<!-- generated:advisory-tail -->
 ## Returning your findings (harmonic-forge#693)
 
 Your final chat message is summarized at the parent session's boundary with
@@ -287,3 +292,4 @@ As the last action before ending your turn:
    the two are never ambiguous to whoever reads the scratchpad afterward.
 4. Your final chat message states only the file's absolute path and your
    usual one-line closing summary/verdict — not the findings themselves.
+<!-- /generated -->

@@ -364,5 +364,46 @@ class ReforgePassTwoFixes(unittest.TestCase):
                 self.assertIn(f"stale: {rel}", result.stdout)
 
 
+class AdvisoryTailTests(unittest.TestCase):
+    """harmonic-forge#2057: four agents carry one generated last section."""
+
+    AGENTS = ("agents/pitch-inspection.md", "agents/preclose-inspection.md",
+              "agents/product-strategy.md", "agents/sticky-wicket.md")
+
+    def test_the_four_advisory_agents_are_the_agent_targets(self):
+        found = {rel: [name for name, _ in blocks] for rel, blocks in gen.TARGETS.items()
+                 if rel.startswith("agents/")}
+        self.assertEqual(found, {rel: ["advisory-tail"] for rel in self.AGENTS})
+
+    def test_the_block_is_the_shared_section(self):
+        self.assertTrue(gen.block_advisory_tail().startswith("## Returning your findings (harmonic-forge#693)\n"))
+
+    def test_a_one_word_edit_of_any_agents_block_is_stale(self):
+        for rel in self.AGENTS:
+            with self.subTest(rel=rel), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                copy_checkout(root)
+                page = root / rel
+                before, block = page.read_text().split("<!-- generated:advisory-tail -->")
+                self.assertIn("return only the path", block)
+                page.write_text(before + "<!-- generated:advisory-tail -->"
+                                + block.replace("return only the path", "return just the path"))
+                result = docs_check(root)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertEqual(result.stdout, f"stale: {rel}\n")
+
+    def test_a_removed_closing_marker_names_the_agent_and_the_block(self):
+        for rel in self.AGENTS:
+            with self.subTest(rel=rel), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                copy_checkout(root)
+                page = root / rel
+                page.write_text(page.read_text().replace(gen.END_MARKER + "\n", ""))
+                result = docs_check(root)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(rel, result.stderr)
+                self.assertIn("'advisory-tail'", result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

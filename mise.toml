@@ -588,7 +588,7 @@ eval python3 tools/registry/contracts.py $usage_args
 '''
 
 [tasks.docs-generate]
-description = "Rewrite every generated reference block (harmonic-forge#1950): docs/reference/*.md in full, plus the small blocks in README.md and harmonic-forge.md, from the registry, hook wiring, agents, skills, mise.toml, ADRs, projects.toml, sync_rules.py and tools/gh docstrings. Reads only files in this checkout."
+description = "Rewrite every generated reference block (harmonic-forge#1950): docs/reference/*.md in full, plus the small blocks in README.md and harmonic-forge.md and the shared last section of agents/pitch-inspection.md, preclose-inspection.md, product-strategy.md and sticky-wicket.md, from the registry, hook wiring, agents, skills, mise.toml, ADRs, projects.toml, sync_rules.py, tools/gh docstrings and tools/docs/advisory_tail.md. Reads only files in this checkout."
 run = "python3 tools/docs/generate_reference.py"
 
 [tasks.docs-check]

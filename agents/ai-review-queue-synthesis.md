@@ -120,10 +120,11 @@ Then check, with `grep`/`find`/`wc -l`/`Read`:
 - **Is the premise even applicable?** A recommendation to audit a surface that
   does not exist in these repos is not a small recommendation — it is void, and
   saying so is more useful than filing it.
-- **Is it already tracked?** Survey the live backlog read-only: `gh issue list`,
-  `gh issue view <n>`, `gh issue view --json` for labels/comments/projectItems,
-  and `gh api graphql` read queries for sub-issue and board state. A
-  recommendation that duplicates an already-filed, unstarted issue must be
+- **Is it already tracked?** Survey the live backlog read-only:
+  `gh issue list`, `gh api repos/OWNER/REPO/issues/N` for an issue and its
+  labels, `gh api repos/OWNER/REPO/issues/N/comments --paginate` for its
+  comments, and `gh api graphql` read queries for sub-issue and board state.
+  A recommendation that duplicates an already-filed, unstarted issue must be
   reported as an *amendment to that issue*, not as new work.
 - **Is it already decided?** Check the project's ADRs, its standing rules files,
   and the exemplar's own reject table. A proposal contradicting a deliberate,
