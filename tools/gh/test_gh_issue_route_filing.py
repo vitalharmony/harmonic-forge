@@ -22,6 +22,7 @@ import emit
 import gh_issue
 import route_store
 import scope
+import test_gh_call_guard
 
 FORGE = "vitalharmony/harmonic-forge"
 HRSE = "vitalharmony/hrse"
@@ -33,6 +34,7 @@ _BOARD_FIELDS_PATCHER = patch("gh_issue.filing_board_field_errors", return_value
 
 
 def setUpModule():
+    test_gh_call_guard.setUpModule()
     _BOARD_FIELDS_PATCHER.start()
 
 

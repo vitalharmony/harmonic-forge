@@ -19,6 +19,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "telemetry"))
 import emit
 import gh_issue
+import test_gh_call_guard
 
 FORGE = "vitalharmony/harmonic-forge"
 URL = f"https://github.com/{FORGE}/issues/77"
@@ -30,6 +31,7 @@ _BOARD_FIELDS_PATCHER = patch("gh_issue.filing_board_field_errors", return_value
 
 
 def setUpModule():
+    test_gh_call_guard.setUpModule()
     _BOARD_FIELDS_PATCHER.start()
 
 

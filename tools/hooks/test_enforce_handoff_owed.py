@@ -28,6 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gh"))
 
 import enforce_handoff_owed as hook
 import handoff_owed
+from test_gh_call_guard import setUpModule  # noqa: F401
 
 REPO = "vitalharmony/harmonic-forge"
 GH_ISSUE = Path(__file__).resolve().parent.parent / "gh" / "gh_issue.py"

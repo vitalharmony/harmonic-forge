@@ -12,6 +12,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import projects_token as pt
+from test_gh_call_guard import setUpModule  # noqa: F401
 
 
 class ProjectsEnvTests(unittest.TestCase):

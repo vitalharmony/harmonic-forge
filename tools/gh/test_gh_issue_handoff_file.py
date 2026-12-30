@@ -25,6 +25,7 @@ import _caller_path
 import gh_issue
 import l1_post
 import pitch_receipt
+from test_gh_call_guard import setUpModule  # noqa: F401
 
 FORGE = "vitalharmony/harmonic-forge"
 HRSE = "vitalharmony/hrse"
@@ -96,6 +97,7 @@ class Harness(unittest.TestCase):
             "refuse_overlay_only_board": {},
             "apply_project_identity": {},
             "fetch_milestones": {"return_value": dict(self.MILESTONES)},
+            "release_lines": {"return_value": "0.3: a fixture release"},
             "find_prior_owners": {"return_value": []},
             "find_open_followups": {"return_value": []},
             "resolve_board_for_repo": {"return_value": ("o", "1")},

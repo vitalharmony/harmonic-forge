@@ -16,6 +16,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import board_fields
+from test_gh_call_guard import setUpModule  # noqa: F401
 
 FIELDS = [
     {"id": "F_STATUS", "name": "Status", "options": [{"id": "s1", "name": "Todo"}]},

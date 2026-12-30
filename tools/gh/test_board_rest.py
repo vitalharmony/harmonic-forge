@@ -24,6 +24,7 @@ import board_rest
 import gh_issue
 import item_list_cache
 import l1_post
+from test_gh_call_guard import setUpModule  # noqa: F401
 
 VH, REPO, ISSUE = "vitalharmony", "vitalharmony/harmonic-forge", 7
 BOARD = f"users/{VH}/projectsV2/3"

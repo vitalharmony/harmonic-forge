@@ -13,6 +13,7 @@ import gh_issue
 import l1_post
 import release_milestone
 import watch_lane_posts
+from test_gh_call_guard import setUpModule  # noqa: F401
 
 ROWS = (
     (["0.3", "Later"], "0.3"),

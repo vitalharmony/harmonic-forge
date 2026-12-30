@@ -22,6 +22,7 @@ import board_fields
 import gh_issue
 import item_list_cache
 import repo_hygiene
+from test_gh_call_guard import setUpModule  # noqa: F401
 
 PROJECTS = "projtok-routing"
 LANE_TOKEN = "lanetok"

@@ -17,6 +17,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).parent))
 import gh_issue
+import test_gh_call_guard
 
 #: harmonic-forge#1032: every main()-level test predating the prior-owner
 #: search stubs it to "no candidates"; the tests for it use the original.
@@ -40,6 +41,7 @@ _PATCHERS = (patch("gh_issue.find_prior_owners", return_value=[]),
 
 
 def setUpModule():
+    test_gh_call_guard.setUpModule()
     for patcher in _PATCHERS:
         patcher.start()
 

@@ -25,6 +25,7 @@ import _etag_cache
 import gh_copy as C
 import gh_read as R
 import gh_read_graphql as G
+from test_gh_call_guard import setUpModule  # noqa: F401
 
 ME, REPO = "vitalharmony", "vitalharmony/harmonic-forge"
 T0 = "2026-12-01T00:00:00Z"
