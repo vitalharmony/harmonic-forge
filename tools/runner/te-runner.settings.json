@@ -96,6 +96,7 @@
       "Edit(./**/tools/routing/**)",
       "Edit(./**/tools/gh/_route_snapshot.py)",
       "Edit(./**/tools/gh/gh_issue.py)",
+      "Edit(./**/tools/gh/gh_issue_board.py)",
       "Edit(./**/tools/gh/gh_issue_common.py)",
       "Edit(./**/tools/gh/gh_issue_deferral.py)",
       "Edit(./**/tools/gh/gh_issue_exceptions.py)",

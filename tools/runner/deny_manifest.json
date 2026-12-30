@@ -178,6 +178,7 @@
         "./**/tools/routing/**",
         "./**/tools/gh/_route_snapshot.py",
         "./**/tools/gh/gh_issue.py",
+        "./**/tools/gh/gh_issue_board.py",
         "./**/tools/gh/gh_issue_common.py",
         "./**/tools/gh/gh_issue_deferral.py",
         "./**/tools/gh/gh_issue_exceptions.py",
