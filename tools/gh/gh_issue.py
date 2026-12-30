@@ -1940,6 +1940,8 @@ class _Filing:
     defects: _Defects
     handoff_mode: bool = False
     stdin_refused: bool = False
+    deferral_given: tuple[bool, ...] = ()
+    parked: bool = False
 
     def refuse(self, message: str) -> None:
         """Exit at the first problem in a real run; collect it and go on in a dry run."""
@@ -1999,18 +2001,9 @@ def _defer_mode(filing: _Filing) -> int:
     return _defer_existing(args)
 
 
-@_report_unfinished_dry_run
-def main(defects: _Defects) -> int:
-    filing = _read_args(build_parser(), defects)
-    args = filing.args
-    parser = filing.parser
-    defects = filing.defects
-    handoff_mode = filing.handoff_mode
-    stdin_refused = filing.stdin_refused
-    refuse = filing.refuse
-    # harmonic-forge#1382 C2: the deferral retry for an existing issue.
-    if args.defer_existing is not None:
-        return _defer_mode(filing)
+def _check_flags(filing: _Filing) -> None:
+    """Refuse what argv alone shows is wrong. Sets `deferral_given` and `parked`."""
+    args, refuse = filing.args, filing.refuse
     if not args.title:
         refuse("--title is required.")
     _caller_path.resolve_args(args, 'body_file', 'handoff_file')  # harmonic-forge#1117 AC2
@@ -2026,7 +2019,7 @@ def main(defects: _Defects) -> int:
     # anything, rather than filing and then discovering the escape hatch was
     # malformed. `argparse.error()` exits 2 and prints usage, which is the
     # same shape every other bad-flag combination here gets.
-    mark = len(defects)  # one refusal for the exception-reason group (harmonic-forge#1879)
+    mark = len(filing.defects)  # one refusal for the exception-reason group (harmonic-forge#1879)
     if args.handoff_exception and not (args.handoff_exception_reason or "").strip():
         refuse(
             "--handoff-exception requires --handoff-exception-reason. R-0039's "
@@ -2039,7 +2032,7 @@ def main(defects: _Defects) -> int:
             "rule. Pass one of: " + ", ".join(handoff_owed.EXCEPTIONS))
     # harmonic-forge#1680: the guard's home-repo half needs no network, so it
     # refuses here, before the issue is created.
-    if args.handoff_exception == handoff_owed.AWAITING_UI_GRANT and len(defects) == mark:
+    if args.handoff_exception == handoff_owed.AWAITING_UI_GRANT and len(filing.defects) == mark:
         import ui_grant
         if not ui_grant.imc_waiver.is_home_repo(args.repo):
             refuse(f"--handoff-exception awaiting-ui-grant: no UI line is owed in "
@@ -2060,8 +2053,8 @@ def main(defects: _Defects) -> int:
         refuse(f"--blocked-by {args.blocked_by!r} is not OWNER/REPO#N.")
     # harmonic-forge#1382: the deferral pair is all-or-nothing, and is one
     # discharge route: a filing claims a deferral or an exception, never both.
-    deferral_given = [bool((v or "").strip()) for v in
-                      (args.deferral_trigger, args.deferral_owner)]
+    deferral_given = filing.deferral_given = tuple(
+        bool((v or "").strip()) for v in (args.deferral_trigger, args.deferral_owner))
     if any(deferral_given) and not all(deferral_given):
         refuse("--deferral-trigger and --deferral-owner are required "
                      "together (R-0352: a deferral names its trigger and owner).")
@@ -2069,8 +2062,8 @@ def main(defects: _Defects) -> int:
         refuse("--deferral-trigger/--deferral-owner and "
                      "--handoff-exception are two discharge routes; pass one.")
     # harmonic-forge#1749: the parked-with-handoff route is a third, exclusive one.
-    parked = args.parked_with_handoff is not None
-    if parked:
+    filing.parked = args.parked_with_handoff is not None
+    if filing.parked:
         if (why := parked_reason_refusal(args.parked_with_handoff)) is not None:
             refuse(f"{why} (harmonic-forge#1749).")
         if any(deferral_given):
@@ -2079,6 +2072,23 @@ def main(defects: _Defects) -> int:
         if args.handoff_exception:
             refuse("--parked-with-handoff keeps the handoff owed; it cannot be "
                          "filed with --handoff-exception (harmonic-forge#1749).")
+
+
+@_report_unfinished_dry_run
+def main(defects: _Defects) -> int:
+    filing = _read_args(build_parser(), defects)
+    args = filing.args
+    parser = filing.parser
+    defects = filing.defects
+    handoff_mode = filing.handoff_mode
+    stdin_refused = filing.stdin_refused
+    refuse = filing.refuse
+    # harmonic-forge#1382 C2: the deferral retry for an existing issue.
+    if args.defer_existing is not None:
+        return _defer_mode(filing)
+    _check_flags(filing)
+    deferral_given = filing.deferral_given
+    parked = filing.parked
     # harmonic-forge#1751: the handoff is read and its placeholder checked before
     # anything else, and the real run needs this exact call's clean --dry-run.
     handoff_body = _read_handoff_file(refuse, args) if handoff_mode else None
