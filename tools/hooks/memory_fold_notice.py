@@ -45,13 +45,13 @@ def commit_line() -> str:
     """One sentence when systemd says the store commit's last run failed, else ""."""
     try:
         state = subprocess.run(["systemctl", "--user", "is-failed", COMMIT_UNIT],
-                               capture_output=True, text=True, timeout=5, check=False)
+                               capture_output=True, text=True, timeout=2, check=False)
     except (OSError, subprocess.SubprocessError):
         return ""
     if state.stdout.strip() != "failed":
         return ""
-    return ("The hourly commit of the memory store failed on its last run, so new memory files "
-            f"are not in its history. Read why: journalctl --user -u {COMMIT_UNIT} -n 20 --no-pager")
+    return ("The hourly commit of the memory store failed on its last run, so some or all changed "
+            f"memory files are not in its history. Read why: journalctl --user -u {COMMIT_UNIT} -n 20 --no-pager")
 
 
 def _suppress_path() -> Path:
