@@ -54,6 +54,9 @@ class PrecheckWiringTests(unittest.TestCase):
         "test ! -f tools/docs/check_doc_refs.py || python3 tools/docs/check_doc_refs.py",
         # harmonic-forge#2251: the size-analysis gate.
         "test ! -f tools/rules/check_file_size.py || python3 tools/rules/check_file_size.py",
+        # harmonic-forge#2283: import cycles and unexplained bypasses.
+        "test ! -f tools/rules/check_imports.py || python3 tools/rules/check_imports.py",
+        "test ! -f tools/rules/check_bypasses.py || python3 tools/rules/check_bypasses.py",
         # harmonic-forge#2286: the move-only commit gate.
         "test ! -f tools/refactor/move_only.py || python3 tools/refactor/move_only.py",
         # harmonic-forge#332: the linter.
