@@ -455,7 +455,8 @@ def check(repo: Path) -> tuple[int, str]:
         largest = sorted(now, key=lambda k: -now[k])[:3]
         return 1, (headline + f"\n  FAILED: this repo's own files are {own - CEILING_BYTES} bytes over the "
                    "ceiling. No [[increase]] entry covers that: move text out or path-scope it."
-                   "\n  largest: " + ", ".join(f"{key} {now[key]}" for key in largest) + outside_note)
+                   "\n  largest: " + ", ".join(
+                       f"{_toml_key(key)} {now[key]}" for key in largest if now[key]) + outside_note)
     if gated_net <= 0:
         note = ""
         if gated_net < 0:

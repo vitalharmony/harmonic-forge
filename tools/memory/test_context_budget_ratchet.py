@@ -668,7 +668,7 @@ class TestCeilingAndInRepoBytes(_Repo):
         code, report = m.check(self.repo)
         self.assertEqual(code, 1, report)
         self.assertIn("1 bytes over the ceiling", report)
-        self.assertIn("largest: CLAUDE.md 48001", report)
+        self.assertIn('largest: "CLAUDE.md" 48001', report)
 
     def test_under_the_ceiling_passes_with_a_matching_entry(self):
         self.base({"CLAUDE.md": 100}, [], self.ENTRY.format(47_899))
@@ -688,6 +688,21 @@ class TestCeilingAndInRepoBytes(_Repo):
         self.assertEqual(code, 0, report)
         self.assertIn("100 bytes in this repo, 61100 in total", report)
         self.assertNotIn("shrank", report)
+
+    def test_the_largest_list_names_only_files_the_repo_owns(self):
+        self.link("big.md")
+        self.base({"CLAUDE.md": 100, "big.md": 61_000}, ["big.md"])
+        self.set_surface(**{"CLAUDE.md": 48_001, "big.md": 61_000})
+        code, report = m.check(self.repo)
+        self.assertEqual(code, 1, report)
+        largest = [line.strip() for line in report.splitlines() if "largest:" in line]
+        self.assertEqual(largest, ['largest: "CLAUDE.md" 48001'])
+
+    def test_an_undecodable_name_over_the_ceiling_says_to_rename_the_file(self):
+        self.base({"CLAUDE.md": 100}, [])
+        self.set_surface(**{"bad\udcffname.md": 48_001})
+        with self.assertRaisesRegex(m.RatchetError, "rename the file"):
+            m.check(self.repo)
 
     def test_growth_with_no_entry_fails(self):
         self.base({"CLAUDE.md": 100}, [])

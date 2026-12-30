@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -250,6 +251,15 @@ class ReportingTests(SurfaceTestBase):
         self.assertIn("ceiling 48000 for the repo's own files", text)
         self.assertNotIn("OVER", text)
         self.assertEqual(total, 70_000)
+
+    def test_neither_output_changes_its_words_with_size(self) -> None:
+        """A verdict in any wording would appear at one size and not the other."""
+        for render in (lambda: cb.report(self.repo)[0], lambda: cb.summary_line(self.repo)):
+            texts = []
+            for size in (10_000, 70_000):
+                self.write("CLAUDE.md", "x" * size)
+                texts.append(re.sub(r" *\d+", " N", render()))
+            self.assertEqual(texts[0], texts[1])
 
 
 if __name__ == "__main__":
