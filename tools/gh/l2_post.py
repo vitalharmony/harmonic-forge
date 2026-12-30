@@ -35,6 +35,7 @@ from receipt_runner import clear_lock, is_locked, lock_path, strip_ansi, write_r
 import candidate_store
 import gh_copy  # (harmonic-forge#2167: never raises)
 import orphan_report  # (hrse#2218: report-only, never changes a post)
+import post_result  # (harmonic-forge#2183: the JSON line per outcome)
 import _caller_path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "hooks"))
 import tasklist_owed  # (harmonic-forge#1126: never raises)
@@ -416,6 +417,7 @@ def _record_attrib(repo: str, issue: int, kind: str, lane: str, comment_url=None
 
 
 def post(repo: str, issue: int, body: str) -> dict:
+    post_result.sending(body)
     result = _gh_api("--method", "POST", f"repos/{repo}/issues/{issue}/comments",
                       "-f", f"body={body}")
     gh_copy.posted(repo, issue, result.stdout)  # after a failure too: it may have landed
@@ -572,6 +574,7 @@ def main() -> int:
         return 0
 
     # args.action == "post"
+    post_result.bind("l2-post", args.repo, args.issue, args.kind)
     if lock_blocks(args.kind, args.issue):
         # harmonic-forge#580 preclose finding: this string used to
         # hand-enumerate LOCK_EXEMPT_KINDS ("post --kind blocked or --kind
@@ -644,9 +647,9 @@ def main() -> int:
         record = not _labeled_tooling_exception(args.repo, args.issue)
     if record:
         tasklist_owed.record_post(args.repo, args.issue, args.kind)
-    print(json.dumps(result))
+    post_result.posted((result or {}).get("comment_id"), (result or {}).get("url"))
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(post_result.run("l2-post", main) if sys.argv[1:2] == ["post"] else main())

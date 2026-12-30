@@ -74,6 +74,7 @@ Tests excluded.
 | [`post_comment.py`](../../tools/gh/post_comment.py) | Post a GitHub issue comment via REST, then self-check by refetching. |
 | [`post_lane1_issue.py`](../../tools/gh/post_lane1_issue.py) | Validate and set a Lane 1 issue body -- a new stub's, or an amendment to an existing one. |
 | [`post_lane_discussion.py`](../../tools/gh/post_lane_discussion.py) | Post an attested lane comment through the same safe transport boundary, tagging the posting session's LANE (harmonic-forge#193). |
+| [`post_result.py`](../../tools/gh/post_result.py) | The one JSON line each posting tool prints per outcome (harmonic-forge#2183). |
 | [`preclose_check.py`](../../tools/gh/preclose_check.py) | Plan an adversarial pre-close check for Tooling Exception work (hrse#1208). |
 | [`preclose_enrollment.py`](../../tools/gh/preclose_enrollment.py) | Preclose panel-arm enrollment (harmonic-forge#890, reforged). |
 | [`preclose_pass_report.py`](../../tools/gh/preclose_pass_report.py) | Preclose passes per Tooling Exception issue (harmonic-forge#838 AC6). |

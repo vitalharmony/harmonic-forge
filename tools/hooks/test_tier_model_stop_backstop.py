@@ -1556,6 +1556,27 @@ class Issue1690NamedPoster(unittest.TestCase):
                 self.assertTrue(b._runs_named_poster(command))
                 self.assertEqual(b._receipt_urls(command, self.LINE), [(FORGE, 999)])
 
+    def test_the_json_result_line_changes_no_receipt(self):
+        """harmonic-forge#2183: the posting tools print one JSON line after the sentence,
+        and `l2_post.py` prints only that line."""
+        def line(tool):
+            return json.dumps({"result": "posted", "tool": tool, "repo": FORGE, "issue": 999,
+                               "kind": "plan", "comment_id": 5, "url": receipt(FORGE, 999, comment=5),
+                               "body_sha256": "0" * 64, "exit": 0, "reason": None})
+        for command, sentences in (
+                ("python3 tools/gh/l1_post.py --issue 999", [self.LINE]),
+                ("python3 tools/gh/l1_post.py --issue 999 --kind ae-and-sweep",
+                 [self.FIXTURE, self.FIXTURE.replace("AE posted", "sweep posted")]),
+                ("python3 tools/gh/post_lane_discussion.py --issue 999",
+                 [self.LINE.replace("[l1-post]", "[post-comment]")])):
+            with self.subTest(command=command):
+                before = b._receipt_urls(command, "\n".join(sentences))
+                after = b._receipt_urls(command, "\n".join(f"{s}\n{line('x')}" for s in sentences))
+                self.assertEqual(before, [(FORGE, 999)])
+                self.assertEqual(after, before)
+        self.assertEqual(b._receipt_urls("python3 tools/gh/l2_post.py post --issue 999", line("l2-post")),
+                         [(FORGE, 999)])
+
     def test_ac2_a_test_run_with_no_poster_in_command_position_stays_silent(self):
         for command in (
                 "python3 -m unittest tools.gh.test_l1_post_ae_and_sweep",

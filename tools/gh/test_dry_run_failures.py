@@ -185,10 +185,15 @@ class Clearing(Base):
         self.assertEqual(len(drf.pending(SID)), 1)
         import l1_post
         out = io.StringIO()
+        l1_post.post_result.bind("l1-post", REPO, 7, "ae")
         with mock.patch.object(l1_post._preflight, "record"), redirect_stdout(out):
             l1_post._dry_run_clean("ae", REPO, 7, "c" * 40)
         self.assertEqual(drf.pending(SID), [])
-        self.assertEqual(out.getvalue(), f"[l1-post] dry run clean: ae {REPO}#7 @ {'c' * 12}\n")
+        sentence, result = out.getvalue().splitlines()  # harmonic-forge#2183: then the JSON line
+        self.assertEqual(sentence, f"[l1-post] dry run clean: ae {REPO}#7 @ {'c' * 12}")
+        self.assertEqual(json.loads(result), {
+            "result": "dry-run-clean", "tool": "l1-post", "repo": REPO, "issue": 7, "kind": "ae",
+            "comment_id": None, "url": None, "body_sha256": None, "exit": 0, "reason": None})
 
 
 class ShaWriteback(Base):

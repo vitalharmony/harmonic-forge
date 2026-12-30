@@ -47,6 +47,9 @@ the command that installs it.
 5. **Post a result.** The lane posts it on the issue with forge's own command, and you read
    it there. See
    [GitHub comment formatting](../3-lane-protocol.md#github-comment-formatting--every-lane-every-post).
+   A program reads the line that starts with `{"result":`; the top of
+   [`post_result.py`](../tools/gh/post_result.py) lists its keys. `unconfirmed` means: look at
+   the issue before posting again. So does no line at all, which means that the tool was stopped.
 
 ## What is enforced, and what is advice
 
