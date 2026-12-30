@@ -2251,6 +2251,51 @@ def _check_milestone(filing: _Filing) -> None:
                "(harmonic-forge#1749). Use the deferral pair.")
 
 
+def _check_board_pair_and_body(filing: _Filing) -> None:
+    """Refuse half a board override, and a body whose label is missing."""
+    args, refuse = filing.args, filing.refuse
+    # harmonic-forge#329: a half-override is a mistake, not a partial
+    # instruction -- and unlike an unmapped repo (below, deliberately still
+    # post-create_issue() per #263 AC2: a filed issue with a missing field
+    # beats a lost issue), a half-override is knowable from argv alone,
+    # before any GitHub call. parser.error() calls sys.exit(), so checking
+    # it only AFTER create_issue() left a live, un-boarded issue behind a
+    # confusing error instead of a clean refusal -- fixed by moving just
+    # this check early, not the whole resolution block.
+    if bool(args.project_owner) != bool(args.project_number):
+        refuse(
+            "--project-owner and --project-number must be given together; "
+            "pass both to override the repo->board map, or neither to use it."
+        )
+
+    # harmonic-forge#379: warn, never block -- a cleanup issue legitimately
+    # names the thing it's cleaning up (e.g. harmonic-forge#319, "Devin
+    # scrub, remaining corpus"), so this must never stop the filing.
+    for name, note in find_retired_citations(filing.body):
+        print(
+            f"[GH] WARNING: body backtick-cites `{name}`, which is retired "
+            f"-- {note}. Filing anyway; fix the citation if this wasn't "
+            f"deliberate.",
+            file=sys.stderr,
+        )
+
+    # harmonic-forge#778 AC1. #769, #772 and #774 each said Tooling Exception
+    # in the body and never carried the arming label, so
+    # block_missing_preclose_inspection.py's opt-in gate never armed and
+    # #774 merged with no pre-close pass at all. Checked BEFORE
+    # create_issue() -- like every other parser.error() above -- so a
+    # missing label fails the run without having filed anything, rather than
+    # leaving a live, unarmed issue behind a confusing later refusal.
+    if (not filing.body_refused and _TOOLING_EXCEPTION_BODY_RE.search(filing.body)
+            and "tooling-exception" not in filing.labels):
+        refuse(
+            "the body declares Tooling Exception but --labels lacks "
+            "tooling-exception (harmonic-forge#778) -- add "
+            "--labels tooling-exception (plus whatever else you already "
+            "passed); that label is what arms the pre-close merge gate."
+        )
+
+
 @_report_unfinished_dry_run
 def main(defects: _Defects) -> int:
     filing = _read_args(build_parser(), defects)
@@ -2268,7 +2313,6 @@ def main(defects: _Defects) -> int:
     handoff_body = filing.handoff_body
     _read_body(filing)
     body = filing.body
-    body_refused = filing.body_refused
     tier = args.tier
 
     # harmonic-forge#283: requiredness is derived from live state — does this
@@ -2290,47 +2334,7 @@ def main(defects: _Defects) -> int:
     milestone_number = filing.milestone_number
     parking = filing.parking
     milestone_refused = filing.milestone_refused
-    # harmonic-forge#329: a half-override is a mistake, not a partial
-    # instruction -- and unlike an unmapped repo (below, deliberately still
-    # post-create_issue() per #263 AC2: a filed issue with a missing field
-    # beats a lost issue), a half-override is knowable from argv alone,
-    # before any GitHub call. parser.error() calls sys.exit(), so checking
-    # it only AFTER create_issue() left a live, un-boarded issue behind a
-    # confusing error instead of a clean refusal -- fixed by moving just
-    # this check early, not the whole resolution block.
-    if bool(args.project_owner) != bool(args.project_number):
-        refuse(
-            "--project-owner and --project-number must be given together; "
-            "pass both to override the repo->board map, or neither to use it."
-        )
-
-    # harmonic-forge#379: warn, never block -- a cleanup issue legitimately
-    # names the thing it's cleaning up (e.g. harmonic-forge#319, "Devin
-    # scrub, remaining corpus"), so this must never stop the filing.
-    for name, note in find_retired_citations(body):
-        print(
-            f"[GH] WARNING: body backtick-cites `{name}`, which is retired "
-            f"-- {note}. Filing anyway; fix the citation if this wasn't "
-            f"deliberate.",
-            file=sys.stderr,
-        )
-
-    # harmonic-forge#778 AC1. #769, #772 and #774 each said Tooling Exception
-    # in the body and never carried the arming label, so
-    # block_missing_preclose_inspection.py's opt-in gate never armed and
-    # #774 merged with no pre-close pass at all. Checked BEFORE
-    # create_issue() -- like every other parser.error() above -- so a
-    # missing label fails the run without having filed anything, rather than
-    # leaving a live, unarmed issue behind a confusing later refusal.
-    if (not body_refused and _TOOLING_EXCEPTION_BODY_RE.search(body)
-            and "tooling-exception" not in labels):
-        refuse(
-            "the body declares Tooling Exception but --labels lacks "
-            "tooling-exception (harmonic-forge#778) -- add "
-            "--labels tooling-exception (plus whatever else you already "
-            "passed); that label is what arms the pre-close merge gate."
-        )
-
+    _check_board_pair_and_body(filing)
     # harmonic-forge#1748: the handoff that must follow this filing (R-0039) is
     # refused without board Tier/Theme/Venture wherever the board defines them,
     # so a missing or invalid one refuses here, before the issue exists. The

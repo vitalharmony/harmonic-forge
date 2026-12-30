@@ -203,7 +203,7 @@ mise_tasks = [{task = "gh-new-issue", prefix = []}]
   match = ["--dry-run"]
   class = "local-write"
   note = "any filing: every pre-create check, one line per defect, files nothing (harmonic-forge#1879); with --handoff-file a clean run writes its preflight receipt (rule step 3) and its origin/main fetch is a cache (step 2) (harmonic-forge#1751)"
-  cite = ["tools/gh/gh_issue.py:2425"]
+  cite = ["tools/gh/gh_issue.py:2429"]
   [[tool.mode]]
   name = "handoff-file"
   match = ["--handoff-file"]
@@ -218,7 +218,7 @@ mise_tasks = [{task = "gh-new-issue", prefix = []}]
   receipt_writer = true
   backstop = "tools/gh/gh_issue.py"
   prefix = true
-  cite = ["tools/gh/gh_issue.py:2098", "tools/gh/gh_issue.py:2430"]
+  cite = ["tools/gh/gh_issue.py:2098", "tools/gh/gh_issue.py:2434"]
   validates = [
     {class = "receipt", cite = "tools/gh/gh_issue.py:2098"},
   ]
