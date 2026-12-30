@@ -97,6 +97,7 @@
       "Edit(./**/tools/gh/_route_snapshot.py)",
       "Edit(./**/tools/gh/gh_issue.py)",
       "Edit(./**/tools/gh/gh_issue_common.py)",
+      "Edit(./**/tools/gh/gh_issue_text_rules.py)",
       "Edit(./**/tools/telemetry/emit.py)",
       "Edit(./tools/runner/**)",
       "Edit(./**/conftest.py)",

@@ -179,6 +179,7 @@
         "./**/tools/gh/_route_snapshot.py",
         "./**/tools/gh/gh_issue.py",
         "./**/tools/gh/gh_issue_common.py",
+        "./**/tools/gh/gh_issue_text_rules.py",
         "./**/tools/telemetry/emit.py"
       ],
       "regexes": []
