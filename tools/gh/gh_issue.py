@@ -2381,13 +2381,38 @@ def _check_prior_owners(filing: _Filing) -> None:
         print(f"[GH] R-0397 override: {args.no_prior_owner.strip()}", file=sys.stderr)
 
 
+def _check_handoff(filing: _Filing) -> int | None:
+    """The last check, and the end of a dry run: its exit code, or None to go on and file."""
+    args = filing.args
+    # harmonic-forge#1751 AC1/AC6: every handoff check, before the issue exists.
+    if filing.handoff_mode and filing.handoff_body is not None:
+        skip = set()
+        if filing.milestone_refused:
+            skip |= {"validate_milestone_set", "validate_milestone_current"}
+        if args.plan_first is None:
+            skip.add("validate_plan_first_declared")
+        if not filing.gate_board:
+            skip.add("validate_board_fields_set")
+        _handoff_pre_issue(filing.refuse, args, filing.handoff_body, filing.labels,
+                           filing.gate_board, filing.milestones, skip)
+    if args.dry_run:
+        if filing.defects:
+            _print_defects(filing.defects)
+            return 2
+        then = "to file and hand off" if filing.handoff_mode else "to file"
+        print(f"[GH] dry run clean: every pre-create check passed for {args.repo}; nothing "
+              f"was filed. Run the same command without --dry-run {then}.")
+        if filing.handoff_mode:
+            _preflight.record(TOOL_PATH, gate_argv(), extra=args.repo)
+        return 0
+    return None
+
+
 @_report_unfinished_dry_run
 def main(defects: _Defects) -> int:
     filing = _read_args(build_parser(), defects)
     args = filing.args
-    defects = filing.defects
     handoff_mode = filing.handoff_mode
-    refuse = filing.refuse
     # harmonic-forge#1382 C2: the deferral retry for an existing issue.
     if args.defer_existing is not None:
         return _defer_mode(filing)
@@ -2413,35 +2438,14 @@ def main(defects: _Defects) -> int:
     apply_project_identity(args.repo)
     filing.milestones = fetch_milestones(args.repo)
     _check_milestone(filing)
-    milestones = filing.milestones
     labels = filing.labels
     milestone_number = filing.milestone_number
     parking = filing.parking
-    milestone_refused = filing.milestone_refused
     _check_board_pair_and_body(filing)
     _check_board_fields(filing)
-    gate_board = filing.gate_board
     _check_prior_owners(filing)
-    # harmonic-forge#1751 AC1/AC6: every handoff check, before the issue exists.
-    if handoff_mode and handoff_body is not None:
-        skip = set()
-        if milestone_refused:
-            skip |= {"validate_milestone_set", "validate_milestone_current"}
-        if args.plan_first is None:
-            skip.add("validate_plan_first_declared")
-        if not gate_board:
-            skip.add("validate_board_fields_set")
-        _handoff_pre_issue(refuse, args, handoff_body, labels, gate_board, milestones, skip)
-    if args.dry_run:
-        if defects:
-            _print_defects(defects)
-            return 2
-        then = "to file and hand off" if handoff_mode else "to file"
-        print(f"[GH] dry run clean: every pre-create check passed for {args.repo}; nothing "
-              f"was filed. Run the same command without --dry-run {then}.")
-        if handoff_mode:
-            _preflight.record(TOOL_PATH, gate_argv(), extra=args.repo)
-        return 0
+    if (code := _check_handoff(filing)) is not None:
+        return code
 
     print(f"[GH] Creating issue in {args.repo}")
 
