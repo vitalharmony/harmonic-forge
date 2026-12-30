@@ -50,7 +50,9 @@ _DEFAULT_REGISTRY = _HERE / "registry.toml"
 _HOME = Path.home()
 
 sys.path.insert(0, str(_HERE))
+sys.path.append(str(_PLATFORM_ROOT / "tools" / "hooks"))  # last, so a module here wins
 import registry_sources
+import shell_parse
 
 #: Every static location that wires a hook, checked live. Missing paths are
 #: reported as absent rather than skipped silently — an absent checkout
@@ -71,6 +73,45 @@ _WIRING_LOCATIONS = {
 _SCRIPT_RE = re.compile(r"([\w./-]+\.py)")
 #: A frontmatter `command:` field, the only frontmatter text that wires a hook (harmonic-forge#1594).
 _COMMAND_FIELD_RE = re.compile(r"^\s*(?:-\s*)?command:(.*)$", re.MULTILINE)
+_ASSIGNMENT_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=(.*)", re.DOTALL)
+_VARIABLE_RE = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))")
+_INTERPRETERS = frozenset({"python3", "python", "bash", "sh"})
+
+
+def _scripts_run(command: str) -> set[str]:
+    """Basenames of the `.py` scripts a hook command runs, not every one its
+    text mentions (harmonic-forge#1603). A command `shell_parse` cannot read
+    counts every name in it, so a wired hook never looks unwired.
+
+    A script is missed when an interpreter option takes a separate value
+    (`python3 -W ignore x.py`); when a `bash -c` string holds more than one
+    command or its own assignment; when the variable is set with `export`; when
+    the runner is not in `_INTERPRETERS` (`python3.12`, `uv run`, `zsh`); or when
+    the hook uses `args`. No live command had any of these forms on 2026-12-30."""
+    try:
+        segments = shell_parse.command_segments(command)
+    except ValueError:
+        return {Path(match).name for match in _SCRIPT_RE.findall(command)}
+    found: set[str] = set()
+    values: dict[str, str] = {}
+    for segment in segments:
+        for word in segment:
+            assignment = _ASSIGNMENT_RE.fullmatch(word)
+            if not assignment:
+                break
+            values[assignment[1]] = assignment[2]
+        program = shell_parse.strip_invocation_prefix(segment)
+        if not program:
+            continue
+        candidate = program[0]
+        if Path(candidate).name in _INTERPRETERS:
+            candidate = next((word for word in program[1:] if not word.startswith("-")), "")
+        variable = _VARIABLE_RE.fullmatch(candidate)
+        if variable:
+            candidate = values.get(variable[1] or variable[2], "")
+        if candidate.endswith(".py"):
+            found.add(Path(candidate).name)
+    return found
 
 
 def _scripts_in_settings(path: Path) -> dict[str, set[str]]:
@@ -85,8 +126,8 @@ def _scripts_in_settings(path: Path) -> dict[str, set[str]]:
     for event, entries in (data.get("hooks") or {}).items():
         for entry in entries or []:
             for hook in entry.get("hooks", []) or []:
-                for match in _SCRIPT_RE.findall(hook.get("command", "")):
-                    found[Path(match).name].add(event)
+                for script in _scripts_run(hook.get("command", "")):
+                    found[script].add(event)
     return found
 
 
