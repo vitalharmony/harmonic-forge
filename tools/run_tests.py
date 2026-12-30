@@ -22,6 +22,13 @@ module name.
 Single source of truth for both `mise run test` and CI: they invoke this
 script rather than each spelling out discovery, so the two cannot drift.
 
+Started as a command, it runs one process per test file, several at a time
+(`parallel_tests.py`, harmonic-forge#2260). `--one-by-one` runs the suite in
+this process, as a call to `main()` does.
+
+Size analysis: this file keeps the setup every run shares; the parallel run,
+the signal handling and the untracked-file check are already separate modules.
+
 Temp-file containment (harmonic-forge#1114): `/tmp` is a tmpfs with a fixed
 inode cap, and bare `tempfile.mkdtemp()` calls across the suite (and in the
 subprocesses tests spawn) leaked 20-35k directories a day into it until the
@@ -51,6 +58,7 @@ exits `128 + signum`.
 
 from __future__ import annotations
 
+import argparse
 import contextlib
 import fcntl
 import os
@@ -62,6 +70,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import parallel_tests  # harmonic-forge#2260: one process per test file
 import run_signals  # harmonic-forge#1654: SIGTERM/SIGHUP remove the per-run root
 import untracked_snapshot  # harmonic-forge#1518: the untracked-file check, kept out of this over-cap file
 
@@ -195,10 +204,9 @@ def redirected_belt_candidates_dir(tmp_dir: Path):
     `_belt_candidates_real_dir_untouched`). The root `conftest.py`
     (harmonic-forge#1906) carries only the `HARMONIC_FORGE_TESTING=1` export
     for a bare `python3 -m pytest` run, no fixture. `main()` below is this repo's
-    actual single choke point instead -- `build_suite()` already collects
-    every `test_*.py` under every `TEST_DIRS` entry into one
-    `unittest.TestSuite` that runs exactly once here (`mise run check` and
-    CI both call only this script, never a test file directly) -- so
+    actual single choke point instead -- `mise run check` and CI both call only
+    this script, never a test file directly, and each process it runs tests in
+    (one with `--one-by-one`, one per test file otherwise) comes through here -- so
     patching the one shared `candidate_store` module object for the
     duration of that one run covers every current and future test in the
     suite, whether or not the test itself imports `candidate_store`.
@@ -322,14 +330,25 @@ def build_suite() -> unittest.TestSuite:
     return suite
 
 
-def main() -> int:
+def build_module(module: str) -> unittest.TestSuite:
+    """One module of the suite, with the imports it finds in a full run (harmonic-forge#2260)."""
+    folders = [ROOT / name for name in TEST_DIRS if (ROOT / name).is_dir()]
+    own = [f for f in folders if (f / (module.replace(".", "/") + ".py")).is_file()]
+    for folder in (*folders, *own):
+        sys.path.insert(0, str(folder))
+    return unittest.TestLoader().loadTestsFromName(module)
+
+
+def main(jobs: int = 0, only: str = "", count_file: str = "") -> int:
+    """The one-by-one run. `jobs` runs one process per test file, that many at a time;
+    `only` runs one module and writes how many tests it ran to `count_file`."""
     # harmonic-forge#1114: first statement, so the redirect precedes every
     # test-module import in build_suite() (module-level gettempdir() calls).
     with contained_tempdir() as root:
-        return _run(root)
+        return _run(root, jobs, only, count_file)
 
 
-def _run(root: Path) -> int:
+def _run(root: Path, jobs: int = 0, only: str = "", count_file: str = "") -> int:
     # harmonic-forge#826: hooks under test now archive what they prune. A test
     # run must never write into the operator's real telemetry archive, so the
     # whole run gets a throwaway root unless a test sets its own.
@@ -363,6 +382,10 @@ def _run(root: Path) -> int:
     # `mise run check` must judge the suite as CI does (no LANE), or tests that
     # point GH_CONFIG_DIR at a temp slot hit the lane-token rule.
     os.environ.pop("LANE", None)
+    if only:
+        result = _run_suite(build_module(only))
+        Path(count_file).write_text(str(result.testsRun), encoding="utf-8")
+        return 0 if result.wasSuccessful() else 1
     files = _test_files()
     if not files:
         print("[test] no test files found — refusing to report success", file=sys.stderr)
@@ -386,16 +409,39 @@ def _run(root: Path) -> int:
 
     # harmonic-forge#1518: the checkout must come out of the run as it went in.
     untracked_before = untracked_snapshot.snapshot(ROOT.parent)
+    if jobs:
+        code, ran = parallel_tests.run(Path(__file__).resolve(), suite, root, jobs)
+    else:
+        result = _run_suite(suite)
+        code, ran = 0 if result.wasSuccessful() else 1, result.testsRun
+    code = untracked_snapshot.verdict(untracked_before, ROOT.parent, code)
+    if code == 0:
+        print(f"[test] OK — {ran} tests across {len(files)} files")
+    return code
+
+
+def _run_suite(suite: unittest.TestSuite) -> unittest.TestResult:
     with tempfile.TemporaryDirectory() as tmp:
         with redirected_belt_candidates_dir(Path(tmp) / "belt-candidates"), \
                 hermetic_lane_token(), \
                 hermetic_identity_probe():
-            result = unittest.TextTestRunner(verbosity=1).run(suite)
-    code = untracked_snapshot.verdict(untracked_before, ROOT.parent, 0 if result.wasSuccessful() else 1)
-    if code == 0:
-        print(f"[test] OK — {result.testsRun} tests across {len(files)} files")
-    return code
+            return unittest.TextTestRunner(verbosity=1).run(suite)
+
+
+def command(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(description="Run every test in this repo, one process per test file.")
+    how = parser.add_mutually_exclusive_group()
+    how.add_argument("--one-by-one", action="store_true", help="one process, one test at a time")
+    how.add_argument("--only", metavar="MODULE", default="", help="one test module; the parallel run starts these")
+    parser.add_argument("--count-file", metavar="PATH", default="", help="with --only: where to write the test count")
+    args = parser.parse_args(argv)
+    if bool(args.only) != bool(args.count_file):
+        parser.error("--only and --count-file go together")
+    del sys.argv[1:]  # some tests read the arguments of the process they run in
+    if args.only:
+        return main(only=args.only, count_file=args.count_file)
+    return main(jobs=0 if args.one_by_one else parallel_tests.JOBS)
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(command(sys.argv[1:]))

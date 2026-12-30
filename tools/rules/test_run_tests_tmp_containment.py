@@ -407,6 +407,20 @@ class SignalHandlerRestoreTests(unittest.TestCase):
             self.assertTrue(_ours(signal.getsignal(signal.SIGTERM)))
         self.assertIs(signal.getsignal(signal.SIGHUP), signal.SIG_IGN)
 
+    def test_children_are_gone_before_the_root_is_removed(self) -> None:
+        """harmonic-forge#2260: a child still alive then writes the root back, or outlives the run."""
+        alive: list[bool] = []
+        with run_tests.contained_tempdir():
+            child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
+            self.addCleanup(child.wait)
+            self.addCleanup(child.kill)
+            handler = signal.getsignal(signal.SIGTERM)
+            with mock.patch.object(run_signals.os, "_exit"), mock.patch.object(
+                    run_signals.shutil, "rmtree",
+                    lambda *_a, **_k: alive.append(Path(f"/proc/{child.pid}").exists())):
+                handler(signal.SIGTERM, None)
+        self.assertEqual(alive, [False])
+
     def test_previous_handler_restored(self) -> None:
         """harmonic-forge#1654: on exit, whatever was installed before is back."""
         def sentinel(signum, frame):  # pragma: no cover - never delivered

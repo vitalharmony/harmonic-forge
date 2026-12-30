@@ -280,8 +280,9 @@ class AC4RequireCiPlanStaysUnarmed(Scratch):
 
 
 class AC6ArmingNeverLeaksIntoTheSuite(unittest.TestCase):
-    """`tools/run_tests.py` runs every directory in one process, so an
-    in-process `main()` would arm every later test (pitch change 4). Every test
+    """A process runs every test of its file, and with `--one-by-one` every
+    directory (harmonic-forge#2260), so an in-process `main()` would arm every
+    later test there (pitch change 4). Every test
     function that calls either entrypoint's `main()` in-process restores
     `manifest_overlay._REFUSED` around it (`mock.patch.object(...,
     "_REFUSED", None)`)."""

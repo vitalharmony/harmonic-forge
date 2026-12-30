@@ -60,17 +60,25 @@ committed core among the completed.
 ## 0.6 — measure and slim
 
 Thesis: one telemetry spine, routing outcomes on record, a context ceiling that
-fails, the corpus review tooling, and the lane-status spike (F1476). Runs as
-three tracks: context, observability, corpus review (operator D129).
+fails, and the corpus review tooling. Runs as three tracks: context,
+observability, corpus review (operator D129). The lane-status spike (F1476)
+closed as not planned on 2026-12-29: lane status comes from GitHub comments
+(F1871).
+
+Committed core (10, approved 2026-12-29): F2260, F1778, F1779, F2286, F2045,
+F2052, F1788, F1789, F2203, F2204. The release can close when they are done.
 
 ## 0.7 — the corpus improves by evidence
 
 Thesis: the improvement loop, version 1; proposals only, nothing self-applied.
 Shippable core: the internal half plus the self-check deployed (operator D122).
 
+Depends on the telemetry redesign, which must be charted before 0.7 starts: the
+improvement loop needs F1855.
+
 ## 0.8 — lanes at scale
 
-Thesis: one lane-status store if the spike passes, admission that covers every
+Thesis: lane status derived from GitHub comments, admission that covers every
 heavy job, a GitHub budget that holds, the unattended TE runner.
 
 ## 0.9 — modules

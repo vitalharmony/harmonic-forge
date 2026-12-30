@@ -10,12 +10,14 @@ mem_avg10 = 10.0
 poll_seconds = 10
 note_seconds = 60
 
-[kinds.check]  # measured: 573 s, p90 4.5 cores, peak 6.1, summed RSS 4.9 GB
-cores = 5
+# measured, the higher of the two repos' checks. Cores: forge's with parallel tests
+# (harmonic-forge#2260), 457 s, p90 5.6 cores, peak 6.5, summed RSS 0.6 GB. Memory: hrse's, 4.9 GB.
+[kinds.check]
+cores = 6
 gb = 6
 
 [kinds.check-full]  # not measured; it runs all of check first, so never below check
-cores = 5
+cores = 6
 gb = 8
 
 [kinds.gate]
