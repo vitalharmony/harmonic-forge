@@ -1970,6 +1970,35 @@ def _read_args(parser: argparse.ArgumentParser, defects: _Defects) -> _Filing:
     return filing
 
 
+def _defer_mode(filing: _Filing) -> int:
+    """harmonic-forge#1382 C2: the deferral retry for an existing issue. The exit code."""
+    args, parser = filing.args, filing.parser
+    if args.parked_with_handoff is not None:
+        parser.error("--parked-with-handoff files a new issue; --defer-existing "
+                     "files nothing. Pass one (harmonic-forge#1749).")
+    # harmonic-forge#1680: awaiting-ui-grant is the one exception claimable
+    # after filing; it takes a reason and no deferral pair.
+    if args.handoff_exception == handoff_owed.AWAITING_UI_GRANT:
+        if not (args.handoff_exception_reason or "").strip():
+            parser.error("--handoff-exception awaiting-ui-grant requires "
+                         "--handoff-exception-reason.")
+        if (why := ui_change_refusal(args.handoff_exception_reason)) is not None:
+            parser.error(f"--handoff-exception awaiting-ui-grant: {why}.")
+        if args.deferral_trigger or args.deferral_owner:
+            parser.error("--handoff-exception awaiting-ui-grant takes no "
+                         "--deferral-trigger/--deferral-owner.")
+        if args.title:
+            parser.error("--defer-existing files nothing: drop --title.")
+        apply_project_identity(args.repo)
+        return _defer_existing_ui(args)
+    if not all((v or "").strip() for v in (args.deferral_trigger, args.deferral_owner)):
+        parser.error("--defer-existing requires --deferral-trigger and --deferral-owner.")
+    if args.title or args.handoff_exception:
+        parser.error("--defer-existing files nothing: drop --title and --handoff-exception.")
+    apply_project_identity(args.repo)
+    return _defer_existing(args)
+
+
 @_report_unfinished_dry_run
 def main(defects: _Defects) -> int:
     filing = _read_args(build_parser(), defects)
@@ -1981,30 +2010,7 @@ def main(defects: _Defects) -> int:
     refuse = filing.refuse
     # harmonic-forge#1382 C2: the deferral retry for an existing issue.
     if args.defer_existing is not None:
-        if args.parked_with_handoff is not None:
-            parser.error("--parked-with-handoff files a new issue; --defer-existing "
-                         "files nothing. Pass one (harmonic-forge#1749).")
-        # harmonic-forge#1680: awaiting-ui-grant is the one exception claimable
-        # after filing; it takes a reason and no deferral pair.
-        if args.handoff_exception == handoff_owed.AWAITING_UI_GRANT:
-            if not (args.handoff_exception_reason or "").strip():
-                parser.error("--handoff-exception awaiting-ui-grant requires "
-                             "--handoff-exception-reason.")
-            if (why := ui_change_refusal(args.handoff_exception_reason)) is not None:
-                parser.error(f"--handoff-exception awaiting-ui-grant: {why}.")
-            if args.deferral_trigger or args.deferral_owner:
-                parser.error("--handoff-exception awaiting-ui-grant takes no "
-                             "--deferral-trigger/--deferral-owner.")
-            if args.title:
-                parser.error("--defer-existing files nothing: drop --title.")
-            apply_project_identity(args.repo)
-            return _defer_existing_ui(args)
-        if not all((v or "").strip() for v in (args.deferral_trigger, args.deferral_owner)):
-            parser.error("--defer-existing requires --deferral-trigger and --deferral-owner.")
-        if args.title or args.handoff_exception:
-            parser.error("--defer-existing files nothing: drop --title and --handoff-exception.")
-        apply_project_identity(args.repo)
-        return _defer_existing(args)
+        return _defer_mode(filing)
     if not args.title:
         refuse("--title is required.")
     _caller_path.resolve_args(args, 'body_file', 'handoff_file')  # harmonic-forge#1117 AC2
