@@ -719,7 +719,238 @@ class LiveIssueAggregateFetchCap(unittest.TestCase):
         ):
             result = _run(prompt)
         expanded = result["hookSpecificOutput"]["additionalContext"]
-        self.assertLess(len(expanded), 80000)
+        self.assertLessEqual(len(expanded), m._TOTAL_CHAR_CAP)
+
+
+class MachineTextAndTotalCap(unittest.TestCase):
+    """harmonic-forge#1778: nothing is expanded on machine-written text, and the
+    whole output stays under the size at which Claude Code cuts it."""
+
+    def _context(self, prompt: str, body: str = "x" * 9000, comments: int = 12, lane: str = "1"):
+        """`(output, number of issue fetches)` for one prompt."""
+        issue = json.dumps({
+            "title": "t", "state": "OPEN", "updatedAt": "2026-01-01T00:00:00Z", "body": body,
+            "comments": [{"author": {"login": "u"}, "createdAt": f"2026-01-{i + 1:02d}T00:00:00Z",
+                          "body": f"c{i} " + "z" * 1400 + "\n<!-- l1-post v1; kind=discussion; posted-by=LANE1 -->"}
+                         for i in range(comments)]})
+        with mock.patch.dict(os.environ, {"LANE": lane}), mock.patch.object(
+                m.subprocess, "run", return_value=_fake_gh_result(stdout=issue)) as run:
+            result = _run(prompt)
+        # Only the issue reads: the first call in a process also runs one cached
+        # `git remote get-url origin` through the same `subprocess.run`.
+        fetches = sum(call.args[0][:3] == ["gh", "issue", "view"] for call in run.call_args_list)
+        return (result["hookSpecificOutput"]["additionalContext"] if result else ""), fetches
+
+    def test_a_task_notification_is_not_expanded_or_fetched(self):
+        text = "<task-notification>\n<summary>H26 is L3F</summary>\n</task-notification>"
+        self.assertEqual(self._context(text), ("", 0))
+
+    def test_a_failed_envelope_test_expands_as_before(self):
+        with mock.patch("batch_provenance.injected_envelope", side_effect=RuntimeError):
+            output, fetches = self._context("<task-notification>H26</task-notification>")
+        self.assertIn("### vitalharmony/hrse#26", output)
+        self.assertEqual(fetches, 1)
+
+    def test_an_envelope_naming_batch_still_prints_the_refusal(self):
+        output, fetches = self._context("BATCH F1\n<task-notification>H26</task-notification>")
+        self.assertIn("BATCH", output)
+        self.assertNotIn("Lane-shorthand expansion", output)
+        self.assertEqual(fetches, 0)
+
+    def test_four_large_issues_fit_and_each_trim_is_named(self):
+        output, fetches = self._context("H26 H27 H28 H29")
+        self.assertLessEqual(len(output), 9500)
+        self.assertEqual(fetches, 4)
+        blocks = output.split("\n### ")[1:]
+        self.assertEqual(len(blocks), 4)
+        for block in blocks:
+            self.assertGreater(block.count("x"), 1500)
+            self.assertIn("more characters]", block)
+        last = output.splitlines()[-1]
+        for number in (26, 27, 28, 29):
+            self.assertIn(f"### vitalharmony/hrse#{number} -- t [OPEN]", output)
+            self.assertIn(f"`gh api repos/vitalharmony/hrse/issues/{number}/comments --paginate`", last)
+            self.assertIn(f"`gh api repos/vitalharmony/hrse/issues/{number} --jq .body`", last)
+
+    def test_the_oldest_comments_go_first_and_the_body_stays_whole(self):
+        output, _ = self._context("H26", body="short body", comments=8)
+        self.assertLessEqual(len(output), 9500)
+        self.assertIn("short body", output)
+        self.assertIn("\nc7 ", output)
+        self.assertNotIn("\nc0 ", output)
+        self.assertNotIn("--jq .body", output.splitlines()[-1])
+
+    def test_lane3_is_pointed_at_the_filtered_fetch_only(self):
+        output, _ = self._context("H26 H27", lane="3")
+        self.assertLessEqual(len(output), 9500)
+        last = output.splitlines()[-1]
+        self.assertIn("`fetch_lane1_context.py --repo vitalharmony/hrse --issue 26`", last)
+        self.assertNotIn("gh api", last)
+
+    def test_many_unfetched_issues_collapse_to_one_line(self):
+        numbers = range(1300, 1384)
+        output, fetches = self._context(" ".join(f"H{n}" for n in numbers))
+        self.assertLessEqual(len(output), 9500)
+        self.assertEqual(fetches, 4)
+        line = next(li for li in output.splitlines() if li.startswith("Not fetched"))
+        self.assertEqual([n for n in numbers if f"vitalharmony/hrse#{n}" not in line], [1300, 1301, 1302, 1303])
+
+    def _assert_accounted(self, output: str, numbers, repo: str, fetched: int = 4):
+        """Every named issue is printed or counted, and the trim note is whole."""
+        self.assertLessEqual(len(output), 9500)
+        lines = output.splitlines()
+        self.assertTrue(lines[-1].startswith("Trimmed to fit this hook's size limit."), lines[-1][:80])
+        for number in list(numbers)[:fetched]:
+            self.assertIn(f"### {repo}#{number} -- t [OPEN]", lines)
+            self.assertIn(f"`gh api repos/{repo}/issues/{number} --jq .body`", lines[-1])
+        line = next(li for li in lines if li.startswith("Not fetched"))
+        listed = line.count(f"{repo}#")
+        missing = len(numbers) - fetched - listed
+        if missing:
+            self.assertIn(f"; {missing} more named issue(s) are not listed here", line)
+        else:
+            self.assertNotIn("not listed here", line)
+        return listed
+
+    def test_more_issues_than_fit_ends_with_an_exact_count(self):
+        numbers = range(1000, 1600)
+        output, _ = self._context(" ".join(f"H{n}" for n in numbers))
+        self.assertLess(self._assert_accounted(output, numbers, "vitalharmony/hrse"), 596)
+
+    def test_the_trim_note_stays_whole_on_both_sides_of_the_list_limit(self):
+        listed = {}
+        for total in (*range(100, 134, 2), 184):
+            numbers = range(1000, 1000 + total)
+            output, _ = self._context("L3F " + " ".join(f"F{n}" for n in numbers) + " word" * 1000)
+            listed[total] = self._assert_accounted(output, numbers, "vitalharmony/harmonic-forge")
+        self.assertEqual(listed[100], 96)
+        self.assertLess(listed[184], 180)
+
+    def test_every_part_survives_the_limit_together(self):
+        """Receipt, gloss, large issues, a failed fetch, unfetched issues, trim note."""
+        real, receipt = m.fetch_issue_context, "RECEIPT " + "r" * 300
+        with mock.patch.object(m, "authorize_batch", return_value=receipt), \
+             mock.patch.object(m, "fetch_issue_context",
+                               side_effect=lambda r, n: None if n == "27" else real(r, n)):
+            output, _ = self._context("L3F H26 H27 H28 H29 H30 H31")
+        self.assertLessEqual(len(output), 9500)
+        self.assertTrue(output.startswith(receipt + "\n\n" + m._EXPANSION_HEAD + "L3F ["), output[:500])
+        self.assertIn("### vitalharmony/hrse#27\n(live fetch failed", output)
+        for number in (26, 28, 29):
+            self.assertIn(f"### vitalharmony/hrse#{number} -- t [OPEN]", output)
+        self.assertIn("before acting: vitalharmony/hrse#30, vitalharmony/hrse#31\n", output)
+        last = output.splitlines()[-1]
+        self.assertTrue(last.startswith("Trimmed to fit this hook's size limit."))
+        self.assertTrue(last.endswith("`gh api repos/vitalharmony/hrse/issues/29 --jq .body`"))
+
+    def test_the_receipt_is_first_and_unchanged(self):
+        for blocks, skipped in (([], []), ([(("o/r", "1"), "### o/r#1 -- t\n" + "x" * 9000)], []),
+                                ([(("o/r", "1"), None)], [("o/r", str(n)) for n in range(900)])):
+            receipt = "R" * 4000
+            output = m._fit(receipt, "gloss " + "g" * 9000, blocks, skipped)
+            self.assertTrue(output.startswith(receipt + "\n\n" + m._EXPANSION_HEAD + "gloss "))
+            self.assertLessEqual(len(output), 9500)
+
+    def test_a_receipt_that_leaves_no_room_still_counts_the_issues(self):
+        output = m._fit("R" * 9300, "", [(("o/r", "1"), "### o/r#1 -- t\nbody")], [("o/r", "2")])
+        self.assertTrue(output.endswith("\n\n2 named issue(s) are not shown here: re-read them manually."))
+        self.assertLessEqual(len(output), 9500)
+
+    def test_space_small_issues_leave_goes_to_the_large_one(self):
+        sizes = {"26": ("b" * 3000, 8), "27": ("tiny", 0), "28": ("tiny", 0), "29": ("tiny", 0)}
+
+        def view(argv, **_):
+            body, count = sizes.get(argv[3], ("", 0))
+            return _fake_gh_result(stdout=json.dumps({
+                "title": "t", "state": "OPEN", "updatedAt": "u", "body": body,
+                "comments": [{"author": {"login": "u"}, "createdAt": "d", "body": f"c{i} " + "z" * 1400}
+                             for i in range(count)]}))
+        with mock.patch.dict(os.environ, {"LANE": "1"}), mock.patch.object(m.subprocess, "run", side_effect=view):
+            output = _run("H26 H27 H28 H29")["hookSpecificOutput"]["additionalContext"]
+        self.assertLessEqual(len(output), 9500)
+        self.assertIn("b" * 3000, output)
+        for kept in ("\nc7 ", "\nc6 "):
+            self.assertIn(kept, output)
+        self.assertEqual(output.splitlines()[-1].count("gh api"), 1)
+
+    def test_space_small_issues_leave_goes_to_the_prompt(self):
+        prompt = "L3F H26 " + "word " * 1650
+        output, _ = self._context(prompt, body="b" * 1000, comments=0)
+        self.assertLessEqual(len(output), 9500)
+        self.assertGreater(output.count("word"), 1400)
+        self.assertIn("b" * 1000, output)
+
+    def test_a_body_past_its_own_limit_is_named(self):
+        output, _ = self._context("H26")
+        self.assertIn("x" * 4000 + "\n...[truncated, 5000 more characters]", output)
+        self.assertIn("`gh api repos/vitalharmony/hrse/issues/26 --jq .body`", output.splitlines()[-1])
+
+    def test_a_body_cut_only_at_its_own_limit_is_named(self):
+        """H26 fits without a cut; only the 4,000-character body limit trimmed it."""
+        def view(argv, **_):
+            body, count = {"26": ("x" * 9000, 0)}.get(argv[3], ("short", 8))
+            return _fake_gh_result(stdout=json.dumps({
+                "title": "t", "state": "OPEN", "updatedAt": "u", "body": body,
+                "comments": [{"author": {"login": "u"}, "createdAt": "d", "body": f"c{i} " + "z" * 1400}
+                             for i in range(count)]}))
+        with mock.patch.dict(os.environ, {"LANE": "1"}), mock.patch.object(m.subprocess, "run", side_effect=view):
+            output = _run("H26 H27")["hookSpecificOutput"]["additionalContext"]
+        self.assertLessEqual(len(output), 9500)
+        self.assertIn("x" * 4000 + "\n...[truncated, 5000 more characters]", output)
+        self.assertEqual(output.splitlines()[-1], (
+            "Trimmed to fit this hook's size limit. Read the rest with -- "
+            "vitalharmony/hrse#26: `gh api repos/vitalharmony/hrse/issues/26/comments --paginate`"
+            " and `gh api repos/vitalharmony/hrse/issues/26 --jq .body`; "
+            "vitalharmony/hrse#27: `gh api repos/vitalharmony/hrse/issues/27/comments --paginate`"))
+
+    def test_every_receipt_length_near_the_limit_accounts_for_each_issue(self):
+        block = [(("o/r", "1"), "### o/r#1 -- t\nbody")]
+        for size in range(8900, 9390):
+            for skipped in ([], [("o/r", "2")]):
+                output = m._fit("R" * size, "", block, skipped)
+                self.assertLessEqual(len(output), 9500, size)
+                if f"{1 + len(skipped)} named issue(s) are not shown" not in output:
+                    self.assertIn("### o/r#1 -- t", output, size)
+                    self.assertEqual("o/r#2" in output, bool(skipped), size)
+
+    def test_a_long_prompt_beside_a_large_issue_keeps_half_the_space(self):
+        output, _ = self._context("L3F H26 " + "word " * 3000)
+        self.assertLessEqual(len(output), 9500)
+        self.assertGreater(output.count("word"), 850)
+
+    def test_a_subagent_report_is_not_expanded_and_keeps_its_receipt(self):
+        text = '<agent-message from="a1">\nH26 is L3F\n</agent-message>'
+        self.assertEqual(self._context(text), ("", 0))
+        output, fetches = self._context("BATCH F1\n" + text)
+        self.assertIn("BATCH", output)
+        self.assertNotIn(m._EXPANSION_HEAD, output)
+        self.assertEqual(fetches, 0)
+
+    def test_a_long_prompt_naming_no_issue_fits(self):
+        output, fetches = self._context("L3F " + "word " * 6000)
+        self.assertLessEqual(len(output), 9500)
+        self.assertIn("...[truncated, ", output)
+        self.assertEqual(fetches, 0)
+
+    def test_a_failed_fetch_keeps_its_notice_beside_large_issues(self):
+        real = m.fetch_issue_context
+        with mock.patch.object(m, "fetch_issue_context",
+                               side_effect=lambda r, n: None if n == "27" else real(r, n)):
+            output, _ = self._context("H26 H27 H28")
+        self.assertLessEqual(len(output), 9500)
+        self.assertIn("### vitalharmony/hrse#27\n(live fetch failed", output)
+
+    def test_an_output_under_the_cap_is_not_rebuilt(self):
+        with mock.patch.object(m, "_fit", side_effect=AssertionError("rebuilt")):
+            output, fetches = self._context("H26", body="b", comments=1)
+        # Recorded from the hook as it was before harmonic-forge#1778.
+        self.assertEqual(output, (
+            "Lane-shorthand expansion (harmonic-forge#383):\nH26 [vitalharmony/hrse#26]\n\n"
+            "Live issue re-read, mechanically enforced on every trigger (harmonic-forge#397, R-0212):\n\n"
+            "### vitalharmony/hrse#26 -- t [OPEN]\nUpdated: 2026-01-01T00:00:00Z | Comments: 1\n\n"
+            "Body:\nb\n\nComments:\n--- u @ 2026-01-01T00:00:00Z ---\nc0 " + "z" * 1400
+            + "\n<!-- l1-post v1; kind=discussion; posted-by=LANE1 -->"))
+        self.assertEqual(fetches, 1)
 
 
 class BatchAuthorizationTests(unittest.TestCase):
