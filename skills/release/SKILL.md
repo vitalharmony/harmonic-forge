@@ -148,14 +148,14 @@ typing the line again renews it.
    with this release's commit before {{step:Next milestone}} creates the milestone (a section
    with no milestone is report-only in the drift check). The documents this
    release may update are {{docs_prose}}.
-1. **Gate:** in the {{workplace}}, in the background with its output to a
-   file; it must pass. Edit nothing in the {{workspace}} while it runs.
-   {{variant:gate}}
-<!-- at: before-push -->
 1. **Commit:** `git add {{notes_dir}}/v{{version}}.0.md {{docs_args}}`,
    then write the message to a file and run `git commit -F <file>`, in the {{workplace}}.
    A multi-line `-m` is refused. If there is
-   nothing to commit because the work is already committed, go on to the push.
+   nothing to commit because the work is already committed, go on to the gate.
+1. **Gate:** in the {{workplace}}, in the background with its output to a
+   file; it must pass. It reads the commit, so it runs after {{step:Commit}}. If it fails, fix it, commit the fix as in {{step:Commit}}, and run it again on the new head. Edit nothing in the {{workspace}} while it runs.
+   {{variant:gate}}
+<!-- at: before-push -->
 1. **Push.** First prove that the notes cover all of `main`:
    `git fetch origin`, then
    `git merge-base --is-ancestor origin/main release/{{version}}.0` must exit 0. If it

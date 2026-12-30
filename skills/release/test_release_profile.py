@@ -16,7 +16,7 @@ import release_profile
 
 ROOT = Path(__file__).resolve().parents[2]
 SHARED = ["Clean and current", "Milestone empty", "Branch", "Notes source", "Draft", "README and ROADMAP",
-          "Gate", "Commit", "Push", "CI", "Merge", "Tag", "Next milestone", "Back to main"]
+          "Commit", "Gate", "Push", "CI", "Merge", "Tag", "Next milestone", "Back to main"]
 #: Unlike forge in every way a profile can be: a branch, two repos, no light gate, no steps.
 OTHER = {
     "repos": [{"repo": "acme/app"}, {"repo": "acme/infra"}],
@@ -220,7 +220,7 @@ class Joined(Case):
         self.assertNotIn("acme/infra", out)
 
     def test_an_added_step_lands_at_its_point(self):
-        for at, before, after in (("before-gate", "Notes source", "Draft"), ("before-push", "Gate", "Commit"),
+        for at, before, after in (("before-gate", "Notes source", "Draft"), ("before-push", "Gate", "Push"),
                                   ("before-tag", "Merge", "Tag"), ("after-tag", "Tag", "Next milestone"),
                                   ("after-milestone-close", "Next milestone", "Back to main"),
                                   ("at-end", "Back to main", None)):
@@ -252,7 +252,7 @@ class Joined(Case):
         self.assertEqual(code, 0, err)
         self.assertEqual(titles(out), [
             "Clean and current", "Milestone empty", "Branch", "Notes source", "Consumer changes",
-            "IDE retest", "Draft", "README and ROADMAP", "Gate", "Consumer check", "Commit", "Push", "CI", "Merge",
+            "IDE retest", "Draft", "README and ROADMAP", "Commit", "Gate", "Consumer check", "Push", "CI", "Merge",
             "Adopter test green", "Tag", "Verify installed", "Later is empty", "Next milestone", "Refinement pass", "Open the next release", "Back to main"])
 
     def test_the_schema_is_what_is_checked(self):
