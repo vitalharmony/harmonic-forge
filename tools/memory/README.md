@@ -110,7 +110,7 @@ Sessions only write files. `forge-memory-commit.timer` runs `commit_store.py` on
 commits every change in the store's own git repository, with a generated message. It leaves out a
 file whose text has the shape of a key (`secret_scan.py`'s fixed shapes), names it, and exits 1.
 It never pushes. `commit_store.py --dry-run` shows what it would do. A failed run shows in
-`systemctl --user --failed`.
+`systemctl --user --failed`, and Lane 1's session start says so.
 
 ### Check 4 and the two naming conventions
 

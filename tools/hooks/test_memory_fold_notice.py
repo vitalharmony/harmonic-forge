@@ -5,6 +5,8 @@ in a temp directory, so nothing reads the operator's store or cache.
 """
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import subprocess
@@ -41,7 +43,7 @@ class Decide(unittest.TestCase):
                    line: str = LINE, kinds: str = "fallback", deliver: bool = True) -> dict | None:
         env = {} if lane is None else {"LANE": lane}
         out, key = notice.decide(payload, env, now, line_fn=lambda _cwd: (line, kinds if line else ""),
-                                 suppress_path=self.suppress)
+                                 commit_fn=lambda: "", suppress_path=self.suppress)
         if out and key and deliver:
             notice.mark_sent(key, now, self.suppress)
         return out
@@ -97,6 +99,52 @@ class Decide(unittest.TestCase):
 
     def test_nothing_owed_is_silent(self) -> None:
         self.assertIsNone(self.run_decide({"prompt": "a"}, line=""))
+
+
+class FailedCommit(unittest.TestCase):
+    """harmonic-forge#1786: a session start says that the store's hourly commit failed."""
+
+    def decide(self, event: str, state: str, line: str = "", lane: str = "1") -> str:
+        done = subprocess.CompletedProcess([], 0, state + "\n", "")
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(notice.subprocess, "run", return_value=done) as run:
+            out, self.key = notice.decide({"hook_event_name": event, "prompt": "hi"}, {"LANE": lane}, 1000.0,
+                                          line_fn=lambda _cwd: (line, "k" if line else ""),
+                                          suppress_path=Path(tmp, "notice.json"))
+        if run.called:
+            self.assertEqual(run.call_args.args[0],
+                             ["systemctl", "--user", "is-failed", "forge-memory-commit.service"])
+        return out["hookSpecificOutput"]["additionalContext"] if out else ""
+
+    def test_a_session_start_says_the_last_run_failed(self) -> None:
+        self.assertIn("failed on its last run", self.decide("SessionStart", "failed"))
+        self.assertIsNone(self.key)
+
+    def test_it_joins_an_owed_fold(self) -> None:
+        text = self.decide("SessionStart", "failed", line="memory-fold owed: x")
+        self.assertTrue(text.startswith("memory-fold owed: x. "))
+        self.assertIn("failed on its last run", text)
+        self.assertIsNotNone(self.key)
+
+    def test_it_is_silent_otherwise(self) -> None:
+        for event, state, lane in (("SessionStart", "inactive", "1"), ("SessionStart", "active", "1"),
+                                   ("UserPromptSubmit", "failed", "1"), ("SessionStart", "failed", "2")):
+            with self.subTest(event=event, state=state, lane=lane):
+                self.assertEqual(self.decide(event, state, lane=lane), "")
+
+    def test_no_systemd_is_silent(self) -> None:
+        with mock.patch.object(notice.subprocess, "run", side_effect=FileNotFoundError):
+            self.assertEqual(notice.commit_line(), "")
+
+    def test_main_prints_it_with_no_fold_owed(self) -> None:
+        payload = json.dumps({"hook_event_name": "SessionStart", "cwd": "/"})
+        with mock.patch.dict(os.environ, {"LANE": "1"}), \
+                mock.patch.object(notice, "_learning_off", return_value=False), \
+                mock.patch.object(notice, "decide", return_value=(notice._output("SessionStart", "said"), None)), \
+                mock.patch.object(notice.sys, "stdin", io.StringIO(payload)), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(notice.main(), 0)
+        self.assertIn("said", out.getvalue())
 
 
 class MainEndToEnd(unittest.TestCase):
