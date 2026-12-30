@@ -15,8 +15,8 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import l1_post as L  # noqa: E402
-import post_lane_discussion as P  # noqa: E402
+import l1_post as L
+import post_lane_discussion as P
 
 SPEC = ("## Lane 3 Test Spec — H1\n\n"
         "**Cases:** 2 (write tier R).\n**Next:** submit for HITL approval.\n\n"
@@ -506,7 +506,7 @@ def setUpModule():
     _round_patcher.start()
     # harmonic-forge#1920: the tool-side receipt backstop; these tests exercise
     # what runs after it (test_post_lane_discussion_dry_run.py tests it).
-    import _preflight  # noqa: PLC0415
+    import _preflight
     backstop = mock.patch.object(_preflight, "require", return_value=None)
     backstop.start()
     unittest.addModuleCleanup(backstop.stop)
@@ -817,7 +817,7 @@ class PostMergeReadonlyClaimTests(unittest.TestCase):
         indented, digest-valid `kind=ae; sha=HEAD` decoy and carries a claim
         line; its own footer is `kind=ready-for-l3`, so it is no AE and makes
         no claim."""
-        import _prod_run  # noqa: PLC0415
+        import _prod_run
 
         def digest(text):
             return hashlib.sha256(_prod_run.covered_text(text, None).encode()).hexdigest()

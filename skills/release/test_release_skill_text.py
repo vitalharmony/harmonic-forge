@@ -29,8 +29,8 @@ ROOT = Path(__file__).resolve().parents[2]
 SKILL = ROOT / "skills" / "release" / "SKILL.md"
 MANIFEST = ROOT / ".claude" / "platform-skills.toml"
 sys.path.insert(0, str(SKILL.parent))
-import release_profile  # noqa: E402
-from test_release_profile import OTHER  # noqa: E402
+import release_profile
+from test_release_profile import OTHER
 
 with mock.patch.multiple(release_profile, VERSION=re.compile("0.y"), next_version=lambda _: "0.<y+1>"):
     TEXT = release_profile.join(ROOT, "0.y")

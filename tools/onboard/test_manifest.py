@@ -18,7 +18,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import manifest as mf  # noqa: E402
+import manifest as mf
 
 LIVE = HERE.parents[1] / "projects.toml"
 
@@ -245,7 +245,7 @@ class FailLoudlyTests(unittest.TestCase):
         self.assertIsNone(mf.load(manifest)[0].workspace)
 
     def test_workspaces_are_the_onboarded_rows_values_sorted_and_distinct(self) -> None:
-        from manifest_identity import workspaces  # noqa: PLC0415
+        from manifest_identity import workspaces
         expected = sorted({p.workspace for p in mf.load(LIVE) if p.onboarded})
         self.assertEqual(workspaces(LIVE), expected)
         self.assertTrue(all(expected))

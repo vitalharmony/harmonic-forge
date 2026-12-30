@@ -43,8 +43,8 @@ from pathlib import Path
 FORGE_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(FORGE_ROOT))
 sys.path.insert(0, str(FORGE_ROOT / "tools" / "onboard"))
-import manifest  # noqa: E402
-import sync_rules  # noqa: E402
+import manifest
+import sync_rules
 
 END_MARKER = "<!-- /generated -->"
 HOOK_SOURCES = ("tools/lane/lane_hooks.json", "tools/lane/lane_hooks.operator.json",

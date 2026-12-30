@@ -64,7 +64,7 @@ def _authorizers():
     """`expand_lane_shorthand`: the authorizers whose answer this hook follows."""
     if str(HERE) not in sys.path:
         sys.path.insert(0, str(HERE))
-    import expand_lane_shorthand  # noqa: PLC0415
+    import expand_lane_shorthand
 
     return expand_lane_shorthand
 
@@ -153,7 +153,7 @@ def main() -> None:
         session_id = payload.get("session_id")
         context = build_context(prompt, session_id if isinstance(session_id, str) else None,
                                 os.environ.get("LANE"))
-    except Exception:  # noqa: BLE001 -- never cost the operator a prompt
+    except Exception:  # never cost the operator a prompt
         return
     if context:
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",

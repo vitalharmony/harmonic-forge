@@ -26,12 +26,12 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import batch_auth  # noqa: E402
-import block_data_migration_close  # noqa: E402
-import block_missing_preclose_inspection  # noqa: E402
-import gh_argv_adapters as A  # noqa: E402
-from shell_parse import command_segments  # noqa: E402
-from test_gh_argv_adapters import ASK, CONSUMERS, NOT_A_CLOSE, PASS, REFUSE, ROWS, SCOPE, verdict  # noqa: E402
+import batch_auth
+import block_data_migration_close
+import block_missing_preclose_inspection
+import gh_argv_adapters as A
+from shell_parse import command_segments
+from test_gh_argv_adapters import ASK, CONSUMERS, NOT_A_CLOSE, PASS, REFUSE, ROWS, SCOPE, verdict
 
 CLASSES = {"old-defect", "adapter-defect", "intended"}
 MENTION_DENY, UNDECIDED_SET = ("tightening against main to undecided (harmonic-forge#1499 sticky-wicket rule 2): argv names no repo and the command names GH_REPO/GH_HOST, so the target is denied before any read where main bound the checkout"), frozenset({('issue', None, None, False)})
@@ -234,7 +234,7 @@ def recorded(test_module: str, hooks: list[tuple[object, str]]) -> list:
     module runs: the corpus as executed, so f-string and helper-built commands
     count. The recognizers are wrapped, not replaced, so the tests see the same
     behavior; the run's own pass or fail does not matter here."""
-    import io  # noqa: PLC0415
+    import io
     seen: list = []
     saved = [(module, name, getattr(module, name)) for module, name in hooks]
     for module, name, original in saved:

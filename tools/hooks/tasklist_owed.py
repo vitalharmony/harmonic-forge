@@ -37,7 +37,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import repos  # noqa: E402
+import repos
 
 #: The operator's real marker store -- the one literal for it, which a test
 #: process never writes (harmonic-forge#1257, the #907 guard applied here).
@@ -59,7 +59,7 @@ def key_for(repo: str, issue: int | str) -> str | None:
     (`batch_auth.REPO_PREFIXES`); None when it cannot be resolved."""
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
-        import batch_auth  # noqa: PLC0415
+        import batch_auth
     except Exception as exc:
         # harmonic-forge#1221 AC6: a resolver that cannot load is a failure, so it is named.
         print(f"[tasklist_owed] key resolver unavailable: {exc}", file=sys.stderr)
@@ -211,7 +211,7 @@ def record_post(repo: str, issue: int | str, kind: str) -> None:
 
 def _epoch(stamp: str) -> float:
     """A GitHub `created_at` (ISO-8601, `Z`) as a UTC epoch float."""
-    from datetime import datetime  # noqa: PLC0415
+    from datetime import datetime
     return datetime.fromisoformat(str(stamp).replace("Z", "+00:00")).timestamp()
 
 

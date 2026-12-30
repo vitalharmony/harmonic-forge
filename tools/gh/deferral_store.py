@@ -57,7 +57,7 @@ from pathlib import Path
 from typing import Iterable
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "onboard"))
-from manifest_protocol import (  # noqa: E402
+from manifest_protocol import (
     ManifestError, normalize_repo as normalize_manifest_repo,
 )
 

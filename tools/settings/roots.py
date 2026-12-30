@@ -28,7 +28,7 @@ UNSET_TEXT = "the configured projects root (instance.toml projects_root)"
 def projects_root_or_none(resolved: bool = False) -> Path | None:
     """The declared projects root, or None (unset, relative, unreadable)."""
     try:
-        import instance  # noqa: PLC0415
+        import instance
         root = instance.projects_root()
         if root is None or "\x00" in str(root):
             # pv4 (harmonic-forge#1529): a NUL root (a TOML `\u0000` escape) is
@@ -39,7 +39,7 @@ def projects_root_or_none(resolved: bool = False) -> Path | None:
         if not root.is_absolute():
             return None
         return root.resolve() if resolved else root
-    except Exception:  # noqa: BLE001 - total: a hook must never crash here
+    except Exception:  # total: a hook must never crash here
         return None
 
 
@@ -68,13 +68,13 @@ def describe(own_file: str | None = None) -> str:
         projects = projects_root_or_none()
         part = f"projects root {projects}" if projects else f"{UNSET_TEXT} (unset)"
         try:
-            import instance  # noqa: PLC0415
+            import instance
             checkout = Path(own_file or __file__).resolve().parents[2]
             forge = instance.resolve_forge_root(checkout)[0]
             return f"forge root {forge}, {part}"
-        except Exception:  # noqa: BLE001
+        except Exception:
             return part
-    except Exception:  # noqa: BLE001
+    except Exception:
         return UNSET_TEXT
 
 

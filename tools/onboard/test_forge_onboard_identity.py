@@ -14,9 +14,9 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import forge_onboard as fo  # noqa: E402
-import forge_onboard_identity as fi  # noqa: E402
-import manifest as mf  # noqa: E402
+import forge_onboard as fo
+import forge_onboard_identity as fi
+import manifest as mf
 
 
 def _git(repo: Path, *args: str) -> str:

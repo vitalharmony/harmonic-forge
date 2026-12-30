@@ -29,7 +29,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from shell_parse import command_segments  # noqa: E402  (harmonic-forge#167)
+from shell_parse import command_segments  # (harmonic-forge#167)
 
 # python[3]?, uv run, poetry run prefixes before the real command word --
 # the "improvised invocation" shapes this hook exists to catch, alongside

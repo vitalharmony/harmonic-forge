@@ -13,9 +13,9 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import forge_onboard as fo  # noqa: E402
-import forge_onboard_skills as fos  # noqa: E402
-from manifest import Project  # noqa: E402
+import forge_onboard as fo
+import forge_onboard_skills as fos
+from manifest import Project
 
 
 class _ManifestError(RuntimeError):

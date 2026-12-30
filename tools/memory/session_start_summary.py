@@ -66,14 +66,14 @@ def _context_line() -> str:
     try:
         import context_budget
         return context_budget.summary_line(Path.cwd()) + ". "
-    except Exception:  # noqa: BLE001 - see above
+    except Exception:  # see above
         return ""
 
 
 def build_payload() -> dict[str, object]:
     try:
         context = _summary()
-    except Exception as err:  # noqa: BLE001 - see module docstring
+    except Exception as err:  # see module docstring
         # Visible, not silent. An empty payload here is indistinguishable from
         # a clean store, which is the one outcome this script must never
         # produce.
@@ -93,7 +93,7 @@ def build_payload() -> dict[str, object]:
 def main() -> int:
     try:
         sys.stdin.read()
-    except Exception:  # noqa: BLE001 - stdin is advisory here; never fatal
+    except Exception:  # stdin is advisory here; never fatal
         pass
     print(json.dumps(build_payload()))
     return 0

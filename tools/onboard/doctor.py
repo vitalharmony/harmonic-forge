@@ -50,7 +50,7 @@ def own_interpreter() -> Finding | None:
     """The error that keeps the checks from loading, or None."""
     found = "%d.%d" % sys.version_info[:2]
     try:
-        import tomllib  # noqa: F401, PLC0415
+        import tomllib
     except ImportError:
         tomllib = None
     if sys.version_info[:2] >= MIN_PYTHON and tomllib is not None:
@@ -112,8 +112,8 @@ def main(argv: list[str] | None = None) -> int:
     if blocked is not None:
         print(render([blocked]).encode("ascii", "backslashreplace").decode("ascii"))
         return 1
-    import doctor_forge_checks as forge  # noqa: PLC0415 -- these need tomllib
-    import doctor_repo_checks as repo  # noqa: PLC0415
+    import doctor_forge_checks as forge  # these need tomllib
+    import doctor_repo_checks as repo
     # The caller's folder, git variables and projects.toml are not facts about the install. git exports its
     # variables to a hook or an alias, and the launcher ignores a caller's projects.toml.
     for name in (*forge.manifest_git._GIT_ENV, "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",

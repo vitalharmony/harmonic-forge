@@ -117,7 +117,7 @@ def refuse_reads(reason: str) -> None:
     """Arm this process: every later `read` raises `OverlayReadRefused`
     (harmonic-forge#1663, R1 enforced). `reason` names the arming entrypoint.
     There is no disarm; a test restores `_REFUSED` itself."""
-    global _REFUSED  # noqa: PLW0603 -- one per-process flag, by design
+    global _REFUSED  # one per-process flag, by design
     _REFUSED = reason
 
 
@@ -283,11 +283,11 @@ def project_for_checkout(root: Path, manifest: Path | None = None) -> Project | 
     try:
         result = _resolve(root, manifest)
         if result is not None:
-            result.checkout, result.worktrees  # noqa: B018 -- a bad template raises here
+            result.checkout, result.worktrees  # a bad template raises here
         return result
     except ManifestError:
         raise
-    except Exception as exc:  # noqa: BLE001 -- AC10: one exception type for callers
+    except Exception as exc:  # AC10: one exception type for callers
         raise ManifestError(f"{root}: cannot resolve its project ({type(exc).__name__}: {exc})") from exc
 
 

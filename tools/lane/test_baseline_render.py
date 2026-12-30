@@ -10,9 +10,9 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import _baseline_render as br  # noqa: E402
-import lane1_rebase  # noqa: E402
-import test_lane1_rebase as base  # noqa: E402
+import _baseline_render as br
+import lane1_rebase
+import test_lane1_rebase as base
 
 real_wait_run = br.wait_run
 

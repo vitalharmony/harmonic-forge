@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import forge_onboard as fo  # noqa: E402
+import forge_onboard as fo
 
 
 class GhShimCheck(unittest.TestCase):

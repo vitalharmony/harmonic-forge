@@ -22,10 +22,10 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
-import doctor  # noqa: E402
-import doctor_forge_checks as forge_checks  # noqa: E402
-import forge_onboard_install as foi  # noqa: E402
-from _scratch_doctor import DoctorCase  # noqa: E402
+import doctor
+import doctor_forge_checks as forge_checks
+import forge_onboard_install as foi
+from _scratch_doctor import DoctorCase
 
 #: Spelled out, never read from the code: a check dropped there must fail here.
 CHECK_IDS = {

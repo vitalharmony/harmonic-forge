@@ -1,0 +1,7 @@
+version: 2
+updates:
+  # harmonic-forge#332: Actions only. It keeps the SHA pins from harmonic-forge#1395 current.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

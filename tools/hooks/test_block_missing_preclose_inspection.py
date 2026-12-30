@@ -20,7 +20,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import block_missing_preclose_inspection as hook  # noqa: E402
+import block_missing_preclose_inspection as hook
 
 HOOK = Path(__file__).resolve().parent / "block_missing_preclose_inspection.py"
 REPO = "vitalharmony/hrse"
@@ -353,7 +353,7 @@ class UnresolvedMergeTests(unittest.TestCase):
         """The gh shim calls decide_targets under close_gate.strict
         (close_gate.shim_verdict): it refuses an unresolved non-bot merge and
         lets a bot one through (amendment pitch-inspection)."""
-        import close_gate  # noqa: PLC0415
+        import close_gate
         cases = ((self._view("Fix the thing"), True),
                  ({"title": "Bump x", "author": {"is_bot": True, "login": "app/dependabot"}}, False))
         for view, refused in cases:
@@ -389,7 +389,7 @@ class UnresolvedMergeTests(unittest.TestCase):
     def test_unparseable_title_author_refuses_under_strict_mode(self) -> None:
         """Pass-1 survivor: a read that exits 0 with no JSON object is unread,
         so the gh shim's strict mode refuses it (harmonic-forge#1447)."""
-        import close_gate  # noqa: PLC0415
+        import close_gate
         for out in ("", "null", "[]", "{not json"):
             with self.subTest(out=out), \
                  mock.patch.object(hook, "issues_closed_by_pr", return_value=[]), \
@@ -415,7 +415,7 @@ class UnresolvedMergeTests(unittest.TestCase):
         self.assertFalse(self._denied(payload))
 
     def test_route_hook_reads_the_same_title_pattern(self) -> None:
-        import block_route_tightened_merge as route  # noqa: PLC0415
+        import block_route_tightened_merge as route
         self.assertIs(route.TITLE_ISSUE, hook.TITLE_ISSUE)
 
 
@@ -1619,7 +1619,7 @@ class RebaseVerdictAcceptanceTests(unittest.TestCase):
 
     def test_tc2_a_pass_recorded_after_the_verdict_makes_it_stale(self) -> None:
         sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gh"))
-        import preclose_passes  # noqa: PLC0415
+        import preclose_passes
         receipt = self.receipt()
         receipt["pass_history"].append({"sha": self.NEXT, "surviving": 0, "epoch": 0,
                                         "change_identity": {"head_sha": self.NEXT,
@@ -1651,7 +1651,7 @@ class RebaseVerdictAcceptanceTests(unittest.TestCase):
         with no run-a-pass text and no cache-clone fetch. (No writer records
         a verdict on a blocked pass; this is the hook reading any receipt.)"""
         sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gh"))
-        import preclose_passes  # noqa: PLC0415
+        import preclose_passes
         receipt = self.receipt()
         receipt["pass_history"][-1]["hostile_blocking"] = ["x.py:1"]
         with mock.patch.object(hook, "_receipt", return_value=receipt), \

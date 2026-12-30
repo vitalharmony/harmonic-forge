@@ -1,6 +1,5 @@
 """harmonic-forge#970: the dependency and re-run guards in l1_post."""
 import json
-import os
 import sys
 import tempfile
 import unittest
@@ -8,7 +7,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import l1_post  # noqa: E402
+import l1_post
 
 
 class RequirementLinesTests(unittest.TestCase):

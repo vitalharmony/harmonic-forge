@@ -98,12 +98,12 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import imc_waiver  # noqa: E402  (key, time and atomic-write helpers, one copy)
+import imc_waiver  # (key, time and atomic-write helpers, one copy)
 sys.path.insert(0, str(HERE.parent / "settings"))
-from instance import local_time  # noqa: E402  (harmonic-forge#1951: display only)
+from instance import local_time  # (harmonic-forge#1951: display only)
 sys.path.insert(0, str(HERE.parent / "hooks"))
-import handoff_owed  # noqa: E402  (harmonic-forge#1680: re-owes an awaiting-ui-grant handoff)
-import tasklist_owed  # noqa: E402  (sticky-wicket PATCH P4: the task list names a key's owner)
+import handoff_owed  # (harmonic-forge#1680: re-owes an awaiting-ui-grant handoff)
+import tasklist_owed  # (sticky-wicket PATCH P4: the task list names a key's owner)
 
 #: `None` means `~/.claude/state/ui-grant` at call time: a test patching it or `HOME` never reaches it.
 UI_STATE_DIR: Path | None = None
@@ -194,7 +194,7 @@ def fetch_ui_change(repo: str, issue: int, runner=None) -> str | None:
     """The issue's newest `**UI change:**` line, or None (best effort)."""
     try:
         return ui_change_line(c.get("body") for c in issue_comments(repo, issue, runner))
-    except Exception:  # noqa: BLE001
+    except Exception:
         return None
 
 
@@ -213,7 +213,7 @@ def find_record(comments, key: str, mode: str) -> dict | None:
     """The newest posted `mode` record for `key`: author the `account` of the key's home
     repo (harmonic-forge#1596; an org account cannot comment, so it never records), first
     line exactly the heading, the marker on its own line. None off a home repo."""
-    import manifest_scope  # noqa: PLC0415 - tools/onboard, on the path imc_waiver set
+    import manifest_scope  # tools/onboard, on the path imc_waiver set
     target = imc_waiver.key_target(key)
     if (project := manifest_scope.home_project(target[0]) if target else None) is None:
         return None
@@ -365,7 +365,7 @@ def drop_pending(key: str, *, now: datetime | None = None) -> tuple[list[str], l
 def opted_in_repos(owner: str, runner=subprocess.run) -> list[str]:
     """Every home repo under `owner` (harmonic-forge#1596) whose `main` carries the version
     file. A 404 is "not opted in"; any other read failure refuses."""
-    from batch_auth import REPO_PREFIXES  # noqa: PLC0415
+    from batch_auth import REPO_PREFIXES
     out = []
     for repo in sorted(r for r in REPO_PREFIXES if r.split("/")[0].lower() == owner.lower()
                        and imc_waiver.is_home_repo(r)):
@@ -463,12 +463,12 @@ def read_target(repo: str, issue: int, runner=None) -> tuple[str, str]:
     account and a 30-second timeout (`imc_waiver.issue_state`'s conventions).
     `open` records; a `DROP_VERDICTS` key drops; `missing` (a clean 404: not
     filed yet) and `unreadable` (anything else) keep the entry pending."""
-    import manifest_scope  # noqa: PLC0415 - tools/onboard, on the path imc_waiver set
+    import manifest_scope  # tools/onboard, on the path imc_waiver set
     runner = runner or subprocess.run
     try:
-        from hook_identity import slot_env  # noqa: PLC0415
+        from hook_identity import slot_env
         env = slot_env(repo)
-    except Exception:  # noqa: BLE001 - inherit the session's own gh identity
+    except Exception:  # inherit the session's own gh identity
         env = None
     try:
         found = runner(["gh", "api", f"repos/{repo}/issues/{issue}", "--jq",
@@ -476,7 +476,7 @@ def read_target(repo: str, issue: int, runner=None) -> tuple[str, str]:
                         "repository_url} | tojson"],
                        capture_output=True, text=True, check=False, timeout=30,
                        **({"env": env} if env else {}))
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return "unreadable", f"the issue read failed ({type(exc).__name__}: {exc})"
     detail = f"{getattr(found, 'stderr', '') or ''} {getattr(found, 'stdout', '') or ''}".strip()
     if getattr(found, "returncode", 1) != 0:
@@ -603,7 +603,7 @@ def _reowe(key: str, repo: str, issue: int, comment_url: str, runner) -> list[st
                 raise OSError("the owed-handoff store could not be written")
             lines.append(f"ui-grant: {key} plan: handoff owed again for {repo}#{issue} "
                          "(awaiting-ui-grant released)")
-    except Exception as exc:  # noqa: BLE001 - the grant is posted; report and keep the retry
+    except Exception as exc:  # the grant is posted; report and keep the retry
         return [f"ui-grant: {key} plan: handoff for {repo}#{issue} {REOWE_FAILED}: {exc}; "
                 f"the grant stays recorded, retry with `python3 tools/gh/ui_grant.py record --key {key}`"]
     try:
@@ -693,7 +693,7 @@ def settle_plan(key: str, *, now: datetime | None = None, runner=None,
                             explicit)
     except SystemExit as exc:
         return "pending", f"ui-grant: {key.upper()} plan: pending, will post ({exc})"
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return "pending", (f"ui-grant: {key.upper()} plan: pending, will post (settling failed: "
                            f"{type(exc).__name__}: {exc})")
 
@@ -729,7 +729,7 @@ def _settle_dropped(key: str, repo: str, issue: int, entry: dict, verdict: str, 
         return "pending", line(f"dropped, unconfirmed ({detail}); kept dropped, retried each sweep")
     try:
         found = _record_for(issue_comments(repo, issue, runner), key, granted_at)
-    except Exception as exc:  # noqa: BLE001 - unknown: keep it dropped and retry
+    except Exception as exc:  # unknown: keep it dropped and retry
         return "pending", line(f"dropped, unconfirmed (the thread read failed: {exc}); kept "
                                "dropped, retried each sweep")
     if found is None:
@@ -934,7 +934,7 @@ def _sweep_reowes(keys: list[str], runner, moment: datetime) -> list[str]:
             if _owns(key, done):
                 try:
                     lines.extend(_reowe(key, repo, issue, comment_url, runner))
-                except Exception as exc:  # noqa: BLE001 - one key's failure never stops the next
+                except Exception as exc:  # one key's failure never stops the next
                     lines.append(f"ui-grant: {key} plan: handoff re-owe retry failed "
                                  f"({type(exc).__name__}: {exc})")
                 continue
@@ -980,7 +980,7 @@ def sweep(*, now: datetime | None = None, runner=None) -> list[str]:
     for _, _, key in pending[:SWEEP_CAP]:
         try:
             outcome, text = settle_plan(key, now=now, runner=runner)
-        except Exception as exc:  # noqa: BLE001 - harmonic-forge#1453 change 2
+        except Exception as exc:  # harmonic-forge#1453 change 2
             lines.append(f"ui-grant: {key} plan: pending, will post (settling failed: "
                          f"{type(exc).__name__}: {exc})")
             continue

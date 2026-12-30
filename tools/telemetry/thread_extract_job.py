@@ -78,9 +78,9 @@ def manifest_repos(loader: Optional[Callable[[], list]] = None) -> list[str]:
     raises: running zero repos and exiting 0 would advance nothing while
     reporting success."""
     if loader is None:
-        import manifest  # noqa: PLC0415
+        import manifest
 
-        def loader():  # noqa: E306
+        def loader():
             return manifest.load(None)
     return [p.repo for p in loader() if getattr(p, "repo", None)]
 
@@ -98,7 +98,7 @@ def main(now: Optional[datetime] = None,
     started = now or datetime.now(timezone.utc)
     try:
         targets = repos if repos is not None else manifest_repos()
-    except Exception as exc:  # noqa: BLE001 -- ManifestError and any read failure
+    except Exception as exc:  # ManifestError and any read failure
         print(f"[thread-extract] cannot read the manifest: {exc}; nothing run", flush=True)
         return 2
     if not targets:

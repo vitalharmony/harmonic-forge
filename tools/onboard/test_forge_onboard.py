@@ -25,9 +25,9 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import forge_onboard as fo  # noqa: E402
-import lane_tasks  # noqa: E402
-import manifest as mf  # noqa: E402
+import forge_onboard as fo
+import lane_tasks
+import manifest as mf
 
 #: The shared `lane-comment` as a repo's own task: a stub is not pass-through
 #: (harmonic-forge#1920).
@@ -1158,7 +1158,7 @@ class AdvanceStaleWorktreeTests(unittest.TestCase):
         git_dir = Path(self._git("rev-parse", "--absolute-git-dir", cwd=path).stdout.strip())
         marker = git_dir / "LANE3_ACTIVE"
         if writer == "check_lane3_ready":
-            import importlib.util  # noqa: PLC0415
+            import importlib.util
             spec = importlib.util.spec_from_file_location(
                 "check_lane3_ready_1689", HERE.parent / "gh" / "check_lane3_ready.py")
             module = importlib.util.module_from_spec(spec)
@@ -1167,7 +1167,7 @@ class AdvanceStaleWorktreeTests(unittest.TestCase):
                  mock.patch("sys.stderr", new_callable=io.StringIO):
                 module.mark_active(owner=owner)
         else:
-            import test_lane_tasks_marker as floor  # noqa: PLC0415
+            import test_lane_tasks_marker as floor
             forge = self.root / f"forge-{owner}"
             floor.stub_forge(forge, str(owner))
             proc = floor.run_floor_lane3_begin(path, forge, self.root)
@@ -1192,7 +1192,7 @@ class AdvanceStaleWorktreeTests(unittest.TestCase):
 
     def test_ac5_marker_owner_reads_both_writers(self):
         sys.path.insert(0, str(HERE.parent / "lane"))
-        import lane3_marker  # noqa: PLC0415
+        import lane3_marker
         for writer, owner in (("check_lane3_ready", 4242), ("floor", 5151)):
             with self.subTest(writer=writer):
                 path = self._worktree(f"{writer}-roundtrip")
@@ -2241,7 +2241,7 @@ class LaneTaskApplyTests(Base):
         return (repo / "mise.toml").read_text(encoding="utf-8")
 
     def not_lane3(self, repo: Path, **names: str) -> mf.Project:
-        import dataclasses  # noqa: PLC0415
+        import dataclasses
         base = self.project(repo)
         return dataclasses.replace(base, protocol=dataclasses.replace(
             base.protocol, runs_lane3=False, **names))

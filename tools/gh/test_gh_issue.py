@@ -485,7 +485,7 @@ UI_REASON = "**UI change:** the board header is replaced; the old banner goes aw
 
 
 def _plan_record(key="H2933", repo=HRSE, issue=2933):
-    import ui_grant  # noqa: PLC0415
+    import ui_grant
     grant = {"key": key, "repo": repo, "issue": issue,
              "plan": {"reason": "r", "granted_at": "t", "session_id": "s", "digest": None}}
     return {"login": "vitalharmony", "body": ui_grant.comment_body(grant, "plan", "x"),
@@ -502,7 +502,7 @@ class TestAwaitingUiGrant(unittest.TestCase):
         """`rereads`: the threads later reads return, in order (the read after the
         clear), or a `RecordRefused` to raise. `store`: a temp owed-handoff dir used
         for real, with no discharge stub."""
-        import ui_grant  # noqa: PLC0415
+        import ui_grant
         calls: list[list[str]] = []
         later = list(rereads or [])
         reads = {"n": 0}
@@ -639,8 +639,8 @@ class TestAwaitingUiGrant(unittest.TestCase):
     def test_filing_path_guard_leaves_the_obligation_standing(self):
         """Step 4: at filing, a recorded plan grant refuses after the issue exists;
         nothing is posted and the obligation stands."""
-        import argparse  # noqa: PLC0415
-        import ui_grant  # noqa: PLC0415
+        import argparse
+        import ui_grant
         args = argparse.Namespace(repo=HRSE, handoff_exception="awaiting-ui-grant",
                                   handoff_exception_reason=UI_REASON, blocked_by=None,
                                   defer_existing=None)
@@ -703,7 +703,7 @@ class TestAwaitingUiGrant(unittest.TestCase):
         """D139a: the guard read is the only check. A later read that would show
         the grant (or fail) is never made, on the already-posted shortcut and on
         a first claim: exit 0, one discharge, and no re-owe record."""
-        import ui_grant  # noqa: PLC0415
+        import ui_grant
         posted = [{"login": "vitalharmony", "body": UI_EXCEPTION_HEADING + "\n\nx"}]
         for name, thread, rereads, posts_expected in (
                 ("already posted", posted, [[_plan_record()]], 0),
@@ -739,7 +739,7 @@ class TestAwaitingUiGrant(unittest.TestCase):
     def test_m2_the_reason_classifier_agrees_with_the_handoff_check(self):
         """Sticky-wicket PATCH M2 parity: a reason value is claimable exactly when
         l1_post's handoff check, with an empty thread, sends it to the plan grant."""
-        import l1_post  # noqa: PLC0415
+        import l1_post
         corpus = ("none", "None.", "**none**", "`none`.", "<what changes>",
                   "{what is replaced}", "the board header is replaced; the old banner goes away")
         for value in corpus:
@@ -2693,7 +2693,7 @@ class TestFollowupDuplicate(unittest.TestCase):
 
     # AC6 / T8, on the --slurp argv
     def test_timeline_read_is_not_a_scan_and_paginates(self):
-        import gh_scan_patterns  # noqa: PLC0415
+        import gh_scan_patterns
         self._main()
         cmd, env = self.timeline_calls[0]
         self.assertEqual(cmd[0], "gh")

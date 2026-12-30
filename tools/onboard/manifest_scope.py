@@ -29,7 +29,7 @@ def home_project(repo: str, manifest: Path | None = None) -> _manifest.Project |
     try:
         key = normalize_repo(repo)
         project = _manifest.by_repo(manifest).get(key)
-    except Exception:  # noqa: BLE001 -- a file that is not UTF-8 raises UnicodeDecodeError
+    except Exception:  # a file that is not UTF-8 raises UnicodeDecodeError
         return None
     if project is None or not project.account:
         return None
@@ -47,7 +47,7 @@ def manifest_error(manifest: Path | None = None) -> str | None:
     """Why `projects.toml` cannot be loaded, or None when it loads."""
     try:
         _manifest.load(manifest)
-    except Exception as exc:  # noqa: BLE001 -- the same errors `home_project` reads as "not home"
+    except Exception as exc:  # the same errors `home_project` reads as "not home"
         return f"{type(exc).__name__}: {exc}"
     return None
 
@@ -96,7 +96,7 @@ def branch_hints(manifest: Path | None = None) -> dict[str, _manifest.Project] |
             _ = project.checkout
             hints.update({project.name.lower(): project, project.prefix.lower(): project})
         return hints
-    except Exception:  # noqa: BLE001 -- whatever the error, the answer is "unreadable"
+    except Exception:  # whatever the error, the answer is "unreadable"
         return None
 
 
@@ -118,5 +118,5 @@ def forge_project() -> _manifest.Project | None:
         root = Path(__file__).resolve().parents[2]
         origin = _git_lines("-C", str(root), "remote", "get-url", "origin", timeout=2)
         return _manifest.by_repo().get(origin_repo(origin[0]))
-    except Exception:  # noqa: BLE001 -- "cannot tell" is None, and each caller states what that means
+    except Exception:  # "cannot tell" is None, and each caller states what that means
         return None

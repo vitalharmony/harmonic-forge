@@ -42,8 +42,8 @@ CLASSES_FILE = FORGE_ROOT / "tools" / "memory" / "failure_classes.json"
 SCANNED_DIRS = ("tools/gh", "tools/lane")
 
 sys.path.insert(0, str(FORGE_ROOT / "tools" / "hooks"))
-import batch_auth  # noqa: E402
-import deny_advisory_subagent_gh_writes as gh_hook  # noqa: E402
+import batch_auth
+import deny_advisory_subagent_gh_writes as gh_hook
 
 #: Decision 2's order. A mode that does two things takes the higher.
 CLASSES = ("read", "local-write", "shared-state", "external-publish", "irreversible")
@@ -595,7 +595,7 @@ def _check_examples(registry: dict) -> None:
         mode["examples"] = _examples_shape(mode, f"tool {tool['path']} ({mode['name']})")
     if str(FORGE_ROOT / "tools" / "precheck") not in sys.path:
         sys.path.insert(0, str(FORGE_ROOT / "tools" / "precheck"))
-    import gate_receipt  # noqa: PLC0415 - lazy: gate_receipt imports effects inside functions
+    import gate_receipt  # lazy: gate_receipt imports effects inside functions
     try:
         gate_receipt.tool_options()
     except (OSError, ValueError) as exc:
@@ -1083,7 +1083,7 @@ _OPTION = re.compile(r"(?<![\w-])(--?[A-Za-z][\w-]*)")
 
 
 def _help_options(argv: list[str]) -> list[str]:
-    import subprocess  # noqa: PLC0415 - local --help runs only, never at import
+    import subprocess  # local --help runs only, never at import
     done = subprocess.run([sys.executable, *argv, "--help"], capture_output=True, text=True,
                           timeout=60, cwd=FORGE_ROOT, check=False)
     if done.returncode != 0:

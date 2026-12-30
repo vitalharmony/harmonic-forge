@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_quickstart_text import LINK, ROOT, anchors, quickstart  # noqa: E402
+from test_quickstart_text import LINK, ROOT, anchors, quickstart
 
 PAGE = ROOT / "docs" / "ide.md"
 STEP = ".claude/release/ide-retest.md"

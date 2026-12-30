@@ -16,8 +16,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import check_move  # noqa: E402
-import move_only  # noqa: E402
+import check_move
+import move_only
 
 OLD = '''\
 """Old."""

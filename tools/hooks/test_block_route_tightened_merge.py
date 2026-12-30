@@ -20,11 +20,11 @@ from unittest import mock
 _HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(_HERE))
 
-import block_route_tightened_merge as hook  # noqa: E402
-import block_missing_preclose_inspection as pre  # noqa: E402
-import force_grant  # noqa: E402
-import gates  # noqa: E402
-import route_store  # noqa: E402
+import block_route_tightened_merge as hook
+import block_missing_preclose_inspection as pre
+import force_grant
+import gates
+import route_store
 
 HRSE = "vitalharmony/hrse"
 FORGE = "vitalharmony/harmonic-forge"

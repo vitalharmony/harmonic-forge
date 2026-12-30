@@ -25,7 +25,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 
-from migration_main_table import main_outputs  # noqa: E402
+from migration_main_table import main_outputs
 
 OUT = HERE / "preclose_main_178ba5f.json"
 MODULES = "test_block_missing_preclose_inspection,test_block_missing_preclose_inspection_adapter"
@@ -47,13 +47,13 @@ def _write(table: dict) -> None:
 
 
 def commands() -> list[str]:
-    import block_missing_preclose_inspection as hook  # noqa: PLC0415
-    import test_block_missing_preclose_inspection_adapter as tests  # noqa: PLC0415
+    import block_missing_preclose_inspection as hook
+    import test_block_missing_preclose_inspection_adapter as tests
     # The grid first: its test fails, and so stops the recording run, until the
     # table holds main's output for every grid command.
     current = json.loads(OUT.read_text(encoding="utf-8")) if OUT.exists() else {}
     _write({**current, **main_outputs(tests.grid(), _EVAL)})
-    import test_gh_argv_adapters_differential as differential  # noqa: PLC0415
+    import test_gh_argv_adapters_differential as differential
     recorded = differential.recorded(MODULES, [
         (hook, "find_gated_targets"), (hook, "find_gated_targets_exempt")])
     found = [entry for entry in recorded if isinstance(entry, str)] + tests.grid()

@@ -13,8 +13,8 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "hooks"))
-import afk_toggle  # noqa: E402
-import belt_heartbeat  # noqa: E402
+import afk_toggle
+import belt_heartbeat
 
 
 def setUpModule() -> None:

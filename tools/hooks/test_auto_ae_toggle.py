@@ -12,7 +12,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 HOOK = HERE / "auto_ae_toggle.py"
 sys.path.insert(0, str(HERE))
-from batch_provenance import proof_folder  # noqa: E402
+from batch_provenance import proof_folder
 
 
 def _prompt(prompt: str, transcript: Path | None = None) -> dict:

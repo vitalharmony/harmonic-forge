@@ -17,8 +17,8 @@ from unittest.mock import patch
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import post_comment  # noqa: E402
-import post_lane1_issue  # noqa: E402
+import post_comment
+import post_lane1_issue
 
 REPO, ISSUE = "vitalharmony/harmonic-forge", 91905
 TE = {"tooling-exception"}

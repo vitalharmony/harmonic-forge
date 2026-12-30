@@ -45,9 +45,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import board_rest  # noqa: E402
-import gh_issue  # noqa: E402
-import item_list_cache  # noqa: E402
+import board_rest
+import gh_issue
+import item_list_cache
 
 #: CLI flag -> board field name, in the order they are written and reported.
 FIELD_FLAGS = (("tier", "Tier"), ("theme", "Theme"), ("venture", "Venture"))

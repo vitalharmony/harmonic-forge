@@ -62,8 +62,8 @@ _HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(_HERE.parent / "settings"))
 sys.path.insert(0, str(_HERE))
 
-import roots  # noqa: E402
-import secret_scan  # noqa: E402
+import roots
+import secret_scan
 
 _ISO = "%Y-%m-%dT%H:%M:%SZ"
 

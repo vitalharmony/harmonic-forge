@@ -51,7 +51,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "hooks"))
-from model_tier_gate import _codex_family  # noqa: E402
+from model_tier_gate import _codex_family
 
 CODEX_TIMEOUT_SECONDS = 30  # a hung binary, not an offline guard
 
@@ -225,11 +225,11 @@ def emit_fallback(family: str, cached: dict | None, exc: BaseException,
         telemetry = str(Path(__file__).resolve().parents[1] / "telemetry")
         if telemetry not in sys.path:
             sys.path.insert(0, telemetry)
-        import emit as telemetry_emit  # noqa: PLC0415
+        import emit as telemetry_emit
         counts = telemetry_emit.emit([event])
         if counts.get("rejected"):
             print(f"resolve_model: telemetry rejected: {counts['rejected']}", file=sys.stderr)
-    except Exception as error:  # noqa: BLE001 -- telemetry is best effort
+    except Exception as error:  # telemetry is best effort
         print(f"resolve_model: telemetry not written: {error}", file=sys.stderr)
 
 

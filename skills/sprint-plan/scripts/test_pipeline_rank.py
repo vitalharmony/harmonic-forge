@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import pipeline_rank as pr  # noqa: E402
+import pipeline_rank as pr
 
 
 class EnglishNounsAreNotCodeSurfaces(unittest.TestCase):

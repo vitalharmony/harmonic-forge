@@ -55,8 +55,8 @@ def _newest_other_lane_post(repo: str, number: str, written: float, lane: str,
     of the comments changed since `written`. Raises on any failure. An old post
     edited since is left to `record_if_stale`, which compares its post time."""
     sys.path.insert(0, str(HERE.parent / "gh"))
-    from lane_comment_grammar import _classify  # noqa: PLC0415  (the belt's own classifier)
-    import tasklist_owed as owed  # noqa: PLC0415
+    from lane_comment_grammar import _classify  # (the belt's own classifier)
+    import tasklist_owed as owed
 
     since = datetime.fromtimestamp(int(written), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     done = subprocess.run(
@@ -75,9 +75,9 @@ def _newest_other_lane_post(repo: str, number: str, written: float, lane: str,
 
 def _check_key(session: str, key: str, written: float, lane: str, deadline: float) -> str | None:
     """The finding for one open key, after recording its marker, or None."""
-    import repos  # noqa: PLC0415
-    import tasklist_hold as hold  # noqa: PLC0415
-    import tasklist_owed as owed  # noqa: PLC0415
+    import repos
+    import tasklist_hold as hold
+    import tasklist_owed as owed
 
     try:
         if repos.cross_account(key[0]):
@@ -95,7 +95,7 @@ def _check_key(session: str, key: str, written: float, lane: str, deadline: floa
         if post and owed.record_if_stale(repo, key[1:], post[0], post[1], session):
             return (f"{key} — another lane posted `{post[0]}` after this entry was last written: "
                     f"rewrite it as \"{hold.SHAPE.replace('<KEY>', key)}\".")
-    except Exception as exc:  # noqa: BLE001 - AC7: a failed read is never a finding
+    except Exception as exc:  # AC7: a failed read is never a finding
         _note(f"{key}: {exc}")
     return None
 
@@ -105,11 +105,11 @@ def findings(payload: dict, now: float | None = None) -> list[str]:
     lane = os.environ.get("LANE", "").strip()
     if not lane:
         return []
-    import operator_queue  # noqa: PLC0415  (a session with no LANE reads nothing)
+    import operator_queue  # (a session with no LANE reads nothing)
     if payload.get("prompt") != operator_queue.loop_prompt():
         return []
-    import tasklist_owed as owed  # noqa: PLC0415
-    from yield_to_operator import WAIT_SECONDS  # noqa: PLC0415
+    import tasklist_owed as owed
+    from yield_to_operator import WAIT_SECONDS
 
     session = payload.get("session_id") or ""
     if owed.task_store(session)[0] is None:
@@ -144,7 +144,7 @@ def main() -> int:
     try:
         payload = json.load(sys.stdin)
         lines = findings(payload) if isinstance(payload, dict) else []
-    except Exception as exc:  # noqa: BLE001 - AC7: never block the tick
+    except Exception as exc:  # AC7: never block the tick
         _note(f"error, checking nothing: {exc}")
         return 0
     if lines:

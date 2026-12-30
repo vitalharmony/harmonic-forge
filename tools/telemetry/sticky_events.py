@@ -49,8 +49,8 @@ for _p in (str(HERE), str(_GH)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-import eras  # noqa: E402
-import sticky_receipt  # noqa: E402
+import eras
+import sticky_receipt
 
 _FIRST_RULE = re.compile(r"(?i)^#{1,6}\s*sticky[- ]wicket")
 _HEADING = re.compile(r"^#{1,6}\s*(?P<text>.*)$")

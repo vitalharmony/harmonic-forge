@@ -35,8 +35,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "onboard"))
-import manifest  # noqa: E402
-from manifest import ManifestError, Project  # noqa: E402,F401 -- re-exported for callers
+import manifest
+from manifest import ManifestError, Project  # re-exported for callers
 
 REGISTRY_RELPATH = Path(".claude") / "rules" / "registry.toml"
 SETTINGS_RELPATH = Path(".claude") / "settings.json"

@@ -17,7 +17,7 @@ later run on a different machine or a resumed clone.
 """
 
 import argparse
-import hashlib
+import hashlib  # noqa: F401  (re-exported: the tests reach it here)
 import json
 import os
 import re
@@ -29,7 +29,7 @@ from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "onboard"))
-from manifest_identity import apply_project_identity  # noqa: E402
+from manifest_identity import apply_project_identity
 
 # harmonic-forge#869: consuming repos load this file through a
 # `runpy.run_path` shim, so `sys.path[0]` is the shim's directory, never
@@ -41,9 +41,9 @@ from manifest_identity import apply_project_identity  # noqa: E402
 # import so that sibling resolves here too.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from _sweep_tier import NO_TIER_MESSAGE, parse_write_tier  # noqa: E402
-import _prod_run  # noqa: E402
-import footer_digest  # noqa: E402
+from _sweep_tier import NO_TIER_MESSAGE, parse_write_tier
+import _prod_run
+import footer_digest
 
 FOOTER_KIND = re.compile(r"<!--\s*l1-post\s+v1;\s*kind=(\w[\w-]*)", re.I)
 #: harmonic-forge#791: a spec/handoff is recognized by its OWN heading too,
@@ -280,7 +280,7 @@ def _watch():
     """The belt's classifier module, imported lazily: it is the network reader.
     Every lane-comment reader in this file classifies through it
     (harmonic-forge#1728)."""
-    import lane_comment_grammar  # noqa: PLC0415 -- a sibling (sys.path set above)
+    import lane_comment_grammar  # a sibling (sys.path set above)
     return lane_comment_grammar
 
 
@@ -302,7 +302,7 @@ def _own_sha(comment: dict) -> str | None:
     an admitted comment never supplies a sha from a decoy footer placed before
     its real one. Modeled on `_carry_forward.footer_fields`. `footer_sha`
     stays first-match for its outside readers."""
-    import _carry_forward  # noqa: PLC0415 -- imports this module
+    import _carry_forward  # imports this module
     marker = _watch()._own_marker(comment.get("body", "") or "")
     if not marker:
         return None
@@ -342,7 +342,7 @@ def _gate_ran_under(comments: list[dict], authority: dict, candidate: dict) -> b
     refused) never supplies a SHA, which is the circular proof pass 1 found:
     AE(X), ready(Y) refused, FAIL at Y, ready(Y) re-posted no longer carries.
     No other comment's SHA (a rework's, a sweep's) is ever a gated-under SHA."""
-    import gate_ci  # noqa: PLC0415 -- lazy; a sibling (sys.path set above)
+    import gate_ci  # lazy; a sibling (sys.path set above)
     authority_sha = _own_sha(authority)
     for report in comments:
         if not authority["id"] < report["id"] < candidate["id"]:
@@ -396,8 +396,8 @@ def carry_forward(comments: list[dict], authority: dict, head_sha: str) -> dict 
     harmonic-forge#874: neither does an auto-AE (R-0378). The toggle or the
     BATCH lease can lapse between a FAIL and the carry, and a carry posts
     nothing, so no post-time check would run on it."""
-    import _auto_ae  # noqa: PLC0415 -- imports this module
-    import _standing_grant  # noqa: PLC0415 -- imports this module
+    import _auto_ae  # imports this module
+    import _standing_grant  # imports this module
     if _standing_grant.cites_grant(authority.get("body", "")):
         return None
     if _auto_ae.cites_auto_ae(authority.get("body", "")):
@@ -623,7 +623,7 @@ def tier_w_availability() -> str | None:
     somewhere is not discoverability.
     """
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gate"))
-    import adapter  # noqa: PLC0415
+    import adapter
 
     entry = adapter.declared("tier_w_message")
     return entry.get("text") if entry else None
@@ -646,7 +646,7 @@ def _session_owner() -> int | None:
     """`lane3_marker.session_owner()`: the function `--print-owner` and the
     marker's reader use, so writer and reader agree on "who am I"."""
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lane"))
-    import lane3_marker  # noqa: PLC0415
+    import lane3_marker
     return lane3_marker.session_owner()
 
 
@@ -695,7 +695,7 @@ def mark_active(owner: int | None = None) -> None:
 
 def _record_precheck(argv: list[str]) -> None:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "precheck"))
-    import gate_receipt  # noqa: PLC0415
+    import gate_receipt
     try:
         gate_receipt.record("tools/gh/check_lane3_ready.py", list(argv))
     except (gate_receipt.ReceiptRefused, gate_receipt.Deadline, OSError) as exc:
@@ -776,7 +776,7 @@ def main(argv: list[str] | None = None) -> None:
         # harmonic-forge#1291 (REFORGE, issuecomment-7002756185): --mark-active's
         # own backstop, before any read or marker write, however it was spelled.
         sys.path.insert(0, str(Path(__file__).resolve().parent))
-        import _preflight  # noqa: PLC0415
+        import _preflight
         refusal = _preflight.require("tools/gh/check_lane3_ready.py",
                                      argv if argv is not None else sys.argv[1:])
         if refusal:

@@ -22,7 +22,7 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import failure_store as fs  # noqa: E402
+import failure_store as fs
 
 REPO = HERE.parents[1]
 

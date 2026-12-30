@@ -8,9 +8,9 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import _baseline_render as br  # noqa: E402
-import lane1_rebase  # noqa: E402
-from test_baseline_render import BRANCH, RenderFixture, sh  # noqa: E402
+import _baseline_render as br
+import lane1_rebase
+from test_baseline_render import BRANCH, RenderFixture, sh
 
 
 class HandlerTests(RenderFixture):

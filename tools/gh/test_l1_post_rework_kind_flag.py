@@ -26,8 +26,8 @@ def load(name: str):
 
 
 l1_post = load("l1_post")
-import eras  # noqa: E402
-import lane_state  # noqa: E402
+import eras
+import lane_state
 
 ARGV = ["l1_post.py", "--repo", "o/r", "--issue", "1", "--sha", "abc", "--branch", "br",
         "--file", "/dev/null"]

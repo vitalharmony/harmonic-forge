@@ -18,11 +18,11 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "onboard")]
 
-import block_lane1_status_claims as lane1  # noqa: E402
-import block_lane2_status_claims as lane2  # noqa: E402
-import gate_codex_tool as codex  # noqa: E402
-import manifest_overlay  # noqa: E402
-from test_manifest_overlay import PROTOCOL, overlay_text, write_overlay  # noqa: E402
+import block_lane1_status_claims as lane1
+import block_lane2_status_claims as lane2
+import gate_codex_tool as codex
+import manifest_overlay
+from test_manifest_overlay import PROTOCOL, overlay_text, write_overlay
 
 POST = "mise run post-comment --issue 5 --file b.md"
 SCRIPT = "python3 tools/gh/post_comment.py --issue 5 --file b.md"

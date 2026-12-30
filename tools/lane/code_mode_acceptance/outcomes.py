@@ -97,7 +97,7 @@ def repl_ask_outcome(answers: list[dict], row: dict, mode: str, session_id: str 
     this run's session (answers.jsonl is appended across runs). The logged
     screen is classified again, so the driver's label alone never counts
     (harmonic-forge#1644 pass 2, survivors 1-2)."""
-    import screen  # noqa: PLC0415
+    import screen
     asked = [a for a in answers if a.get("row") == row["id"] and a.get("mode") == mode
              and a.get("kind") == "repl" and session_id is not None
              and a.get("session") == session_id

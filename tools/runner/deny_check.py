@@ -37,7 +37,7 @@ HERE = Path(__file__).resolve().parent
 MANIFEST = HERE / "deny_manifest.json"
 SETTINGS = HERE / "te-runner.settings.json"
 sys.path.insert(0, str(HERE.parent / "gh"))
-from preclose_check import HIGH_BLAST_PATTERNS  # noqa: E402
+from preclose_check import HIGH_BLAST_PATTERNS
 
 UPSTREAM = "vitalharmony/harmonic-forge"
 RUNNER_LOGIN = "vitalharmony-runner"
@@ -248,7 +248,7 @@ def main(argv: list[str] | None = None) -> int:
                 else paths_hits(args.path))
     # Anything raised (a malformed manifest's re.error or KeyError included)
     # means the check could not decide: exit 2, never Python's default 1.
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         print(f"deny-check: {exc}", file=sys.stderr)
         return 2
     print(json.dumps({"hits": hits}))

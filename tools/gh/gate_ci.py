@@ -77,7 +77,7 @@ from pathlib import Path
 
 # The shared visible-text reader lives beside this module (harmonic-forge#1103).
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import markdown_strip  # noqa: E402
+import markdown_strip
 
 #: The gate-report heading. `lane_state.py` treats this as AUTHORITATIVE when
 #: the `kind=` footer disagrees, and it is right to: 74 of 98 real
@@ -520,12 +520,12 @@ def overlay_ci_refusal(repo: str) -> str | None:
     onboard = str(Path(__file__).resolve().parents[1] / "onboard")
     if onboard not in sys.path:
         sys.path.insert(0, onboard)
-    import manifest_invoking  # noqa: PLC0415
+    import manifest_invoking
     try:
         manifest_invoking.refuse_board_ci(repo, "CI read")
     except manifest_invoking.OverlayOnlyRefusal as exc:
         return str(exc)
-    except Exception:  # noqa: BLE001 - only the named refusal stops the read
+    except Exception:  # only the named refusal stops the read
         pass
     return None
 
@@ -543,7 +543,7 @@ def s0_reader(repo: str, counter=None):
     leaves the reader as it was."""
     refusal = overlay_ci_refusal(repo)
     if refusal is not None:
-        import manifest_invoking  # noqa: PLC0415 -- on sys.path via overlay_ci_refusal
+        import manifest_invoking  # on sys.path via overlay_ci_refusal
         raise manifest_invoking.OverlayOnlyRefusal(refusal)
 
     def read(path: str) -> tuple[int | None, str | None]:
@@ -552,10 +552,10 @@ def s0_reader(repo: str, counter=None):
             for sub in ("onboard", "gh"):
                 if str(tools / sub) not in sys.path:
                     sys.path.insert(0, str(tools / sub))
-            import _etag_cache  # noqa: PLC0415
-            from manifest_identity import account_for  # noqa: PLC0415
+            import _etag_cache
+            from manifest_identity import account_for
             account = account_for(repo)
-        except Exception:  # noqa: BLE001 - an unresolvable identity is unknown, never absent
+        except Exception:  # an unresolvable identity is unknown, never absent
             return None, None
         resp = _etag_cache.conditional_get(account, path, counter)
         return resp.status, resp.body
@@ -568,7 +568,7 @@ def _s0_json(reader, path: str):
     wrong-account read is `unknown`, never an empty run list (#894 C3)."""
     try:
         status, body = reader(path)
-    except Exception as exc:  # noqa: BLE001 - a reader exception fails closed
+    except Exception as exc:  # a reader exception fails closed
         return None, f"CI reader raised {type(exc).__name__} for {path}"
     if status not in (200, 304) or body is None:
         return None, f"CI read of {path} answered {status}"
@@ -1245,7 +1245,7 @@ MERGED_READONLY = re.compile(r"(?im)^[^\S\n]*\*\*Post-merge read-only:\*\*[^\S\n
 
 def merged_readonly_lines(body: str) -> list[str]:
     """The `**Post-merge read-only:** <reason>` lines outside any fenced block."""
-    import _standing_grant  # noqa: PLC0415 -- it imports this module at load
+    import _standing_grant  # it imports this module at load
     return [m.group(1).strip() for m in MERGED_READONLY.finditer(_standing_grant._unquoted(body))]
 
 
@@ -1460,15 +1460,15 @@ _SLOT_ENV: dict[str, str] | None = None
 
 
 def _slot_env_for(repo: str) -> dict[str, str] | None:
-    import sys  # noqa: PLC0415
-    from pathlib import Path  # noqa: PLC0415
+    import sys
+    from pathlib import Path
     onboard = str(Path(__file__).resolve().parents[1] / "onboard")
     if onboard not in sys.path:
         sys.path.insert(0, onboard)
     try:
-        from manifest_identity import slot_env_or_none  # noqa: PLC0415
+        from manifest_identity import slot_env_or_none
         return slot_env_or_none(repo)
-    except Exception:  # noqa: BLE001
+    except Exception:
         return None
 
 
@@ -1490,9 +1490,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--file", type=Path, required=True,
                         help="gate report body to check")
     args = parser.parse_args(argv)
-    import sys  # noqa: PLC0415
+    import sys
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "onboard"))
-    from manifest_identity import apply_project_identity  # noqa: PLC0415
+    from manifest_identity import apply_project_identity
     apply_project_identity(args.repo)  # harmonic-forge#804
     ok, message = check_gate_result(args.repo, args.file.read_text(encoding="utf-8"))
     print(message)

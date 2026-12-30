@@ -52,8 +52,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import operator_queue  # noqa: E402
-from turn_question import (  # noqa: E402,F401 -- moved to share with enforce_handoff_owed (harmonic-forge#1031)
+import operator_queue
+from turn_question import (  # noqa: F401 -- moved to share with enforce_handoff_owed (harmonic-forge#1031)
     _DECISIONS_HEADING_RE,
     _NO_DECISION_RE,
     _QUESTION_RES,
@@ -197,7 +197,7 @@ def main(now: datetime | None = None) -> int:
     if not isinstance(payload, dict) or payload.get("stop_hook_active"):
         return 0
     try:
-        from batch_auth import STATE_PATH, _load  # noqa: PLC0415
+        from batch_auth import STATE_PATH, _load
 
         state = _load(STATE_PATH)
     except Exception:

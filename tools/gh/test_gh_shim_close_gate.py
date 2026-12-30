@@ -23,7 +23,7 @@ HERE = Path(__file__).resolve().parent
 SHIM = HERE / "gh_shim"
 sys.path.insert(0, str(HERE.parent / "hooks"))
 
-import close_gate  # noqa: E402
+import close_gate
 
 FAKE = textwrap.dedent('''\
     #!/usr/bin/env python3

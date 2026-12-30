@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import _consumers_field as C  # noqa: E402
+import _consumers_field as C
 
 REAL_ID = "harmonic-forge.gh-argv-parser"
 

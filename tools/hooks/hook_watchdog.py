@@ -60,7 +60,7 @@ class Watchdog:
             self._done = True
             try:
                 self._on_timeout()
-            except BaseException:  # noqa: BLE001 -- the deny must still be written
+            except BaseException:  # the deny must still be written
                 print(_FALLBACK)
             finally:
                 sys.stdout.flush()

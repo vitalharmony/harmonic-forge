@@ -19,8 +19,8 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import gh_argv  # noqa: E402
-import gh_argv_adapters as A  # noqa: E402
+import gh_argv
+import gh_argv_adapters as A
 
 ROWS: dict[str, list[str]] = {
     "bound_issue": ["gh", "issue", "close", "12", "--repo", "o/r"],

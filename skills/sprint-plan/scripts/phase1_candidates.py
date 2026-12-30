@@ -17,7 +17,6 @@ from typing import Callable
 from phase1_mentions import (
     H2Region,
     Mention,
-    context,
     h2_regions,
     paragraph_span,
     sentence_span,

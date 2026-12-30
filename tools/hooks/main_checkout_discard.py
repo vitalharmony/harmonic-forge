@@ -134,9 +134,9 @@ def _main_checkout(directory: Path) -> Path | None:
             return None
         root = Path(found.stdout.strip()).resolve()
         sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "onboard"))
-        import manifest  # noqa: PLC0415 -- only once a discarding form is seen
+        import manifest  # only once a discarding form is seen
         listed = {path.resolve() for path in manifest.lane_repo_checkouts()}
-    except Exception:  # noqa: BLE001 -- an unreadable checkout or manifest allows
+    except Exception:  # an unreadable checkout or manifest allows
         return None
     return root if root in listed else None
 

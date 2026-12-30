@@ -32,8 +32,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from manifest import load  # noqa: E402
-from manifest_protocol import ManifestError  # noqa: E402
+from manifest import load
+from manifest_protocol import ManifestError
 
 LOOKUP_FAILED = 2
 
@@ -66,7 +66,7 @@ def main(argv: list[str] | None = None) -> int:
     except ManifestError as exc:
         print(f"lane3 env lookup failed: {exc}", file=sys.stderr)
         return LOOKUP_FAILED
-    except Exception as exc:  # noqa: BLE001 -- any failure is a lookup failure
+    except Exception as exc:  # any failure is a lookup failure
         print(f"lane3 env lookup failed: {type(exc).__name__}: {exc}", file=sys.stderr)
         return LOOKUP_FAILED
     if task:

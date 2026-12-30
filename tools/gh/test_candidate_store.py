@@ -16,9 +16,9 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import belt_candidates  # noqa: E402
-import candidate_store  # noqa: E402
-import deferral_store  # noqa: E402
+import belt_candidates
+import candidate_store
+import deferral_store
 
 REPO = "vitalharmony/hrse"
 KINDS, POSTERS = {"l2": ("handoff",)}, {"l2": ("l1",)}

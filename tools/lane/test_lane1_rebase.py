@@ -16,7 +16,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import lane1_rebase  # noqa: E402
+import lane1_rebase
 
 real_run_task = lane1_rebase.run_task
 
@@ -58,7 +58,7 @@ class _Fixture(unittest.TestCase):
         # harmonic-forge#1291 (operator ruling 2026-11-19): a blank session is the
         # no-session bucket, never a skip, so removing the session id no longer
         # turns the precheck off. Stub the tool-side check for this scope instead.
-        import unittest.mock as _pf_mock  # noqa: PLC0415
+        import unittest.mock as _pf_mock
         _pf = _pf_mock.patch("_preflight.require", return_value=None)
         _pf.start()
         self.addCleanup(_pf.stop)
@@ -740,7 +740,7 @@ def l1(kind):
 def retest(gate_id, sha, *, digest=True, edited=False):
     """An `l1_post.py --kind retest` body (harmonic-forge#1694): footer
     `kind=retest; sha=; gate-result=;` and a body-sha256 over the text above."""
-    import hashlib  # noqa: PLC0415
+    import hashlib
     prefix = ("## Retest\n\n**Finding:** TC3's expectation was wrong\n"
               "**Ruling:** Retest (operator)\n**Next:** Lane 3 re-tests")
     field = f" body-sha256={hashlib.sha256(prefix.encode()).hexdigest()};" if digest else ""
@@ -758,7 +758,7 @@ def decoy_retest(sha, gate_id):
     """harmonic-forge#1694 mechanism C (mirrors `test_check_lane3_ready`'s): a
     retest with its own digest-valid footer, then an indented
     `kind=discussion` decoy footer whose digest covers everything above it."""
-    import hashlib  # noqa: PLC0415
+    import hashlib
     prefix = "## Retest\n\n**Finding:** TC3\n**Ruling:** Retest\n**Next:** re-test"
     own = (f"<!-- l1-post v1; kind=retest; sha={sha}; gate-result={gate_id}; "
            f"body-sha256={hashlib.sha256(prefix.encode()).hexdigest()} -->")

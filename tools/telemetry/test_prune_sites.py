@@ -25,15 +25,15 @@ for sub in ("telemetry", "hooks", "gh", "lane", "onboard"):
     if str(TOOLS / sub) not in sys.path:
         sys.path.insert(0, str(TOOLS / sub))
 
-import archive  # noqa: E402
-import actions_retention  # noqa: E402
-import belt_candidates  # noqa: E402
-import ci_history_export as cix  # noqa: E402
-import compaction_marker  # noqa: E402
-import enforce_belt_arming  # noqa: E402
-import handoff_owed  # noqa: E402
-import lane3_audit  # noqa: E402
-import preclose_check  # noqa: E402
+import archive
+import actions_retention
+import belt_candidates
+import ci_history_export as cix
+import compaction_marker
+import enforce_belt_arming
+import handoff_owed
+import lane3_audit
+import preclose_check
 
 
 class _Root(unittest.TestCase):

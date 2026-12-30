@@ -401,7 +401,7 @@ class NoLaneTokenIsALookupFailure(unittest.TestCase):
     GhItemListError (the Tier hooks report it as LOOKUP_FAILED), never a gh call."""
 
     def test_board_env_converts_no_lane_token(self):
-        import projects_token  # noqa: PLC0415
+        import projects_token
         with unittest.mock.patch.object(projects_token, "projects_env",
                                         side_effect=projects_token.NoLaneToken("no lane token")):
             with self.assertRaises(cache.GhItemListError):

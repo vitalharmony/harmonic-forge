@@ -35,7 +35,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import ntfy  # noqa: E402
+import ntfy
 
 RECORD_RELPATH = Path(".local") / "state" / "harmonic-forge" / "lanes-paused.json"
 SCOPE = re.compile(r"tmux-spawn-[0-9a-f-]+\.scope")
@@ -220,7 +220,7 @@ def show(code: int, line: str) -> None:
     exit code. The notice crosses a public service: the line names no lane."""
     try:
         ntfy.notify(line, str(Path.home() / ntfy.REMINDER_TOPIC_RELPATH), title="Lanes", label="lanes-pause: ")
-    except Exception as exc:  # noqa: BLE001 - a missed notice never fails a pause
+    except Exception as exc:  # a missed notice never fails a pause
         print(f"lanes-pause: notice not sent: {type(exc).__name__}", file=sys.stderr)
     if code:
         argv, timeout = ["kdialog", "--title", "Lanes", "--error", line], None

@@ -28,14 +28,14 @@ sys.path.insert(0, str(HERE.parent / "precheck"))
 def main() -> int:
     try:
         payload = json.loads(sys.stdin.buffer.read().decode("utf-8"))
-    except Exception:  # noqa: BLE001 - an unreadable payload records nothing
+    except Exception:  # an unreadable payload records nothing
         return 0
     if not isinstance(payload, dict):
         return 0
     try:
-        import provenance  # noqa: PLC0415
+        import provenance
         provenance.record_prompt(payload)
-    except Exception:  # noqa: BLE001 - never blocks the prompt
+    except Exception:  # never blocks the prompt
         return 0
     return 0
 

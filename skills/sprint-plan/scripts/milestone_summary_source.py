@@ -11,13 +11,13 @@ from pathlib import Path
 # harmonic-forge#708: which repos carry release milestones, and each repo's
 # prefix, are projects.toml facts (its `milestones` and `prefix` fields), not
 # constants to repeat here. Read in manifest order so the output is stable.
-import sys as _sys  # noqa: E402
+import sys as _sys
 
 _sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools" / "onboard"))
-from manifest import load as _load_manifest  # noqa: E402
+from manifest import load as _load_manifest
 
 _sys.path.insert(0, str(Path(__file__).resolve().parent))
-import _home  # noqa: E402
+import _home
 
 _PROJECTS = [p for p in _load_manifest() if p.onboarded and p.repo]
 

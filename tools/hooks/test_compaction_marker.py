@@ -21,7 +21,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import compaction_marker as cm  # noqa: E402
+import compaction_marker as cm
 
 _FIXTURE = Path(__file__).resolve().parent / "testdata" / "sessionstart_compact.json"
 
@@ -433,7 +433,6 @@ class CompactionCountTests(unittest.TestCase):
         existed — but its existence proves a prior compaction. Seeding at 0
         counted that session's SECOND compaction as its first, suppressing the
         restart `!` for exactly the long-lived sessions R-0339 targets."""
-        import compaction_marker as cm
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)
             (path / "s.json").write_text(json.dumps(
@@ -524,7 +523,7 @@ class LaneFromCwdMatchesAPathComponent(unittest.TestCase):
             {"LANE": "1"}, "/home/mmangus/Harmonic_Projects/HRSE2-lane3/backend")
         self.assertEqual((lane, source), ("3", "cwd_override"))
         # `corpus_for` returns absolute paths; compare on the suffix.
-        gate_in = lambda lane: any(  # noqa: E731
+        gate_in = lambda lane: any(
             p.endswith("rules/testing-gate.md") for p in cm.corpus_for(lane))
         self.assertTrue(gate_in("3"), "Lane 3 must be told to re-read the gate's own rules")
         self.assertFalse(gate_in("1"), "and Lane 1 must not be — that is what makes the mislabel costly")

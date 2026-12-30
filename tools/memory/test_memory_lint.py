@@ -39,9 +39,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import memory_lint as lint  # noqa: E402
-import memory_promotion as promotion  # noqa: E402
-import session_start_summary as summary  # noqa: E402
+import memory_lint as lint
+import memory_promotion as promotion
+import session_start_summary as summary
 
 HERE = Path(__file__).resolve().parent
 TESTDATA = HERE / "testdata"

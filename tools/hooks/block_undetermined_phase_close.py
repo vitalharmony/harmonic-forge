@@ -65,17 +65,16 @@ from __future__ import annotations
 import json
 import os
 import re
-import shlex
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
-from hook_identity import repo_from_checkout as _repo_from_checkout, run_gh as _run_gh  # noqa: E402
+from hook_identity import repo_from_checkout as _repo_from_checkout, run_gh as _run_gh
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from shell_parse import strict_segments, strip_invocation_prefix  # noqa: E402
+from shell_parse import strict_segments, strip_invocation_prefix
 
 DETERMINATION_LABELS = ("shipped", "shipped-inert")
 GATED_LABELS = ("phase", "epic")
@@ -107,7 +106,7 @@ def _allow() -> None:
 def _batch_note(message: str, target_key: str | None = None) -> str:
     """Append the interrupted-batch line (harmonic-forge#509 AC3)."""
     try:
-        from batch_context import annotate  # noqa: PLC0415
+        from batch_context import annotate
 
         return annotate(message, target_key=target_key)
     except Exception:
@@ -131,7 +130,7 @@ def _gh(*args: str, cwd: str | None = None, repo: str | None = None) -> str | No
     harmonic-forge#1447: under the gh shim's strict mode (`close_gate.strict`)
     a failure raises `close_gate.GateReadError` instead, so a close or merge
     the shim gates fails closed when any read it needs cannot be made."""
-    import close_gate  # noqa: PLC0415
+    import close_gate
     gh_bin = close_gate.STATE.gh_bin
     if (gh_bin is None and shutil.which("gh") is None) or (gh_bin and not os.path.isfile(gh_bin)):
         return close_gate.unread(args, "no gh binary")
@@ -167,7 +166,7 @@ def _gh_json(*args: str, cwd: str | None = None, repo: str | None = None):
         pages = []
     if pages and all(isinstance(page, list) for page in pages):
         return [item for page in pages for item in page]
-    import close_gate  # noqa: PLC0415
+    import close_gate
     return close_gate.unread(args, "unparseable JSON")
 
 
@@ -238,7 +237,7 @@ def _bare_number(tokens: list[str]) -> str | None:
 def classify_issue_close_target(tokens: list[str]) -> tuple[str | None, str | None] | None:
     """Reuses `batch_auth.classify_issue_close`; URL-form fallback if it
     resolves no number (binding pitch-inspection change #2)."""
-    from batch_auth import _advisory_repo_target, classify_issue_close  # noqa: PLC0415
+    from batch_auth import _advisory_repo_target, classify_issue_close
 
     parsed = classify_issue_close(tokens)
     if parsed is None:
@@ -258,7 +257,7 @@ def classify_issue_close_target(tokens: list[str]) -> tuple[str | None, str | No
 
 
 def classify_pr_merge_target(tokens: list[str]) -> tuple[str | None, str | None] | None:
-    from batch_auth import _advisory_repo_target, classify_pr_merge  # noqa: PLC0415
+    from batch_auth import _advisory_repo_target, classify_pr_merge
 
     parsed = classify_pr_merge(tokens)
     if parsed is None:
@@ -406,7 +405,7 @@ def _decide(repo: str, issue: str) -> str | None:
     if shipped and inert:
         return "carries BOTH `shipped` and `shipped-inert` -- exactly one is required"
 
-    import close_gate  # noqa: PLC0415
+    import close_gate
     if shipped:
         since = _latest_label_event_time(repo, issue, "shipped")
         if since is None:
@@ -433,7 +432,7 @@ def _decide(repo: str, issue: str) -> str | None:
 
 def _batch_key(repo: str, issue: str) -> str | None:
     try:
-        from batch_auth import issue_key  # noqa: PLC0415
+        from batch_auth import issue_key
 
         return issue_key(repo, issue)
     except Exception:
@@ -445,7 +444,7 @@ def segment_verdict(raw_tokens: list[str], cwd: str | None, resolved: dict,
     """The phase decision for one command segment: `(deny text, batch key)`
     or None (harmonic-forge#1447: shared with the gh shim). `strict_repo`
     refuses a target whose repo cannot be resolved."""
-    from batch_auth import AMBIGUOUS, _protected_graphql  # noqa: PLC0415
+    from batch_auth import AMBIGUOUS, _protected_graphql
     payload_cwd = cwd
     tokens = strip_invocation_prefix(raw_tokens)
     if not tokens or Path(tokens[0]).name != "gh":

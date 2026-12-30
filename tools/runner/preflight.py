@@ -49,10 +49,10 @@ from typing import Callable
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import acceptance  # noqa: E402
-import deny_check  # noqa: E402
-import sandbox  # noqa: E402
-import te_queue  # noqa: E402
+import acceptance
+import deny_check
+import sandbox
+import te_queue
 
 kill_runner = te_queue.kill_runner
 
@@ -155,7 +155,7 @@ def parse_probe_hooks(stdout: str) -> tuple[list[str], list[str], dict | None, l
 
 def permission_probe(commands: list[str], clone: Path, transcripts: Path, agent_env: dict,
                      settings: Path, inputs: tuple[Path, ...]) -> list[str]:
-    import te_run  # noqa: PLC0415 -- te_run imports this module
+    import te_run  # te_run imports this module
     argv = te_run.launch_base(settings) + ["--model", PROBE_MODEL,
                                            "--max-budget-usd", PROBE_BUDGET]
     wrapped = sandbox.wrap(argv, clone, transcripts, profile="agent", inputs=inputs)
@@ -286,14 +286,14 @@ def item_failures(issue: int, source: Path, base: str, scratch: Path, env: dict)
         return []
 
     def guards() -> list[str]:
-        import te_run  # noqa: PLC0415 -- te_run imports this module
+        import te_run  # te_run imports this module
         return te_run.item_preconditions(issue, env, source)
 
     for name, check in (("eligibility", eligibility), ("kill bundle", bundle),
                         ("acceptance", criteria), ("item preconditions", guards)):
         try:
             found = check()
-        except Exception as exc:  # noqa: BLE001 -- one check never hides another
+        except Exception as exc:  # one check never hides another
             found = [str(exc)]
         failures += [f"F{issue} {name}: {line}" for line in found]
     return failures
@@ -307,7 +307,7 @@ def run_all(checks: list[tuple[str, Callable[[], list[str]]]],
         for name, check in group:
             try:
                 found = list(check())
-            except Exception as exc:  # noqa: BLE001 -- one check never hides another
+            except Exception as exc:  # one check never hides another
                 found = [f"{name}: could not run: {exc}"]
             record["checks"][name] = {"ok": not found, "findings": found,
                                       "fatal": kind == "failures"}

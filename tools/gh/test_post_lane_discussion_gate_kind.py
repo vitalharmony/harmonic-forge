@@ -15,9 +15,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import candidate_store  # noqa: E402  (harmonic-forge#1593: the writer)
-import post_lane_discussion as P  # noqa: E402
-import watch_lane_posts  # noqa: E402
+import candidate_store  # (harmonic-forge#1593: the writer)
+import post_lane_discussion as P
+import watch_lane_posts
 
 REPO = "vitalharmony/harmonic-forge"
 FAIL_BODY = ("## Lane 3 Gate Results — F1103\n\n"
@@ -29,7 +29,7 @@ QUOTED_BODY = ("Relaying what Lane 3 said:\n\n"
 # harmonic-forge#1920: a real lane-comment post now needs a precheck receipt
 # (`_preflight.require`, the tool-side backstop). These tests exercise what runs
 # after it, so it is stubbed here; test_post_lane_discussion_dry_run.py tests it.
-import _preflight  # noqa: E402
+import _preflight
 _BACKSTOP = unittest.mock.patch.object(_preflight, "require", return_value=None)
 
 

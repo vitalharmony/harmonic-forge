@@ -13,7 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import watch_lane_posts  # noqa: E402
+import watch_lane_posts
 
 H = "## Lane 3 Gate Results — H1 — FAIL"
 F = "````"

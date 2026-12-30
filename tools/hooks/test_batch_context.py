@@ -11,9 +11,7 @@ Two properties dominate:
 """
 from __future__ import annotations
 
-import re
 import sys
-import tempfile
 import unittest
 from unittest.mock import patch
 from datetime import datetime, timedelta, timezone
@@ -23,7 +21,7 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import batch_context as bc  # noqa: E402
+import batch_context as bc
 
 NOW = datetime(2026, 9, 7, 8, 0, tzinfo=timezone.utc)
 

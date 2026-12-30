@@ -30,7 +30,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from block_lane1_status_claims import (  # noqa: E402
+from block_lane1_status_claims import (
     bash_write_targets,
     command_segments,
     directory_change,

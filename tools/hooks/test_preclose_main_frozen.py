@@ -28,9 +28,9 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE / "testdata"))
 
-import block_missing_preclose_inspection as hook  # noqa: E402
-import migration_main_table  # noqa: E402
-import preclose_main_table  # noqa: E402
+import block_missing_preclose_inspection as hook
+import migration_main_table
+import preclose_main_table
 
 #: This file's own literal, never migration_main_table's: the guard must not read
 #: a value the branch edits (post-verdict survivor 1). Full id: a forged commit

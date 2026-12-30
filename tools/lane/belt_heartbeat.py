@@ -134,7 +134,7 @@ def _afk():
     hooks = str(Path(__file__).resolve().parent.parent / "hooks")
     if hooks not in sys.path:
         sys.path.insert(0, hooks)
-    import afk_toggle  # noqa: PLC0415
+    import afk_toggle
     return afk_toggle
 
 
@@ -142,7 +142,7 @@ def _belt_key(lane: str, workspace: object = None, scope: object = "all") -> str
     """The belt's identity from `key`, the ONE key builder; None when it cannot be built."""
     try:
         return key(lane, workspace, scope)
-    except Exception:  # noqa: BLE001
+    except Exception:
         return None
 
 
@@ -200,7 +200,7 @@ def mark_cutoff_announced(lane: str, since: str, workspace: object = None,
         with afk.Locked():
             afk._atomic_write(marker, json.dumps({"since": since}))
         return True
-    except Exception:  # noqa: BLE001
+    except Exception:
         return False
 
 
@@ -210,7 +210,7 @@ def main(argv: list[str] | None = None) -> int:
     Prints the heartbeat's age and exits 0 when it is fresh, prints `none` or the
     stale age and exits 1 otherwise. A suspenders tick re-arms the Monitor only on
     exit 1 AND no live Monitor task for the belt."""
-    import argparse  # noqa: PLC0415
+    import argparse
     parser = argparse.ArgumentParser(description=main.__doc__)
     parser.add_argument("action", choices=["read"])
     parser.add_argument("--lane", required=True)

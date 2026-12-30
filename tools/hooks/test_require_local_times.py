@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import require_local_times as hook  # noqa: E402
+import require_local_times as hook
 
 REPO = HERE.parents[1]
 NOW = datetime(2026, 12, 15, 10, 0, tzinfo=timezone.utc)

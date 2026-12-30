@@ -496,7 +496,7 @@ def accepts(recorded: dict | None, cur_head: str, cur_base: str | None = None,
             return False
         with isolated_git(directory):
             return _accepts_replay(rec_head, rec_base, cur_head, cur_base, directory, main_ref)
-    except Exception:  # noqa: BLE001 -- fail closed, see the docstring
+    except Exception:  # fail closed, see the docstring
         return False
 
 
@@ -525,12 +525,12 @@ def _accepts_replay(rec_head: str, rec_base: str, cur_head: str, cur_base: str |
             return replay_tree == head_tree or _equal_but_exempt(directory, replay_tree, head_tree)
         # harmonic-forge#1086: a conflict is accepted only when it is version-only,
         # and then only the conflicted paths are skipped in the tree comparison.
-        import _exempt_conflict  # noqa: PLC0415 -- it imports this module
+        import _exempt_conflict  # it imports this module
         if not _exempt_conflict.version_only_conflict(directory, conflicted, rec_base, rec_head,
                                                       base, cur_head):
             return False
         return _equal_but_exempt(directory, replay_tree, head_tree, skip=set(conflicted))
-    except Exception:  # noqa: BLE001 -- fail closed, see the docstring
+    except Exception:  # fail closed, see the docstring
         return False
 
 
@@ -552,7 +552,7 @@ def accepts_entry(entry: dict | None, cur_head: str, repo_dir=None,
         if ident is None:
             return bool(entry.get(sha_key)) and entry.get(sha_key) == cur_head
         return accepts(ident, cur_head, None, repo_dir, main_ref)
-    except Exception:  # noqa: BLE001
+    except Exception:
         return False
 
 
@@ -811,7 +811,7 @@ def ancestry_refusal(repo_dir=None) -> str | None:
     def check() -> str | None:
         try:
             return _ancestry_refusal(repo_dir)
-        except Exception as error:  # noqa: BLE001 -- fail closed
+        except Exception as error:  # fail closed
             return f"the ancestry check could not run ({error})."
     return _isolated(check, "the ancestry check", repo_dir)
 
@@ -998,7 +998,7 @@ def _resolved_rebase(entry: dict | None, base: str, head: str, declared, repo_di
                 "replay_tree": replay_tree, "paths": sorted(paths),
                 "resolution_diff_sha256": hashlib.sha256(diff.stdout).hexdigest(),
                 "range_diff": summary}
-    except Exception as error:  # noqa: BLE001 -- fail closed, see the docstring
+    except Exception as error:  # fail closed, see the docstring
         return f"the resolved-rebase check could not run ({error})."
 
 
@@ -1052,7 +1052,7 @@ def accepting_entry(receipt: dict | None) -> dict | None:
         if (isinstance(verdict, dict) and entry_identity(verdict) is not None and last
                 and verdict.get("pass_sha") and verdict.get("pass_sha") == last.get("sha")):
             return verdict
-    except Exception:  # noqa: BLE001 -- fail to the last pass, never to acceptance
+    except Exception:  # fail to the last pass, never to acceptance
         pass
     return last
 
@@ -1675,6 +1675,6 @@ def resolution_diff(resolved: dict, head: str, repo_dir=None) -> bytes | str:
             if hashlib.sha256(diff.stdout).hexdigest() != resolved["resolution_diff_sha256"]:
                 return "the rebuilt resolution diff does not hash to the recorded one."
             return diff.stdout
-        except Exception as error:  # noqa: BLE001 -- fail closed
+        except Exception as error:  # fail closed
             return f"the resolution diff could not be rebuilt ({error})."
     return _isolated(build, "the resolution diff", repo_dir)

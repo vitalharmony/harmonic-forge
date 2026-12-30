@@ -75,7 +75,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from compaction_marker import resolve_lane  # noqa: E402
+from compaction_marker import resolve_lane
 
 #: What each lane's belt is for, in one line. Not the protocol — the skill holds
 #: that. This is only enough for a session to know the capability exists and
@@ -181,7 +181,7 @@ def _archive_fires(lines: list[str]) -> int:
         telemetry = str(Path(__file__).resolve().parent.parent / "telemetry")
         if telemetry not in sys.path:
             sys.path.insert(0, telemetry)
-        import archive  # noqa: PLC0415
+        import archive
     except Exception:
         return 0
     records = []
@@ -213,9 +213,9 @@ def _belt_off() -> bool:
     reads as on, so a broken setting never switches this hook off."""
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "settings"))
-        import instance  # noqa: PLC0415
+        import instance
         return not instance.side_on("belt")
-    except Exception:  # noqa: BLE001
+    except Exception:
         return False
 
 
@@ -240,7 +240,7 @@ def _force_trim(total: int, bound: int, source: str, dropped: int) -> bool:
         telemetry = str(Path(__file__).resolve().parent.parent / "telemetry")
         if telemetry not in sys.path:
             sys.path.insert(0, telemetry)
-        import archive  # noqa: PLC0415
+        import archive
     except Exception:
         if total <= bound * 10:
             return False

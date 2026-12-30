@@ -10,9 +10,9 @@ from pathlib import Path
 def main() -> None:
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
-        import blind_repeat  # noqa: PLC0415
+        import blind_repeat
         blind_repeat.record(json.load(sys.stdin))
-    except Exception:  # noqa: BLE001 -- AC6: a recorder fault never affects the session
+    except Exception:  # AC6: a recorder fault never affects the session
         pass
 
 

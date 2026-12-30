@@ -13,10 +13,10 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import footer_digest  # noqa: E402
-import gate_ci  # noqa: E402
-import markdown_strip  # noqa: E402
-from retired_artifacts import RETIRED_ARTIFACTS  # noqa: E402
+import footer_digest
+import gate_ci
+import markdown_strip
+from retired_artifacts import RETIRED_ARTIFACTS
 
 #: The full marker text, not just its `kind=` field (harmonic-forge#583) --
 #: `posted-by` has to be extracted from the SAME matched span, the same way
@@ -156,7 +156,7 @@ def _comment_unedited(comment: dict) -> bool:
     """GitHub's own record shows the comment unedited (`_carry_forward.unedited`,
     harmonic-forge#1694 D108). Fails closed. The one signal an author cannot
     forge: a `body-sha256` is computed by the author."""
-    import _carry_forward  # noqa: PLC0415 -- a sibling; lazy, it imports the gate readers
+    import _carry_forward  # a sibling; lazy, it imports the gate readers
     return _carry_forward.unedited(comment)
 
 

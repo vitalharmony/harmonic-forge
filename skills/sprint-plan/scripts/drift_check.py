@@ -54,10 +54,10 @@ from typing import NamedTuple
 # module happened to be loaded.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import _home  # noqa: E402
+import _home
 
 sys.path.insert(1, str(Path(__file__).resolve().parents[3] / "tools" / "gh"))
-from release_milestone import is_release_title, release_key  # noqa: E402
+from release_milestone import is_release_title, release_key
 
 # harmonic-forge#708: these scripts are platform code, so the repos and the
 # docs come from the home checkout's .claude/sprint-plan.config.json, not

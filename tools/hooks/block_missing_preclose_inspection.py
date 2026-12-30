@@ -118,13 +118,13 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from hook_identity import (  # noqa: E402
+from hook_identity import (
     repo_from_checkout as _repo_from_checkout, run_gh as _run_gh, slot_env as _slot_env)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import gh_argv_adapters as A  # noqa: E402
-from shell_parse import command_segments, strict_segments, strip_invocation_prefix  # noqa: E402
+import gh_argv_adapters as A
+from shell_parse import command_segments, strict_segments, strip_invocation_prefix
 
 #: harmonic-forge#1433 (sticky-wicket PATCH, issuecomment-7002145817): the
 #: exemption is a closed-world allowlist of exact close shapes, never a search
@@ -194,8 +194,8 @@ def _canonical_not_planned_close(tokens: list[str]) -> bool:
 # the same module. A failure here leaves the per-call imports to fail closed.
 try:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gh"))
-    import preclose_passes as _preclose_passes  # noqa: E402,F401
-except Exception:  # noqa: BLE001
+    import preclose_passes as _preclose_passes  # noqa: F401
+except Exception:
     pass
 
 PRECLOSE_LABEL = "preclose-inspected"
@@ -228,7 +228,7 @@ def _batch_note(message: str, target_key: str | None = None,
     reintroduce the `#336` composition failure.
     """
     try:
-        from batch_context import annotate  # noqa: PLC0415
+        from batch_context import annotate
 
         return annotate(message, target_key=target_key, now=now)
     except Exception:
@@ -251,7 +251,7 @@ def _gh(*args: str, cwd: str | None = None, repo: str | None = None) -> str | No
     harmonic-forge#1447: under the gh shim's strict mode (`close_gate.strict`)
     a failure raises `close_gate.GateReadError` instead, so a close or merge
     the shim gates fails closed when any read it needs cannot be made."""
-    import close_gate  # noqa: PLC0415
+    import close_gate
     gh_bin = close_gate.STATE.gh_bin
     if (gh_bin is None and shutil.which("gh") is None) or (gh_bin and not os.path.isfile(gh_bin)):
         return close_gate.unread(args, "no gh binary")
@@ -304,7 +304,7 @@ def _gh_reading(raw_tokens: list[str], strict: bool = False,
         if result.gated and tokens[1] == "api" and _PLACEHOLDER.search(A.gh_argv.parse(tokens[1:]).positionals[0]):
             return tokens, A.Result(A.UNPROVABLE, reason="a gh placeholder in the api path names no repo")
         return tokens, result
-    except Exception as exc:  # noqa: BLE001 - any parser fault denies, never passes
+    except Exception as exc:  # any parser fault denies, never passes
         if strict:
             raise
         return tokens, A.Result(A.UNPARSEABLE, reason=f"unparseable gh call: {type(exc).__name__}")
@@ -545,7 +545,7 @@ def _redirect_only_unprovable(command: str, reads_only: bool = False) -> bool:
         total = command.count(">")
         strict = not foreign and total == tail_redirects + allowlisted_redirects
         return strict if reads_only else (total == tail_redirects or strict)
-    except Exception:  # noqa: BLE001 - a fault keeps the existing deny text
+    except Exception:  # a fault keeps the existing deny text
         return False
 
 
@@ -599,7 +599,7 @@ def issues_closed_by_pr(repo: str, pr: str) -> list[str] | None:
     if out is None:
         return None
     if not out.strip():
-        import close_gate  # noqa: PLC0415
+        import close_gate
         # harmonic-forge#1447 pass 1: an empty branch is not an answer.
         return close_gate.unread(("pr", "view", pr), "empty headRefName")
     match = BRANCH_ISSUE.match(out.strip())
@@ -640,7 +640,7 @@ def merge_issues(repo: str, pr: str) -> list[str] | str | None:
     except ValueError:
         data = None
     if not isinstance(data, dict):
-        import close_gate  # noqa: PLC0415
+        import close_gate
         return close_gate.unread(("pr", "view", pr), "unparseable title,author")
     match = TITLE_ISSUE.search(str(data.get("title") or ""))
     if (match and match.group("slug").lower() == repo.split("/")[-1].lower()
@@ -707,10 +707,10 @@ def _receipt(repo: str, issue: str) -> dict | None:
     `preclose_record.READ_SECONDS` (harmonic-forge#1869)."""
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gh"))
-        from preclose_check import find_receipt  # noqa: PLC0415
+        from preclose_check import find_receipt
         return find_receipt(repo, int(issue))
     except Exception as exc:
-        import close_gate  # noqa: PLC0415
+        import close_gate
         return close_gate.unread(("receipt", repo, issue), f"{type(exc).__name__}: {exc}")
 
 
@@ -719,9 +719,9 @@ def unread_record(repo: str, issue: str) -> str | None:
     not a missing receipt, so a refusal says which it is (harmonic-forge#1869)."""
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gh"))
-        import preclose_record  # noqa: PLC0415
-        from preclose_check import find_receipt  # noqa: PLC0415
-    except Exception:  # noqa: BLE001 -- the caller's own text stands
+        import preclose_record
+        from preclose_check import find_receipt
+    except Exception:  # the caller's own text stands
         return None
     try:
         find_receipt(repo, int(issue))
@@ -729,7 +729,7 @@ def unread_record(repo: str, issue: str) -> str | None:
         return f"{exc} No new pass is needed."
     except preclose_record.RecordUnreadable as exc:
         return f"{exc} No new pass is needed; retry when it can be read."
-    except Exception:  # noqa: BLE001 -- the same
+    except Exception:  # the same
         return None
     return None
 
@@ -820,7 +820,7 @@ def _cache_checkout(repo: str, pr: str, head_sha: str,
         # The name carries `@`, which REPO_SLUG never admits, so no clone
         # directory can share it (pass 1: `foo.lock` is a valid repo name).
         path.parent.mkdir(parents=True, exist_ok=True)
-        handle = open(_cache_lock_path(path), "a")  # noqa: SIM115 -- closed in finally
+        handle = open(_cache_lock_path(path), "a")  # closed in finally
         while True:
             try:
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -856,7 +856,7 @@ def _cache_checkout(repo: str, pr: str, head_sha: str,
                     return (f"{BASE_NOT_ON_REMOTE}:{sha}:"
                             f"{main.stdout.strip() if not main.returncode else 'unread'}")
         return str(path), deadline
-    except Exception:  # noqa: BLE001 -- a fetch that cannot finish denies
+    except Exception:  # a fetch that cannot finish denies
         return FETCH_FAILED
     finally:
         if handle is not None:
@@ -876,7 +876,7 @@ def _base_on_main(path: str, deadline: float, base: str) -> str | None:
     and ancestry refused first), never `_cache_git`: a `git replace` in the
     clone would otherwise make a foreign base read as an ancestor."""
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gh"))
-    import preclose_passes  # noqa: PLC0415
+    import preclose_passes
     main = "unread"
     try:
         with preclose_passes.isolated_git(path):
@@ -897,7 +897,7 @@ def _base_on_main(path: str, deadline: float, base: str) -> str | None:
             return None if done.returncode == 0 else f"{BASE_NOT_ON_MAIN}:{base}:{main}"
     except subprocess.TimeoutExpired:
         return FETCH_FAILED
-    except Exception:  # noqa: BLE001 -- an unreadable clone refuses
+    except Exception:  # an unreadable clone refuses
         return f"{BASE_NOT_ON_MAIN}:{base}:{main}"
 
 
@@ -934,7 +934,7 @@ def _preclose_receipt_ok(repo: str, issue: str, head_sha: str, via_pr: str | Non
     # un-review the diff the last pass covered.
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gh"))
-        import preclose_passes  # noqa: PLC0415
+        import preclose_passes
         receipt = _receipt(repo, issue)
         # harmonic-forge#1756: a rebase verdict bound to that pass accepts its
         # hand-resolved head; close_refusal still reads the last pass.
@@ -949,7 +949,7 @@ def _preclose_receipt_ok(repo: str, issue: str, head_sha: str, via_pr: str | Non
         if why_out is not None:
             why_out.append(why)
         return ok
-    except Exception:  # noqa: BLE001 -- fail closed, see above
+    except Exception:  # fail closed, see above
         return False
 
 
@@ -972,7 +972,7 @@ def _accepts_last(repo: str, head_sha: str, via_pr: str | None, last: dict | Non
     an exact head."""
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gh"))
-        import preclose_passes  # noqa: PLC0415
+        import preclose_passes
         recorded = preclose_passes.entry_identity(last)
         clone = clone_repo or repo
         # A change identity that is present but malformed (no head_sha) is
@@ -998,7 +998,7 @@ def _accepts_last(repo: str, head_sha: str, via_pr: str | None, last: dict | Non
             return False, None
         why = _base_on_main(path, deadline, recorded["merge_base_sha"])
         return why is None, why
-    except Exception:  # noqa: BLE001
+    except Exception:
         return False, None
 
 
@@ -1132,7 +1132,7 @@ def _deny_text(repo: str, issue: str, via_pr: str, head_sha: str,
     cache-clone note last (harmonic-forge#1077)."""
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gh"))
-        import preclose_passes  # noqa: PLC0415
+        import preclose_passes
         unread = unread_record(repo, issue)  # first: in strict mode _receipt raises on it
         if unread:
             return f"Blocked: PR #{via_pr}, which is for {repo}#{issue}: {unread}"
@@ -1179,7 +1179,7 @@ def _deny_text(repo: str, issue: str, via_pr: str, head_sha: str,
                          f"To rule that out, prime it and retry:\n  "
                          f"{_priming_command(repo, via_pr)}")
         return "\n\n".join(parts)
-    except Exception:  # noqa: BLE001
+    except Exception:
         return _run_pass_text(repo, issue, via_pr, head_sha)
 
 
@@ -1210,10 +1210,10 @@ def _close_block(repo: str, issue: str) -> str | None:
     otherwise label-only and stays so."""
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gh"))
-        import preclose_passes  # noqa: PLC0415
+        import preclose_passes
         return preclose_passes.close_refusal(_receipt(repo, issue))
-    except Exception as exc:  # noqa: BLE001
-        import close_gate  # noqa: PLC0415
+    except Exception as exc:
+        import close_gate
         if isinstance(exc, close_gate.GateReadError):
             raise
         return close_gate.unread(("receipt", repo, issue), f"{type(exc).__name__}: {exc}")
@@ -1289,7 +1289,7 @@ def decide_targets(targets, cwd: str | None, heads_for, *, strict_repo: bool = F
             # than the elision cap, the acting key may not even appear in the
             # list.
             try:
-                from batch_auth import issue_key  # noqa: PLC0415
+                from batch_auth import issue_key
 
                 _acting = issue_key(repo, issue)
             except Exception:

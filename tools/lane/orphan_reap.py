@@ -30,9 +30,7 @@ from __future__ import annotations
 
 import argparse
 import fcntl
-import json
 import os
-import re
 import sys
 import time
 from dataclasses import dataclass, field
@@ -223,14 +221,14 @@ def notify(summary: str, topic_file: str | None) -> None:
         print(f"orphan_reap: ntfy not sent: {NTFY_TOPIC_FILE_ENV} is not set", file=sys.stderr)
         return
     sys.path.insert(0, str(HERE))
-    from ntfy import notify as _notify  # noqa: PLC0415
+    from ntfy import notify as _notify
     _notify(summary, topic_file, "orphan-reap", label="orphan_reap: ")
 
 
 def emit_events(orphans: list[dict]) -> None:
     try:
         sys.path.insert(0, str(HERE.parent / "telemetry"))
-        import emit  # noqa: PLC0415
+        import emit
         now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         events = [{"ts": now, "source": "orphan-reap", "repo": None, "issue": None,
                    "account": None, "org": None, "actor": "orphan-reap",
@@ -239,7 +237,7 @@ def emit_events(orphans: list[dict]) -> None:
                    "attrs": {k: o[k] for k in ("pid", "ppid", "age_s", "cpu_pct", "class", "action")}}
                   for o in orphans]
         emit.emit(events)
-    except Exception as exc:  # noqa: BLE001 - telemetry never fails the run
+    except Exception as exc:  # telemetry never fails the run
         print(f"orphan_reap: telemetry not written: {type(exc).__name__}: {exc}", file=sys.stderr)
 
 

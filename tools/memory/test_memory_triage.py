@@ -26,7 +26,7 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import memory_triage as mt  # noqa: E402
+import memory_triage as mt
 
 FIXTURE = HERE / "testdata" / "triage"
 STORE = FIXTURE / "store"

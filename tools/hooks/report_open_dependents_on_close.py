@@ -37,10 +37,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from shell_parse import command_segments  # noqa: E402
+from shell_parse import command_segments
 
-import re  # noqa: E402
-import time  # noqa: E402
+import re
+import time
 
 #: One landing read plus one dependents read per close.
 READ_TIMEOUT = 20
@@ -75,8 +75,8 @@ def _closed(payload: dict, deadline: float | None = None,
     (preclose pass 1, harmonic-forge#1381): an unresolved repo or number, an
     unreadable landing check, or an error all come back as unknown, because
     silence reads as "nothing owed"."""
-    import batch_auth  # noqa: PLC0415
-    import record_tasklist_post  # noqa: PLC0415
+    import batch_auth
+    import record_tasklist_post
     command = (payload.get("tool_input") or {}).get("command") or ""
     found: list[tuple[str, str, str | None]] = []
     for segment in command_segments(command):
@@ -98,7 +98,7 @@ def _closed(payload: dict, deadline: float | None = None,
                 found.append((repo, close[1], "time budget spent"))
                 continue
             landed = batch_auth.action_landed("close", repo, close[1])
-        except Exception as exc:  # noqa: BLE001 - reported, never silent
+        except Exception as exc:  # reported, never silent
             found.append(("?", number, f"the close could not be checked ({type(exc).__name__})"))
             continue
         if landed is True:
@@ -159,7 +159,7 @@ def _unparsed(command: str) -> bool:
     whole; it never offsets a count from another segment. Plus one guard that
     compares the regex with itself: mentions in the raw command beyond those
     in the segments mean the segmenter dropped text."""
-    import batch_auth  # noqa: PLC0415
+    import batch_auth
     seen = 0
     for segment in command_segments(command):
         mentions = len(_CLOSE_MENTION.findall(" ".join(segment)))
@@ -180,7 +180,7 @@ def main() -> int:
         return 0
     try:
         found = lines(payload)
-    except Exception:  # noqa: BLE001 - never silent on a close it could not finish
+    except Exception:  # never silent on a close it could not finish
         command = (payload.get("tool_input") or {}).get("command") or ""
         found = [CATCH_ALL] if _CLOSE_MENTION.search(command) else []
     if found:

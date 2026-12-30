@@ -26,9 +26,9 @@ def load(name: str):
 post = load("l1_post")
 snap = post._route_snapshot  # the module object l1_post itself calls, so patches reach it
 sys.path.insert(0, str(ROOT.parent / "telemetry"))
-import emit  # noqa: E402
-import gates  # noqa: E402
-import route_store  # noqa: E402
+import emit
+import gates
+import route_store
 
 REPO = "vitalharmony/harmonic-forge"
 KEY = f"{REPO}#1231"

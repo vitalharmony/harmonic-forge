@@ -20,8 +20,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE.parent / "onboard"))
 
-import manifest_identity as mi  # noqa: E402
-import run_tests  # noqa: E402
+import manifest_identity as mi
+import run_tests
 
 
 class HermeticIdentityProbeGuard(unittest.TestCase):

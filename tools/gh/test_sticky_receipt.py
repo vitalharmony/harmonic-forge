@@ -13,9 +13,9 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import l1_post  # noqa: E402
-import sticky_receipt as sr  # noqa: E402
-import watch_lane_posts as belt  # noqa: E402
+import l1_post
+import sticky_receipt as sr
+import watch_lane_posts as belt
 
 REPO, ISSUE = "vitalharmony/openclaw-projects", 35
 
@@ -611,7 +611,7 @@ class RebaseTests(ReceiptHome):
         self.assertIsNone(sr.refusal(REPO, ISSUE, thread, kind="rework", rework_kind="correction"))
 def signed(text, fields):
     """An l1_post-shaped body: `text`, then a footer whose body-sha256 covers it."""
-    import hashlib  # noqa: PLC0415
+    import hashlib
     digest = hashlib.sha256(text.rstrip("\n").encode()).hexdigest()
     return text.rstrip("\n") + f"\n\n<!-- l1-post v1; {fields}; body-sha256={digest} -->"
 
@@ -633,7 +633,7 @@ class ProvenanceTests(ReceiptHome):
         self.assertEqual([r[0] for r in sr.rounds(thread)], [1, 2])
 
     def test_a_ac1_verify_body_sha256_rejects_the_issue_example(self):
-        import check_lane3_ready as clr  # noqa: PLC0415
+        import check_lane3_ready as clr
         self.assertFalse(clr.verify_body_sha256({"body": ISSUE_EXAMPLE}))
         self.assertTrue(clr.verify_body_sha256({"body": REAL}))
 
@@ -669,7 +669,7 @@ class ProvenanceTests(ReceiptHome):
                 self.assertEqual(sr._open_rounds([gate(1, "FAIL"), {"id": 2, "body": body}], None), ([1], True))
 
     def test_a_digestless_footer_appended_to_an_edited_body_fails_verify(self):
-        import check_lane3_ready as clr  # noqa: PLC0415
+        import check_lane3_ready as clr
         edited = REAL.replace("**Finding:** f", "**Finding:** f, edited") + "\n\n<!-- l1-post v1; kind=discussion -->"
         self.assertFalse(clr.verify_body_sha256({"body": edited}))
         plain = "## Note\n\ntext\n\n<!-- l1-post v1; kind=discussion; posted-by=LANE1 -->"
@@ -747,8 +747,8 @@ class F1060PrecloseTests(ReceiptHome):
 # not apply, so the outcome cannot depend on the caller's
 # CLAUDE_CODE_SESSION_ID (set in any Claude session and in kill_check runs).
 # Child processes inherit the stripped environment.
-import os as _os  # noqa: E402
-from unittest import mock as _session_mock  # noqa: E402
+import os as _os
+from unittest import mock as _session_mock
 
 _NO_SESSION_PATCH = _session_mock.patch.dict(_os.environ)
 # harmonic-forge#1291 (operator ruling 2026-11-19): a blank session is the
@@ -757,13 +757,13 @@ _NO_SESSION_PATCH = _session_mock.patch.dict(_os.environ)
 _PREFLIGHT_PATCH = _session_mock.patch("_preflight.require", return_value=None)
 
 
-def setUpModule():  # noqa: N802
+def setUpModule():
     _NO_SESSION_PATCH.start()
     _os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
     _PREFLIGHT_PATCH.start()
 
 
-def tearDownModule():  # noqa: N802
+def tearDownModule():
     _PREFLIGHT_PATCH.stop()
     _NO_SESSION_PATCH.stop()
 
@@ -798,7 +798,7 @@ class RepeatFireTests(ReceiptHome):
 
     def setUp(self):
         super().setUp()
-        import subprocess  # noqa: PLC0415
+        import subprocess
         store = tempfile.TemporaryDirectory()
         self.addCleanup(store.cleanup)
         self.tmp = Path(store.name)
@@ -821,10 +821,10 @@ class RepeatFireTests(ReceiptHome):
         self.during_call = None
         self.comment_body = None
         sr._lane_path()
-        import build_cross_family_brief as builder  # noqa: PLC0415
+        import build_cross_family_brief as builder
         self.builder = builder
         sys.path.insert(0, str(Path(sr.__file__).resolve().parent.parent / "models"))
-        import resolve_model  # noqa: PLC0415
+        import resolve_model
         for target, attr, value in ((builder, "sticky_brief", lambda *a, **k: BRIEF),
                                     (resolve_model, "resolve", lambda family: ASTRA),
                                     (sr, "_run_call", self._fake_call)):
@@ -985,7 +985,7 @@ class RepeatFireTests(ReceiptHome):
         at the PR head made by this run, so the caller's checkout being off
         the head, dirty (tracked or untracked) or changed during the call never
         reaches the reviewer; the snapshot is removed afterwards."""
-        import subprocess  # noqa: PLC0415
+        import subprocess
 
         def git(*argv, cwd=None):
             return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *argv],
@@ -1020,7 +1020,7 @@ class RepeatFireTests(ReceiptHome):
     def test_a_failed_snapshot_removal_is_cleaned_up_by_hand(self):
         """Post-verdict row 1: a `worktree remove` that fails (here, a locked
         worktree) never leaves the snapshot or its registration behind."""
-        import subprocess  # noqa: PLC0415
+        import subprocess
 
         def lock():
             subprocess.run(["git", "worktree", "lock", self.call_cwd], cwd=self.repo, check=True,
@@ -1234,7 +1234,7 @@ class RepeatFireTests(ReceiptHome):
         self.assertEqual((self.calls, self.refused()), (0, []))
 
     def test_the_lock_is_exclusive(self):
-        import fcntl  # noqa: PLC0415
+        import fcntl
         with sr.receipt_lock():
             with open(sr.receipt_dir() / ".lock", "a", encoding="utf-8") as other:
                 with self.assertRaises(BlockingIOError):
@@ -1268,7 +1268,7 @@ class RepeatFireTests(ReceiptHome):
         self.xf()
         self.comment_body = "## Sticky-wicket ruling: PATCH"
         self.assertEqual(self._operator(dry_run=True)[0], 0)
-        import _preflight  # noqa: PLC0415
+        import _preflight
         with mock.patch.object(_preflight, "require", return_value="no live precheck receipt"), \
                 self.assertRaises(SystemExit):
             self._operator()
@@ -1296,7 +1296,7 @@ class RepeatFireTests(ReceiptHome):
         """Pass-1 finding: argparse must not expand `--op` to the gated
         `--operator-ruling`, which the precheck gate matches literally. R3:
         the retired `--envelope` is rejected too."""
-        import subprocess  # noqa: PLC0415
+        import subprocess
         for flag in (["--op"], ["--operator"], ["--operator-rul"], ["--envelope", "e.jsonl"]):
             with self.subTest(flag=flag):
                 run = subprocess.run([sys.executable, sr.__file__, "record", *flag, "--repo", REPO,
@@ -1309,7 +1309,7 @@ class RepeatFireTests(ReceiptHome):
     def test_the_gate_classifies_the_operator_ruling_as_its_gated_mode(self):
         """The real registry and classifier, no mock."""
         sys.path.insert(0, str(Path(sr.__file__).resolve().parent.parent / "precheck"))
-        import gate_receipt  # noqa: PLC0415
+        import gate_receipt
         tool = gate_receipt.precheck_tool(sr.TOOL_PATH)
         argv = ["record", "--operator-ruling", "--repo", REPO, "--issue", str(ISSUE), "--through", "70",
                 "--verdict", "PATCH", "--comment-url", "u"]

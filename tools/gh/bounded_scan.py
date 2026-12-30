@@ -38,8 +38,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "hooks"))
-import gh_scan_patterns  # noqa: E402
-import scan_grant  # noqa: E402
+import gh_scan_patterns
+import scan_grant
 
 FLOOR = 1000
 STALE_SECONDS = 15 * 60

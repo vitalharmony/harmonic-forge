@@ -18,15 +18,15 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import _etag_cache  # noqa: E402
-import belt_mechanics  # noqa: E402
-import candidate_store  # noqa: E402
-import gh_budget  # noqa: E402
-import gh_copy  # noqa: E402
-import gh_read  # noqa: E402
-import watch_lane_posts as W  # noqa: E402
-from test_etag_cache import FakeGitHub  # noqa: E402
-from test_gh_copy import REPO, Case  # noqa: E402
+import _etag_cache
+import belt_mechanics
+import candidate_store
+import gh_budget
+import gh_copy
+import gh_read
+import watch_lane_posts as W
+from test_etag_cache import FakeGitHub
+from test_gh_copy import REPO, Case
 
 NEW = "vitalharmony/hrse"
 HANDOFF = "## Handoff\n\n<!-- l1-post v1; kind=handoff; posted-by=LANE1 -->"

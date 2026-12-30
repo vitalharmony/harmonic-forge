@@ -21,7 +21,7 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import replay_harness as rh  # noqa: E402
+import replay_harness as rh
 
 DESIGN = HERE / "layersets" / "design-v1.json"
 COMMAND_MARK = "uniquecommandmark"

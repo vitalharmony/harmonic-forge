@@ -10,7 +10,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "hooks"))
-import batch_provenance  # noqa: E402
+import batch_provenance
 
 MOD = HERE / "mod" / "hooks" / "register.ts"
 

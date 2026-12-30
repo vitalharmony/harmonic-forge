@@ -35,10 +35,10 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gh"))
-from preclose_check import HIGH_BLAST_PATTERNS  # noqa: E402
+from preclose_check import HIGH_BLAST_PATTERNS
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "onboard"))
-import manifest_scope  # noqa: E402
+import manifest_scope
 
 PRODUCT_PREFIXES = ("backend/", "frontend/")
 TE_LABEL = "tooling-exception"

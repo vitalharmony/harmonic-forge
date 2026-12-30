@@ -191,7 +191,7 @@ def _runtime_forge_root() -> str:
     hooks = str(Path(__file__).resolve().parents[1] / "hooks")
     if hooks not in sys.path:
         sys.path.insert(0, hooks)
-    import hook_forge_root  # noqa: PLC0415
+    import hook_forge_root
     return str(hook_forge_root.resolve(__file__))
 
 
@@ -248,7 +248,7 @@ def _load_tasks(mise_toml: Path) -> dict:
     onboard = str(Path(__file__).resolve().parents[1] / "onboard")
     if onboard not in sys.path:
         sys.path.append(onboard)
-    import lane_tasks  # noqa: PLC0415
+    import lane_tasks
     if lane_tasks.has_include(data):
         # harmonic-forge#2264: the repo's own version of a shared task wins, as in mise.
         # Read from this checkout, not the include's root, as `_runtime_forge_root` is.

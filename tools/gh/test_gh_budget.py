@@ -12,11 +12,11 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "telemetry"))
-import _etag_cache  # noqa: E402
-import belt_mechanics  # noqa: E402
-import extract_threads  # noqa: E402
-import gh_budget as B  # noqa: E402
-import gh_scan_patterns  # noqa: E402
+import _etag_cache
+import belt_mechanics
+import extract_threads
+import gh_budget as B
+import gh_scan_patterns
 
 ME = "vitalharmony"
 

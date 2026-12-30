@@ -16,7 +16,7 @@ from pathlib import Path
 HOOK = Path(__file__).parent / "block_raw_board_scan.py"
 
 sys.path.insert(0, str(Path(__file__).parent))
-import block_raw_board_scan as guard  # noqa: E402
+import block_raw_board_scan as guard
 
 
 def _run(command: str) -> dict:

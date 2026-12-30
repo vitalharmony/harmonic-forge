@@ -413,7 +413,6 @@ class StaleSkillDirTests(unittest.TestCase):
     the move. That, and only that, is replaced with the platform link."""
 
     def setUp(self) -> None:
-        import subprocess
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.project = Path(self._tmp.name)
@@ -485,7 +484,6 @@ class SiblingCheckoutLinkTests(unittest.TestCase):
 
     def _git(self, repo: Path, *args: str) -> None:
         import os
-        import subprocess
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t.invalid",
                         *args], check=True, capture_output=True, env=env)

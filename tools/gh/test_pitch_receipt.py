@@ -15,8 +15,8 @@ from unittest.mock import patch
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import pitch_receipt  # noqa: E402
-from test_l1_post_handoff import post  # noqa: E402
+import pitch_receipt
+from test_l1_post_handoff import post
 
 REPO, ISSUE = "vitalharmony/harmonic-forge", 9838
 TE = {"tooling", "tooling-exception"}

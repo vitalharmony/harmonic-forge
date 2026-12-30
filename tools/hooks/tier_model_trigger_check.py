@@ -63,11 +63,11 @@ from pathlib import Path
 
 HOOKS_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(HOOKS_DIR))
-import expand_lane_shorthand  # noqa: E402
-import model_tier_gate  # noqa: E402
-import repos  # noqa: E402
-import route_floor_marker  # noqa: E402
-import session_model  # noqa: E402
+import expand_lane_shorthand
+import model_tier_gate
+import repos
+import route_floor_marker
+import session_model
 
 _MAX_TIER_READS = 6
 # Per board read. `_MAX_TIER_READS * _READ_TIMEOUT_SECONDS` stays under the
@@ -186,10 +186,10 @@ def _board_owners() -> dict[str, str]:
     """`{owner/name: board_owner}` from `projects.toml`; empty if the manifest cannot load."""
     try:
         sys.path.insert(0, str(HOOKS_DIR.parent / "onboard"))
-        from manifest import repo_boards  # noqa: PLC0415
+        from manifest import repo_boards
 
         return {repo.lower(): board[0] for repo, board in repo_boards().items()}
-    except Exception:  # noqa: BLE001
+    except Exception:
         return {}
 
 
@@ -202,10 +202,10 @@ def _boards() -> dict[str, str]:
     harmonicarchitect against harmonicarchitect's board rather than skipped."""
     try:
         sys.path.insert(0, str(HOOKS_DIR.parent / "onboard"))
-        from manifest import repo_boards  # noqa: PLC0415
+        from manifest import repo_boards
 
         return {repo.lower(): board[1] for repo, board in repo_boards().items()}
-    except Exception:  # noqa: BLE001
+    except Exception:
         return {repo.lower(): number
                 for repo, number in model_tier_gate.HINTED_TARGETS.values()}
 
@@ -246,10 +246,10 @@ def lookup_tier(repo: str, number: int, boards: dict[str, str], ttl: float = 0):
     env = None
     try:
         sys.path.insert(0, str(HOOKS_DIR))
-        import hook_identity  # noqa: PLC0415
+        import hook_identity
 
         env = hook_identity.slot_env(repo)  # the repo's own slot, or None to inherit
-    except Exception:  # noqa: BLE001 -- a hook must never fail on identity resolution
+    except Exception:  # a hook must never fail on identity resolution
         env = None
     slot_env = env
     if env is None:
@@ -508,7 +508,7 @@ def main() -> None:
         if not isinstance(payload, dict):
             return
         result = run(payload)
-    except Exception as exc:  # noqa: BLE001 -- fail open on the hook's own bugs only
+    except Exception as exc:  # fail open on the hook's own bugs only
         print(f"tier_model_trigger_check: internal error, allowing: {exc!r}", file=sys.stderr)
         return
     if result:

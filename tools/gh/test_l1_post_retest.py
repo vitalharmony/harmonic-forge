@@ -31,9 +31,9 @@ def load(name: str):
 
 
 l1_post = load("l1_post")
-import _retest  # noqa: E402
-import lane1_rebase  # noqa: E402
-import watch_lane_posts as watch  # noqa: E402
+import _retest
+import lane1_rebase
+import watch_lane_posts as watch
 
 SCRIPT = ROOT / "l1_post.py"
 CHILD_ENV = {**os.environ, "HARMONIC_FORGE_TESTING": "1"}
@@ -305,7 +305,7 @@ class MainWiringTests(unittest.TestCase):
     `steps.append` for `retest` in `main()` posts and fails these."""
 
     def run_main(self, comments, body=RETEST_BODY, gate_id=10):
-        import check_lane3_ready  # noqa: PLC0415 -- the module refuse_retest imports
+        import check_lane3_ready  # the module refuse_retest imports
         argv = ["l1_post.py", "--kind", "retest", "--issue", "7", "--sha", SHA,
                 "--branch", "feat/7-thing", "--file", "/x", "--gate-result", str(gate_id)]
         with mock.patch.object(sys, "argv", argv), mock.patch.dict(os.environ, {"LANE": "1"}), \
@@ -372,7 +372,7 @@ class KindTablesTests(unittest.TestCase):
     def test_never_refuse_posts_attributes_it_to_lane1(self):
         """Kill check 12: dropping `retest` from `L1_KINDS`."""
         sys.path.insert(0, str(ROOT.parent / "precheck"))
-        import never_refuse_posts  # noqa: PLC0415
+        import never_refuse_posts
         self.assertIn("retest", never_refuse_posts.L1_KINDS)
         kind, posted_by = never_refuse_posts.marker_fields(self.BODY)
         self.assertEqual(never_refuse_posts.lane_of(kind, posted_by), "LANE1")

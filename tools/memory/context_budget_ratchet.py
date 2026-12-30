@@ -74,7 +74,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "onboard"))
 
-from context_budget import BYTES_PER_TOKEN, _platform_rule_sources, surface  # noqa: E402
+from context_budget import BYTES_PER_TOKEN, _platform_rule_sources, surface
 
 #: Measured: harmonic-forge#497 put a compacted session at ~12k surviving
 #: tokens; at 4 bytes/token that is ~48,000 bytes of room.
@@ -470,7 +470,7 @@ def update(repo: Path) -> str:
 
 def coverage() -> tuple[int, str]:
     """Every onboarded repo, with unmeasured ones named (spec item 6)."""
-    from manifest import load as load_manifest  # noqa: E402
+    from manifest import load as load_manifest
 
     lines = ["context budget coverage"]
     unmeasured: list[str] = []

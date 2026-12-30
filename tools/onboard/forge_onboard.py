@@ -54,14 +54,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 # there shadows a module of this directory.
 sys.path.append(str(Path(__file__).resolve().parents[1] / "settings"))
 
-import forge_onboard_gh_shim  # noqa: E402
-import forge_onboard_identity  # noqa: E402
-import forge_onboard_skills  # noqa: E402
-import instance  # noqa: E402
-import lane_tasks  # noqa: E402
-from required_hooks import REQUIRED_HOOKS, required_hook_gaps  # noqa: E402,F401
-from hook_targets import _hook_commands, unresolvable_hook_targets  # noqa: E402,F401  (#1307)
-from manifest import (  # noqa: E402
+import forge_onboard_gh_shim
+import forge_onboard_identity
+import forge_onboard_skills
+import instance
+import lane_tasks
+from required_hooks import REQUIRED_HOOKS, required_hook_gaps  # noqa: F401
+from hook_targets import _hook_commands, unresolvable_hook_targets  # noqa: F401  (#1307)
+from manifest import (
     ManifestError, Project, check_prefix_agreement, load, prefixes,
 )
 
@@ -679,7 +679,7 @@ def check_directives(project: Project) -> Check:
     try:
         with contextlib.redirect_stderr(captured):
             delivered = forge_onboard_skills.load_sync_rules(platform_source())._verify_rules(project.checkout)
-    except Exception as exc:  # noqa: BLE001 -- reported, never swallowed
+    except Exception as exc:  # reported, never swallowed
         return Check("directives", FAIL, f"cannot check the rules: {exc}")
     if not delivered:
         return Check("directives", FAIL, captured.getvalue().splitlines()[0])

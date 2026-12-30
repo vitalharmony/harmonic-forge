@@ -34,7 +34,7 @@ for _p in (str(HERE), str(ONBOARD), str(HERE.parent.parent)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-import archive  # noqa: E402
+import archive
 
 FULL_RETENTION_DAYS = 400
 SOURCE = "ci-history"
@@ -177,8 +177,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     args = parser.parse_args(argv)
     only = {r.lower() for r in args.repo} if args.repo else None
 
-    import manifest  # noqa: PLC0415
-    from manifest_identity import apply_project_identity  # noqa: PLC0415
+    import manifest
+    from manifest_identity import apply_project_identity
 
     report: list[dict] = []
     failed = False

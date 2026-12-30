@@ -17,7 +17,7 @@ HERE = Path(__file__).resolve().parent
 HOOKS_DIR = HERE.parents[1] / "hooks"
 if str(HOOKS_DIR) not in sys.path:
     sys.path.insert(0, str(HOOKS_DIR))
-import tier_model_stop_backstop as backstop  # noqa: E402
+import tier_model_stop_backstop as backstop
 
 MARKER_RE = re.compile(r"\[f1644-row:([a-z0-9_]+)\]")
 

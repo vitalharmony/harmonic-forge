@@ -17,7 +17,7 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import pieces as P  # noqa: E402
+import pieces as P
 
 CORE, OPERATOR = "pieces.core.toml", "pieces.operator.toml"
 #: The two hooks piece 3a delivers.

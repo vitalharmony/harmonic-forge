@@ -39,9 +39,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "settings"))
-import batch_auth  # noqa: E402
-import roots  # noqa: E402  (harmonic-forge#1529: total, never raises)
-from hook_identity import slot_env  # noqa: E402
+import batch_auth
+import roots  # (harmonic-forge#1529: total, never raises)
+from hook_identity import slot_env
 
 ROOT_ENV = "STALE_WORKTREE_ROOT"
 #: None when instance.toml `projects_root` is unset (harmonic-forge#1529).

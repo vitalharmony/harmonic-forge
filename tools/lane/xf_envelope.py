@@ -24,7 +24,7 @@ _HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(_HERE.parent / "hooks"))
 # harmonic-forge#939: the Claude verify reviewer is accepted by the model-tier
 # gate's reviewed family allowlist, not a second pin of its own.
-from model_tier_gate import claude_model_is_high  # noqa: E402
+from model_tier_gate import claude_model_is_high
 
 
 def records(path: str, who: str = "preclose-check") -> list[dict]:
@@ -173,7 +173,7 @@ def normalized_issue(value: object) -> str | None:
     key = _ISSUE_KEY.match(text)
     if not key:
         return None
-    import expand_lane_shorthand as els  # noqa: PLC0415
+    import expand_lane_shorthand as els
     doc = _HERE.parents[1] / "rules" / "lane-shorthand.md"
     repo, _account = els.parse_repo_prefixes(doc.read_text(encoding="utf-8")).get(
         key.group(1).upper(), ("", ""))

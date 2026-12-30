@@ -24,9 +24,9 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import never_refuse_sample as nrs  # noqa: E402
-import replay_harness as rh  # noqa: E402
-import secret_scan  # noqa: E402
+import never_refuse_sample as nrs
+import replay_harness as rh
+import secret_scan
 
 REPO = HERE.parents[1]
 HOME = "/home/fixture-user"

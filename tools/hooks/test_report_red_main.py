@@ -16,7 +16,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent))
-import report_red_main as m  # noqa: E402
+import report_red_main as m
 
 
 def green_run(cmd):

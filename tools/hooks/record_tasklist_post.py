@@ -20,8 +20,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import tasklist_owed as owed  # noqa: E402
-from shell_parse import command_segments, strip_invocation_prefix  # noqa: E402
+import tasklist_owed as owed
+from shell_parse import command_segments, strip_invocation_prefix
 
 _PR_URL = re.compile(r"github\.com/([^/\s]+/[^/\s]+)/pull/(\d+)")
 _TITLE_FLAGS = ("--title", "-t")
@@ -35,7 +35,7 @@ def _output(payload: dict) -> str:
 
 
 def _title_key(tokens: list[str], pr_repo: str) -> str | None:
-    import batch_auth  # noqa: PLC0415
+    import batch_auth
     title = next((tokens[i + 1] for i, t in enumerate(tokens[:-1]) if t in _TITLE_FLAGS), "")
     title = title or next((t.split("=", 1)[1] for t in tokens  # --title=..., -t=...
                            if t.split("=", 1)[0] in _TITLE_FLAGS and "=" in t), "")
@@ -74,7 +74,7 @@ def _advisory_repo(segment: list[str], parsed: str | None, payload: dict) -> str
     """A close/merge's marker repo: the one its repo flags name
     (`batch_auth._advisory_repo_target`, harmonic-forge#1339 ruling 2026-11-12); None
     (skip) when they disagree; cwd only when no repo flag is present."""
-    import batch_auth  # noqa: PLC0415
+    import batch_auth
     named = batch_auth._advisory_repo_target(strip_invocation_prefix(segment))
     if named is batch_auth.AMBIGUOUS:
         return None
@@ -84,7 +84,7 @@ def _advisory_repo(segment: list[str], parsed: str | None, payload: dict) -> str
 def _cwd_repo(payload: dict) -> str | None:
     """The repository `gh` itself would use when no repo flag is given
     (preclose pass 1: a bare `gh issue close N` recorded nothing)."""
-    import subprocess  # noqa: PLC0415
+    import subprocess
     cwd = payload.get("cwd") or os.getcwd()
     try:
         done = subprocess.run(["gh", "repo", "view", "--json", "nameWithOwner", "-q",
@@ -105,7 +105,7 @@ def events(payload: dict, on_event=None) -> list[tuple[str, str]]:
     entry update, and Stop treats every marker alike. `on_event` is called as
     each one is found, so a hook killed at its timeout keeps every marker
     already written; a killed write is recorded again by the next post."""
-    import batch_auth  # noqa: PLC0415
+    import batch_auth
     command = (payload.get("tool_input") or {}).get("command") or ""
     found: list[tuple[str, str]] = []
 

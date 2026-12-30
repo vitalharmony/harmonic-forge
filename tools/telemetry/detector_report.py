@@ -39,9 +39,9 @@ sys.path.insert(0, str(ROOT / "tools" / "rules"))
 sys.path.insert(0, str(ROOT / "tools" / "memory"))
 sys.path.insert(0, str(ROOT / "tools" / "runner"))
 
-import query_rules  # noqa: E402
-from capture_failure import default_log_path  # noqa: E402
-from te_run import BASE_CHECK_ROOT  # noqa: E402
+import query_rules
+from capture_failure import default_log_path
+from te_run import BASE_CHECK_ROOT
 
 INSTALL_HINT = "pip install --user duckdb==1.5.6"
 UNRESOLVED = "unresolved"

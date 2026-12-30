@@ -26,8 +26,8 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gh"))
 
-import enforce_handoff_owed as hook  # noqa: E402
-import handoff_owed  # noqa: E402
+import enforce_handoff_owed as hook
+import handoff_owed
 
 REPO = "vitalharmony/harmonic-forge"
 GH_ISSUE = Path(__file__).resolve().parent.parent / "gh" / "gh_issue.py"
@@ -658,7 +658,7 @@ class F1691StoreGuard(_TempStore):
 
     def test_s7_a_sibling_redirect_never_appends_to_the_production_log(self):
         root = Path(self._tmp.name)
-        issue = lambda r, i, t: (  # noqa: E731
+        issue = lambda r, i, t: (
             {"state": "open", "created_at": "2026-11-29T10:00:00Z", "comments": []}, "")
         with mock.patch.object(handoff_owed, "REAL_OWED_DIR", root / "handoff_owed_real"), \
              mock.patch.object(handoff_owed, "OWED_DIR", root / "handoff_owed_sibling"):

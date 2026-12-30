@@ -4,7 +4,6 @@ No test touches the network, a real CLI or the real npm root: every binary the
 checked-in registry names is a fake under a temporary home."""
 import json
 import os
-import re
 import shutil
 import stat
 import subprocess
@@ -16,7 +15,7 @@ from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import cli_update  # noqa: E402
+import cli_update
 
 SERVICE = HERE / "systemd" / "forge-cli-update.service"
 

@@ -25,10 +25,10 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import block_data_migration_close as mig  # noqa: E402
-import block_missing_preclose_inspection as pre  # noqa: E402
-import close_gate  # noqa: E402
-import gh_argv  # noqa: E402
+import block_data_migration_close as mig
+import block_missing_preclose_inspection as pre
+import close_gate
+import gh_argv
 
 REPO = "o/r"
 PATCH = "gh api -X PATCH repos/o/r/issues/5"

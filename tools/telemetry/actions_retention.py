@@ -69,8 +69,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--manifest", type=Path, default=None)
     args = parser.parse_args(argv)
 
-    import manifest  # noqa: PLC0415
-    from manifest_identity import apply_project_identity  # noqa: PLC0415
+    import manifest
+    from manifest_identity import apply_project_identity
 
     rows = []
     for project in manifest.load(args.manifest):

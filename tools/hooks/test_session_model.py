@@ -15,8 +15,8 @@ from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-import record_session_model  # noqa: E402
-import session_model as sm  # noqa: E402
+import record_session_model
+import session_model as sm
 
 # Shapes copied from real Claude Code 2.1.270 transcripts (2026-09-14).
 ATTACHMENT_OPUS = {

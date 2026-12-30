@@ -87,15 +87,15 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "lane"))
 sys.path.insert(0, str(HERE.parent / "telemetry"))
 sys.path.insert(0, str(HERE.parent / "gh"))
-import acceptance  # noqa: E402
-import deny_check  # noqa: E402
-import gate_ci  # noqa: E402
-import preflight  # noqa: E402
-import provision  # noqa: E402
-import sandbox  # noqa: E402
-import queue_state  # noqa: E402
-import te_queue  # noqa: E402
-import verdict  # noqa: E402
+import acceptance
+import deny_check
+import gate_ci
+import preflight
+import provision
+import sandbox
+import queue_state
+import te_queue
+import verdict
 
 SOURCE = HERE.parent.parent
 provision_clone = provision.provision_clone
@@ -303,10 +303,10 @@ def record_attrib(session_id: str, issue: int, run_id: object, started: str) -> 
     agent ran and dated at its start so every call in the run joins to it.
     Never fails the run."""
     try:
-        import attrib  # noqa: E402 -- tools/telemetry is on sys.path
+        import attrib  # tools/telemetry is on sys.path
         attrib.append(session_id, f"{te_queue.REPO}#{issue}", "te-runner", run_id, "te-run",
                       ts=started)
-    except BaseException:  # noqa: BLE001
+    except BaseException:
         pass
 
 
@@ -566,6 +566,7 @@ CHECK_STEPS: tuple[tuple[str, str], ...] = (
     ("check_doc_refs", 'test ! -f tools/docs/check_doc_refs.py || python3 tools/docs/check_doc_refs.py || { echo "[PRECHECK] FAILED: check_doc_refs.py; the full check did not run" >&2; exit 1; }'),
     ("check_file_size", 'test ! -f tools/rules/check_file_size.py || python3 tools/rules/check_file_size.py || { echo "[PRECHECK] FAILED: check_file_size.py; the full check did not run" >&2; exit 1; }'),
     ("move_only", 'test ! -f tools/refactor/move_only.py || python3 tools/refactor/move_only.py || { echo "[PRECHECK] FAILED: move_only.py; the full check did not run" >&2; exit 1; }'),
+    ("ruff_check", 'ruff check --no-cache . || { echo "[PRECHECK] FAILED: ruff check --no-cache .; the full check did not run" >&2; exit 1; }'),
     ("precheck_banner", 'echo "[PRECHECK] effects registry and rules scripts clean"'),
     ("py_compile_tools", "find tools -name '*.py' -print0 | xargs -0 -n1 python3 -m py_compile"),
     ("py_compile_sync_rules", "python3 -m py_compile sync_rules.py"),
@@ -791,7 +792,7 @@ def self_flag(result: dict | None) -> str:
 
 
 def emit_event(issue: int, head: str, extra: dict, cost: object) -> None:
-    import emit  # noqa: PLC0415 -- telemetry is best-effort and imported late
+    import emit  # telemetry is best-effort and imported late
     try:
         emit.emit([{"ts": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                     "source": "te-runner", "repo": te_queue.REPO, "issue": issue,
@@ -804,7 +805,7 @@ def emit_event(issue: int, head: str, extra: dict, cost: object) -> None:
                               "total_cost_usd": cost if isinstance(cost, (int, float)) else -1,
                               "permission_denials": (extra.get("facts") or {}).get(
                                   "permission_denials", -1)}}])
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         log("telemetry", f"not written: {exc}")
 
 
@@ -1202,7 +1203,7 @@ def _run_queue(queue: Path, budget: str, max_steps: int) -> int:
         log("item", f"{item['id']} in progress")
         try:
             extra = work_item(item, state, queue, budget, env, agent_env, run_dir)
-        except Exception as exc:  # noqa: BLE001 -- nothing may leave an item in_progress
+        except Exception as exc:  # nothing may leave an item in_progress
             set_status(item, "blocked", run_id, note=str(exc))
             save(queue, state)
             emit_event(te_queue.issue_number(item["id"]), item.get("head_sha", ""),

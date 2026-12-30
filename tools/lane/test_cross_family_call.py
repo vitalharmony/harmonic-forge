@@ -56,7 +56,7 @@ def seed_cache(root: Path, model: str = CACHED_SOL) -> Path:
     return root
 
 
-def setUpModule() -> None:  # noqa: N802
+def setUpModule() -> None:
     _ENV_PATCH.start()
     root = Path(_FIXTURE.name)
     os.environ["HARMONIC_FORGE_MODEL_CACHE_DIR"] = str(seed_cache(root / "model-catalog"))
@@ -67,7 +67,7 @@ def setUpModule() -> None:  # noqa: N802
     os.environ.pop("CROSS_FAMILY_VERIFY_MODEL", None)
 
 
-def tearDownModule() -> None:  # noqa: N802
+def tearDownModule() -> None:
     _ENV_PATCH.stop()
     _FIXTURE.cleanup()
 
@@ -2324,7 +2324,7 @@ def _xf_ledger():
     """The real xf_ledger module, imported from this lane folder."""
     if str(SCRIPT.parent) not in sys.path:
         sys.path.insert(0, str(SCRIPT.parent))
-    import xf_ledger  # noqa: PLC0415
+    import xf_ledger
     return xf_ledger
 
 
@@ -2681,7 +2681,7 @@ class ClaudeNativeShapeContractTests(unittest.TestCase):
 
     def test_preclose_check_accepts_a_claude_verify_native(self):
         sys.path.insert(0, str(SCRIPT.parents[1] / "gh"))
-        import preclose_check  # noqa: PLC0415
+        import preclose_check
         events = [{"type": "system", "subtype": "init", "tools": ["Glob", "Grep", "Read"],
                    "mcp_servers": [], "model": "claude-opus-5-5"},
                   {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "u1", "name": "Read"}]}},
@@ -2937,7 +2937,7 @@ class TestEnvelopeBinding(unittest.TestCase):
 
     def test_the_binding_carries_the_briefs_sha256(self):
         """harmonic-forge#1736 AC3: the brief's sha256 is stamped, argv unchanged."""
-        import hashlib  # noqa: PLC0415
+        import hashlib
         result = self._run("--cwd", str(self.repo), "--issue", "F1736")
         self.assertEqual(result.returncode, 0, result.stderr)
         binding = parse_envelopes(result.stdout)[-1]["binding"]

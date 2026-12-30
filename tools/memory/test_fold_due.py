@@ -18,7 +18,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import fold_due  # noqa: E402
+import fold_due
 
 NOW = datetime(2026, 10, 20, 12, 0, tzinfo=timezone.utc)
 
@@ -192,7 +192,7 @@ class MainWorktree(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             main = Path(tmp) / "main"
             main.mkdir()
-            run = lambda *a, cwd=main: subprocess.run(["git", *a], cwd=cwd, check=True,  # noqa: E731
+            run = lambda *a, cwd=main: subprocess.run(["git", *a], cwd=cwd, check=True,
                                                       capture_output=True)
             run("init", "-q")
             run("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "x")

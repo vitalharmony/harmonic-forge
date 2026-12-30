@@ -20,7 +20,7 @@ HERE = Path(__file__).resolve().parent
 REAL = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 
-import sync_pieces as S  # noqa: E402
+import sync_pieces as S
 
 SHORTHAND = 'python3 "${HOME}/harmonic-forge/tools/hooks/expand_lane_shorthand.py"'
 DIGEST = 'python3 "${HOME}/harmonic-forge/tools/hooks/role_digest.py"'

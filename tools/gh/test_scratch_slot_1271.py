@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent))
-import _scratch  # noqa: E402
+import _scratch
 
 
 class ScratchSlot(unittest.TestCase):
@@ -224,7 +224,7 @@ class ScratchSlot(unittest.TestCase):
                     sys, "path", [str(checkout), *sys.path]), mock.patch.dict(sys.modules):
                 for name in ("heavy_slot", "heavy_slot_rank"):
                     sys.modules.pop(name, None)
-                import heavy_slot  # noqa: PLC0415 -- the checkout's copy, cached on purpose
+                import heavy_slot  # the checkout's copy, cached on purpose
                 cached_rank = sys.modules["heavy_slot_rank"]
                 module, err, restored = self._load()
                 self.assertIs(sys.modules["heavy_slot_rank"], cached_rank)

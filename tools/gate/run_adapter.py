@@ -25,7 +25,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import adapter  # noqa: E402
+import adapter
 
 #: The entrypoint key used when the capability is named without one.
 DEFAULT_ENTRYPOINT = {"residue_sweep": "entrypoint", "lease": "check_owner"}

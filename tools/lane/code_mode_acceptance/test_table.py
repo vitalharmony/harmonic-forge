@@ -20,10 +20,10 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
-import deny_shapes  # noqa: E402
-import outcomes  # noqa: E402
-import segments  # noqa: E402
-import table  # noqa: E402
+import deny_shapes
+import outcomes
+import segments
+import table
 
 DATA = HERE / "testdata"
 SPEC = table.load_spec()

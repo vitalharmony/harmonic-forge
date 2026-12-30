@@ -26,7 +26,7 @@ HERE = Path(__file__).resolve().parent
 TOOLS = HERE.parent
 sys.path[:0] = [str(HERE), str(TOOLS / "onboard"), str(TOOLS / "gh")]
 
-from test_manifest_overlay import overlay_only_fixture  # noqa: E402
+from test_manifest_overlay import overlay_only_fixture
 
 ENTRYPOINTS = {"expand_lane_shorthand.main": HERE / "expand_lane_shorthand.py",
                "batch_gate.main": HERE / "batch_gate.py"}
@@ -314,8 +314,8 @@ class AC6ArmingNeverLeaksIntoTheSuite(unittest.TestCase):
         `"_REFUSED"`, which `contextlib.nullcontext("_REFUSED")` satisfies.
         This runs, for every in-process caller, one test that reaches it, and
         checks that `main` armed and that the flag is unset afterwards."""
-        import importlib  # noqa: PLC0415
-        import manifest_overlay  # noqa: PLC0415
+        import importlib
+        import manifest_overlay
 
         real = manifest_overlay.refuse_reads
         ran = 0
@@ -362,7 +362,7 @@ class AC6ArmingNeverLeaksIntoTheSuite(unittest.TestCase):
         self.assertGreaterEqual(ran, 9, "fewer in-process callers ran than exist")
 
     def test_the_flag_is_unset_in_this_process(self) -> None:
-        import manifest_overlay  # noqa: PLC0415
+        import manifest_overlay
         self.assertIsNone(manifest_overlay._REFUSED)
 
 

@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-import secret_scan as s  # noqa: E402
+import secret_scan as s
 
 ALNUM = "A1b2C3d4E5f6G7h8"
 

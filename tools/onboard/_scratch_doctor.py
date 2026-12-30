@@ -14,7 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools" / "lane"))
-from check_installed_lane_sources import LANES  # noqa: E402
+from check_installed_lane_sources import LANES
 
 #: What `doctor` and `app_install` reach: their own code tree, and the forge they inspect.
 CODE = ("tools/onboard", "tools/settings", "tools/lane", "tools/gh", "tools/hooks", "schemas")
@@ -97,7 +97,7 @@ exec {GIT} "$@"''')
 
     @staticmethod
     def published() -> str:
-        import doctor_forge_checks  # noqa: PLC0415
+        import doctor_forge_checks
         return doctor_forge_checks.published_repo()
 
     def write_configs(self) -> None:
@@ -110,7 +110,7 @@ exec {GIT} "$@"''')
 
     def slot(self, lane: str) -> Path:
         with unittest.mock.patch.dict(os.environ, {"GH_ACCT_HOME": self.env["GH_ACCT_HOME"]}):
-            import manifest_identity  # noqa: PLC0415
+            import manifest_identity
             return manifest_identity.slot_dir(f"acme-lane{lane}")
 
     def register(self, *, lane_slots: bool | None, path: Path | None = None) -> None:
@@ -122,7 +122,7 @@ exec {GIT} "$@"''')
         self.manifest.write_text(text, encoding="utf-8")
 
     def instance(self, extra: str, overlay: str = "none") -> None:
-        import instance  # noqa: PLC0415
+        import instance
         path = instance.config_path(self.env)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(f'lane_hook_overlay = "{overlay}"\n{extra}', encoding="utf-8")

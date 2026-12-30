@@ -252,7 +252,7 @@ def hermetic_lane_token():
     with no token gets a placeholder here; a test that builds its own slot home
     (GH_ACCT_HOME) sees the real lookup, so its refusal cases still refuse."""
     sys.path.insert(0, str(ROOT / "onboard"))
-    import manifest_identity  # noqa: PLC0415
+    import manifest_identity
 
     real = manifest_identity._hosts_file_token
     default_home = Path.home() / ".config" / "gh-accounts"

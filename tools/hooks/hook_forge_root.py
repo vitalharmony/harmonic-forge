@@ -21,7 +21,7 @@ _SETTINGS = Path(__file__).resolve().parents[1] / "settings"
 def _instance():
     if str(_SETTINGS) not in sys.path:
         sys.path.insert(0, str(_SETTINGS))
-    import instance  # noqa: PLC0415
+    import instance
     return instance
 
 
@@ -33,5 +33,5 @@ def own_checkout(own_file: str) -> Path:
 def resolve(own_file: str, environ: Mapping[str, str] | None = None) -> Path:
     try:
         return _instance().resolve_forge_root(own_checkout(own_file), environ)[0]
-    except Exception:  # noqa: BLE001 - advisory callers: never crash a hook
+    except Exception:  # advisory callers: never crash a hook
         return own_checkout(own_file)

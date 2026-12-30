@@ -215,7 +215,7 @@ def provably_removable(path: Path, fd: int, uid: int, root_dev: int, cutoff: flo
                 if stat.S_ISDIR(child_info.st_mode):
                     stack.append(child)
         return True
-    except Exception:  # noqa: BLE001 - anything unforeseen means keep.
+    except Exception:  # anything unforeseen means keep.
         return False
 
 
@@ -584,7 +584,7 @@ def append_log(record: dict, log: Path) -> None:
                 handle.write((json.dumps(record, sort_keys=True) + "\n").encode("utf-8"))
             try:
                 _trim_log(log)
-            except Exception as exc:  # noqa: BLE001 - the append already landed.
+            except Exception as exc:  # the append already landed.
                 raise LogTrimError(str(exc)) from exc
         finally:
             fcntl.flock(lock, fcntl.LOCK_UN)
@@ -646,7 +646,7 @@ def main(argv: list[str] | None = None) -> int:
                    reap_log())
     except LogTrimError as exc:
         print(f"tmp-sweep: log written, not trimmed: {exc}", file=sys.stderr)
-    except Exception as exc:  # noqa: BLE001 - a log error never fails the sweep.
+    except Exception as exc:  # a log error never fails the sweep.
         print(f"tmp-sweep: log not written: {exc}", file=sys.stderr)
     return 0
 

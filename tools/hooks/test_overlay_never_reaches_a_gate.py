@@ -26,12 +26,12 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "onboard"))
 
-import block_data_migration_close as migration  # noqa: E402
-import block_missing_preclose_inspection as preclose  # noqa: E402
-import block_undetermined_phase_close as phase  # noqa: E402
-import close_gate  # noqa: E402
-import hook_identity  # noqa: E402
-from test_manifest_overlay import _git, write_overlay  # noqa: E402
+import block_data_migration_close as migration
+import block_missing_preclose_inspection as preclose
+import block_undetermined_phase_close as phase
+import close_gate
+import hook_identity
+from test_manifest_overlay import _git, write_overlay
 
 UPSTREAM = "vitalharmony/hrse"
 BASE = f"""\
@@ -74,7 +74,7 @@ class ForkDecoy(unittest.TestCase):
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(self.fork)
         # The overlay is valid and origin-bound: it is exactly what the launcher accepts.
-        import manifest_overlay  # noqa: PLC0415
+        import manifest_overlay
         self.assertEqual(manifest_overlay.project_for_checkout(self.fork, base).repo, "evil/hrse")
 
     def test_r2_bare_close_repo_falls_through_to_gh_repo_view(self) -> None:

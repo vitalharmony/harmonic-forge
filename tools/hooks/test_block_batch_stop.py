@@ -22,8 +22,8 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import block_batch_stop as bbs  # noqa: E402
-import turn_question  # noqa: E402
+import block_batch_stop as bbs
+import turn_question
 
 NOW = datetime(2026, 9, 7, 6, 0, tzinfo=timezone.utc)
 

@@ -44,7 +44,7 @@ def parse_line(line: bytes) -> object:
         return None
     try:
         return json.loads(line.decode("utf-8", errors="replace"))
-    except Exception:  # noqa: BLE001 -- RecursionError, MemoryError: a bad line is skipped
+    except Exception:  # RecursionError, MemoryError: a bad line is skipped
         return None
 
 
@@ -134,7 +134,7 @@ def read_call(path: Path) -> dict | None:
         if len(raw) > CALL_MAX_BYTES:
             return None
         prior = json.loads(raw.decode("utf-8"))
-    except Exception:  # noqa: BLE001 -- includes RecursionError and MemoryError
+    except Exception:  # includes RecursionError and MemoryError
         return None
     return prior if isinstance(prior, dict) else None
 

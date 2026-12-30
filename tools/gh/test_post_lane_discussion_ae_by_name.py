@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import post_lane_discussion as m  # noqa: E402
+import post_lane_discussion as m
 
 
 class SpecAeByName(unittest.TestCase):

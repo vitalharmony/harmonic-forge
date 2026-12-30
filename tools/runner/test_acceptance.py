@@ -8,9 +8,9 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import acceptance  # noqa: E402
-import sandbox  # noqa: E402
-import te_run  # noqa: E402
+import acceptance
+import sandbox
+import te_run
 
 #: F1073's shape: `## Acceptance` and checkbox items.
 F1073_BODY = ("## Problem\n\nSomething.\n\n## Acceptance\n\n"

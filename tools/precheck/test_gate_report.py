@@ -17,10 +17,10 @@ HERE = Path(__file__).resolve().parent
 FORGE = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(FORGE / "tools" / "hooks"))
-import decision_row  # noqa: E402
-import gate_receipt  # noqa: E402
-import gate_report  # noqa: E402
-import precheck_store_guard  # noqa: E402
+import decision_row
+import gate_receipt
+import gate_report
+import precheck_store_guard
 
 L1 = "tools/gh/l1_post.py"
 
@@ -269,7 +269,7 @@ class Report(unittest.TestCase):
             self.assertEqual(len(self.run_report("--new-cases").splitlines()), 1, variant)
 
     def store_reset(self) -> None:
-        import shutil  # noqa: PLC0415
+        import shutil
         shutil.rmtree(self.store, ignore_errors=True)
 
     def test_a_malformed_caller_is_absent_and_never_crashes(self) -> None:
@@ -314,8 +314,8 @@ class Report(unittest.TestCase):
 
     def test_capture_line_is_accepted_by_capture_failure(self) -> None:
         """harmonic-forge#1461 AC4: the printed command, run as printed, is accepted."""
-        import shlex  # noqa: PLC0415
-        import subprocess  # noqa: PLC0415
+        import shlex
+        import subprocess
         self.seed()
         self.add("refused-backstop", tuid=None, reason="no-receipt")
         line = self.run_report("--new-cases").strip().splitlines()[0]
@@ -342,7 +342,7 @@ class Report(unittest.TestCase):
 
     def test_guard_allows_report_command(self) -> None:
         sys.path.insert(0, str(FORGE / "tools" / "lane"))
-        import belt_plan  # noqa: PLC0415
+        import belt_plan
         for command in belt_plan.TICK_COMMANDS:
             self.assertIsNone(precheck_store_guard.guard(
                 {"tool_name": "Bash", "tool_input": {"command": command}}), command)

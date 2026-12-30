@@ -21,8 +21,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "hooks"))
 
-import check_receipt as C  # noqa: E402
-import l1_post as L  # noqa: E402
+import check_receipt as C
+import l1_post as L
 
 SLUG = "vitalharmony__harmonic-forge"
 SHA = "a" * 40

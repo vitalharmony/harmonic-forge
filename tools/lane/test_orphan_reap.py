@@ -3,7 +3,6 @@
 No test reads the real /proc for a decision or sends a real signal."""
 import json
 import os
-import signal
 import sys
 import tempfile
 import unittest
@@ -11,8 +10,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import check_cgroup_delegation as delegation  # noqa: E402
-import orphan_reap as reap  # noqa: E402
+import check_cgroup_delegation as delegation
+import orphan_reap as reap
 
 UID = 1000
 HZ = 100

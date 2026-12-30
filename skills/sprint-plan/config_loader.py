@@ -151,7 +151,7 @@ def group(config: dict) -> list[dict]:
     closed-registry rule every other platform reader of the manifest applies.
     """
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools" / "onboard"))
-    from manifest import ManifestError, by_repo  # noqa: PLC0415
+    from manifest import ManifestError, by_repo
 
     try:
         registry = by_repo()

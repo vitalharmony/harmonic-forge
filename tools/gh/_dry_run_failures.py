@@ -164,7 +164,7 @@ def clean(kind: str, repo: str, issue, sha: str) -> None:
             stamp = _stamp(path)
             if stamp is not None and stamp <= cutoff:
                 path.unlink(missing_ok=True)
-    except Exception:  # noqa: BLE001 - clearing never changes the post
+    except Exception:  # clearing never changes the post
         pass
 
 
@@ -256,8 +256,8 @@ def _safe_record(text: str, resolve_repo, code: int = 1) -> None:
         if resolve_repo is not None:
             try:
                 repo = resolve_repo(args.repo)
-            except BaseException:  # noqa: BLE001 - fail() raises SystemExit; keep the given value
+            except BaseException:  # fail() raises SystemExit; keep the given value
                 pass
         record(repo or "", args.issue, args.kind, str(args.sha or ""), text.strip(), code=code)
-    except Exception:  # noqa: BLE001 - recording never changes the exit
+    except Exception:  # recording never changes the exit
         pass

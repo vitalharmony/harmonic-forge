@@ -12,7 +12,7 @@ from unittest import mock
 
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import release_profile  # noqa: E402
+import release_profile
 
 ROOT = Path(__file__).resolve().parents[2]
 SHARED = ["Clean and current", "Milestone empty", "Branch", "Notes source", "Draft", "README and ROADMAP",

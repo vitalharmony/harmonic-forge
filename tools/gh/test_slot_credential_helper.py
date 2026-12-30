@@ -14,7 +14,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import projects_token  # noqa: E402
+import projects_token
 
 HELPER = HERE / "slot_credential_helper"
 

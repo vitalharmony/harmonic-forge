@@ -38,15 +38,15 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import _preflight  # noqa: E402  (harmonic-forge#1905)
-import gh_copy  # noqa: E402  (harmonic-forge#2167: never raises)
+import _preflight  # (harmonic-forge#1905)
+import gh_copy  # (harmonic-forge#2167: never raises)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "onboard"))
-from manifest_identity import apply_project_identity  # noqa: E402
-import _caller_path  # noqa: E402
+from manifest_identity import apply_project_identity
+import _caller_path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "hooks"))
-import tasklist_owed  # noqa: E402  (harmonic-forge#1126: never raises)
+import tasklist_owed  # (harmonic-forge#1126: never raises)
 
 
 def post_comment(repo: str, issue: int, body_file: Path, source_content: str) -> int:
@@ -107,10 +107,10 @@ def refuse_amendment_route(repo: str, issue: int) -> None:
     tooling-exception issue with a posted handoff is an amendment, so it goes through
     the route that declares it. A redirect, not a second gate: the same helper the
     gated routes use (`pitch_receipt.amendment_gate_applies`) decides."""
-    import pitch_receipt  # noqa: PLC0415
+    import pitch_receipt
     if os.environ.get("LANE") in pitch_receipt.NON_AMENDING_LANES:
         return
-    import post_lane1_issue  # noqa: PLC0415  (its label and comment reads, reused)
+    import post_lane1_issue  # (its label and comment reads, reused)
     labels = post_lane1_issue.issue_labels(repo, issue)
     if pitch_receipt.LABEL not in labels:
         return

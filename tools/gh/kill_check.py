@@ -19,13 +19,13 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import preclose_check as preclose  # noqa: E402
-import preclose_passes  # noqa: E402  (harmonic-forge#1077)
-import _caller_path  # noqa: E402  (harmonic-forge#1117)
-import _scratch  # noqa: E402
+import preclose_check as preclose
+import preclose_passes  # (harmonic-forge#1077)
+import _caller_path  # (harmonic-forge#1117)
+import _scratch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "onboard"))
-import manifest_scope  # noqa: E402  (harmonic-forge#1598)
+import manifest_scope  # (harmonic-forge#1598)
 
 SCRATCH_AGE_SECONDS = 24 * 60 * 60
 
@@ -375,7 +375,7 @@ def validate(args: argparse.Namespace) -> int:
     throwaway index; runs no test and writes nothing to the repo. One run names
     every problem it can check (harmonic-forge#1452 AC3): only the patches need
     the head, only --base reads both refs, and neither reads --repo."""
-    import _preflight  # noqa: PLC0415
+    import _preflight
     problems: list[str] = []
     sha = ""
     try:
@@ -402,7 +402,7 @@ def validate(args: argparse.Namespace) -> int:
 
 def run(args: argparse.Namespace) -> int:
     repo, sha, change = identity(args.repo, args.issue, args.base, args.head)
-    import _preflight  # noqa: PLC0415
+    import _preflight
     refusal = _preflight.require(TOOL_PATH, sys.argv[1:])
     if refusal:
         print(f"[kill-check] {refusal}", file=sys.stderr)

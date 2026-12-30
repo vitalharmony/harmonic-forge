@@ -24,7 +24,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import l1_post as L  # noqa: E402
+import l1_post as L
 
 SOURCE = Path(__file__).resolve().parent / "l1_post.py"
 

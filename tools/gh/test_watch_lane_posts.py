@@ -2809,7 +2809,6 @@ class CanonicalBeltEnforcementTests(unittest.TestCase):
         """AC1: `allow_abbrev=False` on the parser -- a glued/abbreviated
         form of a canonical flag must not silently parse as if spelled out,
         which would let it slip past the exact-match comparison undetected."""
-        parser = argparse.ArgumentParser(allow_abbrev=False)
         # Build the real parser the way main() does, minus running main()
         # itself -- easiest done by asserting on the module-level behavior:
         # an abbreviated `--int` for `--interval` must be REJECTED by argparse
@@ -4352,7 +4351,7 @@ def setUpModule():
     _ISSUE_META_PATCHER.start()
     # harmonic-forge#1920: the tool-side receipt backstop; these tests exercise
     # what runs after it (test_post_lane_discussion_dry_run.py tests it).
-    import _preflight  # noqa: PLC0415
+    import _preflight
     backstop = patch.object(_preflight, "require", return_value=None)
     backstop.start()
     unittest.addModuleCleanup(backstop.stop)
@@ -5716,7 +5715,7 @@ class TokenSinksT2Tests(unittest.TestCase):
     # retractions
     def retraction_output(self, lane):
         offers = watch_lane_posts.OfferState(Path(self.tmp.name) / "offers.json", now=1_800_000_000.0)
-        out, err = io.StringIO(), io.StringIO()
+        err = io.StringIO()
         with patch("watch_lane_posts._fetch_all_comments", return_value=[]), \
              patch("watch_lane_posts._issue_meta", return_value=("open", set(), None)), \
              contextlib.redirect_stderr(err):
@@ -6327,7 +6326,7 @@ class DeferralTriggerPureTests(unittest.TestCase):
         self.assertEqual(watch_lane_posts.RELEASE_RE.pattern, r"(?i)^go(\s+(?:[a-z]\d*|#?\d+))?[.!]?$")
 
     def test_the_heading_text_is_the_one_gh_issue_posts(self):
-        import gh_issue  # noqa: PLC0415
+        import gh_issue
         self.assertIs(gh_issue.deferral_store, deferral_store)
         self.assertTrue(watch_lane_posts._DEFERRAL_ANCHOR_RE.fullmatch(
             f"{deferral_store.DEFERRAL_HEADING} `deferred-design-record`"))

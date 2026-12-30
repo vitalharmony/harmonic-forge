@@ -87,9 +87,9 @@ def _local_time(value: object) -> str:
         settings = str(Path(__file__).resolve().parent.parent / "settings")
         if settings not in sys.path:
             sys.path.insert(0, settings)
-        import instance  # noqa: PLC0415
+        import instance
         return instance.local_time(value)
-    except Exception:  # noqa: BLE001
+    except Exception:
         return str(value)
 
 STATE_RELPATH = Path(".claude") / "state" / "auto-ae.json"
@@ -122,7 +122,7 @@ def parse(prompt: object) -> str | None:
 
 
 def _interactive(entrypoint: str | None) -> bool:
-    from batch_provenance import _INTERACTIVE_ENTRYPOINTS  # noqa: PLC0415
+    from batch_provenance import _INTERACTIVE_ENTRYPOINTS
     return entrypoint in _INTERACTIVE_ENTRYPOINTS
 
 
@@ -173,11 +173,11 @@ def _revoke(record: dict) -> str:
             except OSError:
                 pass  # the unlink already turned it off
         return "auto-AE is OFF. Every Lane 3 spec needs the operator's approval and AE again."
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         try:
             _write_state({"on": False, **record})
             return "auto-AE is OFF. Every Lane 3 spec needs the operator's approval and AE again."
-        except Exception:  # noqa: BLE001
+        except Exception:
             return (f"auto-AE is STILL ON: the state file could not be removed or rewritten "
                     f"({type(exc).__name__}). Remove ~/.claude/state/auto-ae.json by hand.")
 
@@ -205,13 +205,13 @@ def toggle(payload: dict, lane: str | None, entrypoint: str | None,
     if not _interactive(entrypoint):
         return (f"auto-AE: nothing changed. The session's entrypoint ({entrypoint or 'unset'}) "
                 "is not one an operator types into.")
-    import _auto_ae  # noqa: PLC0415
+    import _auto_ae
     if action == "status":
         current = _auto_ae.state(state_path())
         covered = ", ".join(sorted(current.get("leases_at_set") or {})) or "none"
         return (f"auto-AE is {'ON, covering ' + covered if current.get('on') else 'OFF'}. "
                 f"Live BATCH leases: {', '.join(sorted(_auto_ae.live_leases())) or 'none'}.")
-    from batch_provenance import proof_refusal  # noqa: PLC0415
+    from batch_provenance import proof_refusal
     unproved = proof_refusal(prompt)
     if unproved is not None:
         return f"auto-AE REFUSED: {unproved}. Nothing was written."
@@ -271,10 +271,10 @@ def _grant_directive(text: str) -> str | None:
     the case this guard exists for."""
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
-        from expand_lane_shorthand import carries_grant_directive  # noqa: PLC0415
+        from expand_lane_shorthand import carries_grant_directive
 
         return carries_grant_directive(text)
-    except Exception:  # noqa: BLE001
+    except Exception:
         return "grant (the directive list failed to load)"
 
 
@@ -323,7 +323,7 @@ def _emit(obj: dict) -> None:
 def main() -> int:
     try:
         payload = json.loads(sys.stdin.buffer.read().decode("utf-8"))
-    except Exception:  # noqa: BLE001 - an unreadable payload decides nothing
+    except Exception:  # an unreadable payload decides nothing
         return 0
     if not isinstance(payload, dict):
         return 0
@@ -333,7 +333,7 @@ def main() -> int:
     if event == "PreToolUse" or (event is None and "tool_name" in payload):
         try:
             reason = guard(payload)
-        except Exception as exc:  # noqa: BLE001 - fail closed on the guard
+        except Exception as exc:  # fail closed on the guard
             reason = f"auto-AE guard could not inspect this call ({type(exc).__name__}); denied"
         if reason:
             _emit({"hookSpecificOutput": {"hookEventName": "PreToolUse",
@@ -342,7 +342,7 @@ def main() -> int:
         return 0
     try:
         message = toggle(payload, os.environ.get("LANE"), os.environ.get("CLAUDE_CODE_ENTRYPOINT"))
-    except Exception as exc:  # noqa: BLE001 - fail closed: nothing written
+    except Exception as exc:  # fail closed: nothing written
         message = f"auto-AE: nothing changed ({type(exc).__name__})."
     if message:
         _emit({"systemMessage": message,

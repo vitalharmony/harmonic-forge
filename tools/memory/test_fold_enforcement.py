@@ -18,9 +18,9 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import fold_due  # noqa: E402
-import fold_enforcement  # noqa: E402
-import test_fold_due  # noqa: E402
+import fold_due
+import fold_enforcement
+import test_fold_due
 
 RULE = "R-0419"
 REAL_READ = fold_enforcement._read_issue

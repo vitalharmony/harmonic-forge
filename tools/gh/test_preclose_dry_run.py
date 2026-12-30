@@ -3,7 +3,6 @@ defect and records nothing, and a plain `--force-probe` names each finding that
 would keep the merge gate closed."""
 from __future__ import annotations
 
-import argparse
 import ast
 import contextlib
 import io
@@ -21,7 +20,7 @@ ROOT = HERE.parent
 for extra in (HERE, ROOT / "hooks", ROOT / "precheck", ROOT / "lane"):
     sys.path.insert(0, str(extra))
 
-from test_preclose_check import CROSS, FALLBACK, ScratchRepo, bound, git, preclose  # noqa: E402
+from test_preclose_check import CROSS, FALLBACK, ScratchRepo, bound, git, preclose
 
 preclose_passes = preclose.preclose_passes
 
@@ -232,7 +231,7 @@ class ForceProbeBlockerTests(DryRunBase):
         return argv
 
     def stop_hook(self, out: str) -> str | None:
-        import require_probed_operator_commands as stop  # noqa: PLC0415
+        import require_probed_operator_commands as stop
         command = "python3 tools/gh/preclose_check.py --complete --force --force-probe"
         return stop.force_probe_problem(f"FORCE H{ISSUE}: record the reviewed head", [(command, out)])
 
@@ -280,7 +279,7 @@ class ForceProbeBlockerTests(DryRunBase):
         self.assertIn("hostile-author block: tools/x.py:1", out)
 
     def test_forced_calls_need_no_precheck_receipt(self) -> None:
-        import gate_receipt  # noqa: PLC0415
+        import gate_receipt
         tool = gate_receipt.precheck_tool(preclose.TOOL_PATH)
         base = ["--repo", REPO, "--issue", "1", "--complete"]
         for flags in (["--force"], ["--force", "--reforge"], ["--force", "--force-probe"]):
@@ -511,7 +510,7 @@ class Fixtures(DryRunBase):
 
     def fixture(self, name: str) -> str:
         entry = {"id": "RR1", "path": "a.py", "mechanism": "m", "ruling": "https://github.com/a/b"}
-        base = lambda *extra: self.out(self.full(None, *extra))  # noqa: E731
+        base = lambda *extra: self.out(self.full(None, *extra))
         match name:
             case "bare":
                 return self.out(self.argv("--complete"))

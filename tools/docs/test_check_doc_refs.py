@@ -15,7 +15,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import check_doc_refs  # noqa: E402
+import check_doc_refs
 
 REGISTRY = '[[rule]]\nid = "R-0001"\nfile = "rules/a.md"\nstatement = "s"\n'
 MISE = '[tasks.check]\nrun = "true"\n[tasks.ci-check]\nrun = "true"\n'

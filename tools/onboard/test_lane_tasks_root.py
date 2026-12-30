@@ -16,7 +16,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import lane_tasks  # noqa: E402
+import lane_tasks
 
 SCRIPTS = ("gh/l1_post.py", "gh/post_lane_discussion.py", "worktree/check_worktree_busy.py")
 REFUSAL = "lane task: no forge root"

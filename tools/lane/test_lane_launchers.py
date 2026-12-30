@@ -34,11 +34,11 @@ import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import hookset_root  # noqa: E402
-import lane_hookset  # noqa: E402
-from _lane3_policy import lane3_policy_untrusted, needs_trusted_lane3_policy  # noqa: E402
+import hookset_root
+import lane_hookset
+from _lane3_policy import lane3_policy_untrusted, needs_trusted_lane3_policy
 
-import baseline_capture as bc  # noqa: E402
+import baseline_capture as bc
 
 LANE_DIR = Path(__file__).resolve().parent
 BASELINE = LANE_DIR / "baseline_launch_tuples.json"
@@ -1188,7 +1188,7 @@ class ClaudeLane3Settings(unittest.TestCase):
 
     @staticmethod
     def _set_policy_line(tree: _FixtureTree, value: str) -> None:
-        import re as _re  # noqa: PLC0415
+        import re as _re
         toml = tree.instance_toml
         line = f'lane3_policy = "{value}"'
         toml.write_text(_re.sub(r'(?m)^lane3_policy = ".*"$', lambda _m: line,
@@ -1255,7 +1255,7 @@ class ClaudeLane3Settings(unittest.TestCase):
     def test_an_absent_lane3_policy_key_launches_and_says_so(self):
         """Sticky-wicket PATCH 2: no `lane3_policy` in instance.toml is its own
         state, announced, never silent."""
-        import re as _re  # noqa: PLC0415
+        import re as _re
         with _FixtureTree() as tree:
             toml = tree.instance_toml
             toml.write_text(_re.sub(r'(?m)^lane3_policy = ".*"\n', "", toml.read_text()))
@@ -2214,7 +2214,7 @@ class CodexHookPaths(unittest.TestCase):
 
     @staticmethod
     def _set_codex_paths(tree: _FixtureTree, line: str | None) -> None:
-        import re as _re  # noqa: PLC0415
+        import re as _re
         toml = tree.instance_toml
         text = toml.read_text()
         assert len(_re.findall(r"(?m)^codex_hook_paths = .*$", text)) == 1

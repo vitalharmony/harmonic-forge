@@ -45,9 +45,9 @@ from pathlib import Path
 from typing import Iterator, NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import gh_budget  # noqa: E402
-import gh_read  # noqa: E402
-import gh_read_graphql as graphql  # noqa: E402
+import gh_budget
+import gh_read
+import gh_read_graphql as graphql
 
 BATCH = 100
 WAIT_SECONDS = 10.0
@@ -209,7 +209,7 @@ def _write(repo: str, number: int, change, wrote: bool = True) -> None:
             change(record)
             if wrote:
                 record["written_at"] = time.time()
-    except Exception as exc:  # noqa: BLE001 -- as in the docstring
+    except Exception as exc:  # as in the docstring
         print(f"gh-copy: {repo}#{number} not updated: {type(exc).__name__}: {exc}", file=sys.stderr)
 
 
@@ -275,7 +275,7 @@ def _refresh(account: str, repo: str, number: int, path: Path, max_age: float, a
     except graphql.NotFound:
         _missing(path)
         return NOT_FOUND
-    except Exception as exc:  # noqa: BLE001 -- no answer: the caller marks the old one stale
+    except Exception as exc:  # no answer: the caller marks the old one stale
         return f"{type(exc).__name__}: {exc}"
 
 

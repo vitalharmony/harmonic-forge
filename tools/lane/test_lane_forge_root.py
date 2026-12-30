@@ -26,8 +26,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "onboard"))
-import lane_hookset as hs  # noqa: E402
-from hook_targets import unresolvable_hook_targets  # noqa: E402
+import lane_hookset as hs
+from hook_targets import unresolvable_hook_targets
 
 SET_FILE = HERE / "lane_hooks.json"
 OP = "${HOME}/harmonic-forge"

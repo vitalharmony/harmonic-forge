@@ -144,8 +144,8 @@ from typing import Iterator, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import gh_argv_adapters  # noqa: E402
-import shell_parse  # noqa: E402
+import gh_argv_adapters
+import shell_parse
 
 #: How deep `$(...)` bodies are re-parsed; deeper nesting is not read.
 MAX_DEPTH = 4
@@ -508,7 +508,7 @@ def write_of(argv: list[str]) -> Optional[str]:
     # or mise (`sudo -g git`, preclose pass 1 S1), is held; no gh word gets None.
     try:
         target = gh_argv_adapters.merge_target(argv)
-    except Exception:  # noqa: BLE001 - fail closed: an unloadable flag table is a write
+    except Exception:  # fail closed: an unloadable flag table is a write
         return "gh pr merge"
     if target is not None:
         return "gh pr merge"

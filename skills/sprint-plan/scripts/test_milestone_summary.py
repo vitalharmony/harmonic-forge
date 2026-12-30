@@ -53,7 +53,7 @@ def load_from(directory: Path, name: str):
 # (board_dashboard_renderer.py, post_lane_discussion.py). The home checkout is
 # the one holding the resolved sprint-plan config, not a parent of this file.
 sys.path.insert(0, str(ROOT))
-import _home  # noqa: E402
+import _home
 
 
 

@@ -12,9 +12,9 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import gh_copy  # noqa: E402
-import gh_read  # noqa: E402
-import watch_lane_posts  # noqa: E402
+import gh_copy
+import gh_read
+import watch_lane_posts
 
 REPO = "vitalharmony/harmonic-forge"
 

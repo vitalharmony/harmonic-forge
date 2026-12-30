@@ -16,7 +16,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent))
-import capture_failure as m  # noqa: E402
+import capture_failure as m
 
 MINIMAL = [
     "--caught-by", "self",

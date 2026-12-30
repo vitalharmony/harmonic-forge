@@ -79,13 +79,13 @@ import subprocess
 import sys
 from pathlib import Path
 
-from hook_identity import repo_from_checkout as _repo_from_checkout, run_gh as _run_gh  # noqa: E402
+from hook_identity import repo_from_checkout as _repo_from_checkout, run_gh as _run_gh
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import gh_argv_adapters as A  # noqa: E402
-import gh_segment  # noqa: E402
-from shell_parse import strict_segments  # noqa: E402
+import gh_argv_adapters as A
+import gh_segment
+from shell_parse import strict_segments
 
 LABEL = "data-migration"
 EXECUTED_LABEL = "migration-executed"
@@ -124,7 +124,7 @@ def _gh(*args: str, cwd: str | None = None, repo: str | None = None) -> str | No
     raises `close_gate.GateReadError` instead, and the read runs the real gh,
     never the shim again (harmonic-forge#1498 reforge).
     """
-    import close_gate  # noqa: PLC0415
+    import close_gate
     gh_bin = close_gate.STATE.gh_bin
     if (gh_bin is None and shutil.which("gh") is None) or (gh_bin and not os.path.isfile(gh_bin)):
         return close_gate.unread(args, "no gh binary")
@@ -197,7 +197,7 @@ def find_close_targets(command: str, reasons: list[str] | None = None,
     for raw_tokens in segments:
         try:  # a parse error on a recognized gh call is undecided, never a pass
             result = _close_result(raw_tokens, command)
-        except Exception as exc:  # noqa: BLE001 - any parser fault denies, never passes
+        except Exception as exc:  # any parser fault denies, never passes
             result = A.Result(A.UNPARSEABLE, reason=f"unparseable gh call: {type(exc).__name__}")
         if result is None:
             continue

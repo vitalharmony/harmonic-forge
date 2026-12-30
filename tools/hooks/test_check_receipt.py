@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import check_receipt as C  # noqa: E402
+import check_receipt as C
 
 SHA = "a" * 40
 OTHER = "b" * 40
@@ -135,7 +135,7 @@ class Record(Base):
             os.environ.pop(key, None)
 
     def _repo(self, root: Path):
-        run = lambda *a: subprocess.run(["git", *a], cwd=root, check=True, capture_output=True)  # noqa: E731
+        run = lambda *a: subprocess.run(["git", *a], cwd=root, check=True, capture_output=True)
         run("init", "-q")
         run("remote", "add", "origin", "https://github.com/vitalharmony/harmonic-forge.git")
         (root / "f").write_text("x")

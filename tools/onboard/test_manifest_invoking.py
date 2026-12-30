@@ -23,12 +23,12 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import manifest as mf  # noqa: E402
-import manifest_identity as mi  # noqa: E402
-import manifest_invoking as minv  # noqa: E402
-import manifest_overlay as mo  # noqa: E402
-from manifest_protocol import ManifestError  # noqa: E402
-from test_manifest_overlay import PROTOCOL, _git, make_repo, overlay_text  # noqa: E402
+import manifest as mf
+import manifest_identity as mi
+import manifest_invoking as minv
+import manifest_overlay as mo
+from manifest_protocol import ManifestError
+from test_manifest_overlay import PROTOCOL, _git, make_repo, overlay_text
 
 BASE = """\
 [[project]]
@@ -401,7 +401,7 @@ class D13NoBoardNoCI(InvokingCase):
         minv.refuse_board_ci("acme/app", "CI read")  # not registered here: the caller's own path
 
     def test_l1_post_board_field_list_refuses_by_name(self) -> None:
-        import l1_post  # noqa: PLC0415
+        import l1_post
         boom = AssertionError("a board command ran")
         with mock.patch.object(l1_post, "board_field_names", side_effect=boom), \
                 mock.patch.object(l1_post, "run", side_effect=boom):
@@ -409,7 +409,7 @@ class D13NoBoardNoCI(InvokingCase):
                 l1_post.validate_board_fields_set("acme/app", 1)
 
     def test_l1_post_tier_read_refuses_by_name(self) -> None:
-        import l1_post  # noqa: PLC0415
+        import l1_post
         boom = AssertionError("a board command ran")
         with mock.patch.object(l1_post, "resolve_board_tier", side_effect=boom), \
                 mock.patch.object(l1_post, "run", side_effect=boom):
@@ -417,7 +417,7 @@ class D13NoBoardNoCI(InvokingCase):
                 l1_post.LeadCtx("acme/app", 1, []).tier()
 
     def test_gh_issue_board_lookup_refuses_by_name(self) -> None:
-        import gh_issue  # noqa: PLC0415
+        import gh_issue
         with self.assertRaisesRegex(SystemExit, r"\[GH\] " + D13 + ".*so its board item-add"):
             gh_issue.resolve_board_for_repo("acme/app")
         os.chdir(self.outside)  # an unmapped repo keeps the old refusal
@@ -426,7 +426,7 @@ class D13NoBoardNoCI(InvokingCase):
 
     def test_gh_issue_files_nothing_for_an_overlay_only_repo(self) -> None:
         """The filing refuses before identity, the milestone read and create_issue."""
-        import gh_issue  # noqa: PLC0415
+        import gh_issue
         boom = AssertionError("gh_issue went past the D13 check")
         argv = ["gh_issue.py", "--repo", "acme/app", "--title", "t", "--body", "b"]
         with mock.patch.object(sys, "argv", argv), \
@@ -438,8 +438,8 @@ class D13NoBoardNoCI(InvokingCase):
         create.assert_not_called()
 
     def test_gate_ci_ci_read_refuses_by_name(self) -> None:
-        import gate_ci  # noqa: PLC0415
-        import l1_post  # noqa: PLC0415
+        import gate_ci
+        import l1_post
         with mock.patch("_etag_cache.conditional_get",
                         side_effect=AssertionError("a CI read ran")):
             with self.assertRaisesRegex(minv.OverlayOnlyRefusal, D13 + ".*so its CI read refuses"):
@@ -452,8 +452,8 @@ class D13NoBoardNoCI(InvokingCase):
         """Reforge pass 1 survivor 1: check_gate_result (so gate_ci.main and
         post_lane_discussion's PASS check) and _carry_forward.check_ci refuse by
         name before any read; a FAIL stays publishable."""
-        import _carry_forward  # noqa: PLC0415
-        import gate_ci  # noqa: PLC0415
+        import _carry_forward
+        import gate_ci
         no_read = mock.Mock(side_effect=AssertionError("a CI read ran"))
         passed = "## Lane 3 Gate\n**Verdict:** PASS\nHead-SHA: " + "1" * 40 + "\n"
         ok, message = gate_ci.check_gate_result("acme/app", passed, run=no_read)
@@ -476,8 +476,8 @@ class D13NoBoardNoCI(InvokingCase):
     def test_l1_post_and_preclose_check_resolve_an_overlay_only_repo(self) -> None:
         """Reforge pass 1 survivor 2: AC1 at both entrypoints' repo resolution;
         reverting either to the projects.toml-only lookup fails here."""
-        import l1_post  # noqa: PLC0415
-        import preclose_check  # noqa: PLC0415
+        import l1_post
+        import preclose_check
         self.assertEqual(l1_post.resolve_repo("acme/app"), "acme/app")
         self.assertEqual(l1_post.resolve_repo(None, self.app), "acme/app")
         self.assertEqual(preclose_check.registered_repo("acme/app"), "acme/app")

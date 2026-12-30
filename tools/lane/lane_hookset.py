@@ -65,9 +65,9 @@ _HERE = Path(__file__).resolve().parent
 # explicitly, by this file's own resolved location.
 sys.path.insert(0, str(_HERE))
 sys.path.insert(0, str(_HERE.parent / "settings"))
-from hookset_root import (PLACEHOLDER, TEMPLATES, SetError,  # noqa: E402,F401
+from hookset_root import (PLACEHOLDER, TEMPLATES, SetError,  # noqa: F401
                           render, render_checked, spelling, stored_form, stored_paths)
-import instance  # noqa: E402
+import instance
 
 SET_KEYS = frozenset({"schema", "disableAllHooks", "lane_only", "hooks", "permissions"})
 BLOCK_KEYS = frozenset({"matcher", "hooks"})

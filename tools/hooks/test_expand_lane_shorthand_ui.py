@@ -17,8 +17,8 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "gh"))
-import expand_lane_shorthand as m  # noqa: E402
-import ui_grant  # noqa: E402
+import expand_lane_shorthand as m
+import ui_grant
 
 DIGEST = "ab" * 32
 

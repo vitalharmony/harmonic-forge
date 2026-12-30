@@ -173,7 +173,7 @@ def _declares_remote_fix(payload: dict) -> bool:
         return any(isinstance(text, str)
                    and any(line.rstrip() == REMOTE_FIX_MARKER for line in text.splitlines())
                    for text in candidates)
-    except Exception:  # noqa: BLE001 - a fault grants nothing (AC5)
+    except Exception:  # a fault grants nothing (AC5)
         return False
 
 

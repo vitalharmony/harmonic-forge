@@ -19,9 +19,9 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "onboard")]
 
-import expand_lane_shorthand as els  # noqa: E402
-import model_tier_gate as gate  # noqa: E402
-import tier_model_trigger_check as trigger  # noqa: E402
+import expand_lane_shorthand as els
+import model_tier_gate as gate
+import tier_model_trigger_check as trigger
 
 LOW, HIGH = "claude-sonnet-5", "claude-opus-5"
 PRELUDE = f"""

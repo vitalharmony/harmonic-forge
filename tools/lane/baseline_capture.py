@@ -67,8 +67,8 @@ from pathlib import Path
 # The per-user instance settings accessor (harmonic-forge#1505), by this file's
 # own resolved location; appended, so nothing there shadows a lane module.
 sys.path.append(str(Path(__file__).resolve().parent.parent / "settings"))
-import instance  # noqa: E402
-from fixture_forge_root import pin_forge_root  # noqa: E402,F401
+import instance
+from fixture_forge_root import pin_forge_root
 
 LANES = ("1", "2", "3")
 AGENTS = ("claude", "codex")

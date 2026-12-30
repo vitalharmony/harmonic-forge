@@ -26,7 +26,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 FORGE_ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
-import contracts  # noqa: E402
+import contracts
 
 MANIFESTS = (HERE / "pieces.core.toml", HERE / "pieces.operator.toml")
 PROJECTS = "projects.toml"

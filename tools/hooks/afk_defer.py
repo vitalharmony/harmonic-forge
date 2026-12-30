@@ -27,7 +27,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import afk_toggle  # noqa: E402
+import afk_toggle
 
 DENY_MESSAGE = ("afk: not run; the whole command is queued for the operator's return "
                 "(batch_auth would ask); "
@@ -44,7 +44,7 @@ def defer(payload: dict, now: float | None = None) -> str | None:
     command = tool_input.get("command") if isinstance(tool_input, dict) else None
     if not isinstance(command, str) or not command.strip():
         return None
-    import batch_auth  # noqa: PLC0415
+    import batch_auth
     result = batch_auth.decide(command)
     if not result or result[0] != "ask":
         return None
@@ -77,13 +77,13 @@ def defer(payload: dict, now: float | None = None) -> str | None:
 def main() -> int:
     try:
         payload = json.loads(sys.stdin.buffer.read().decode("utf-8"))
-    except Exception:  # noqa: BLE001
+    except Exception:
         return 0
     if not isinstance(payload, dict):
         return 0
     try:
         reason = defer(payload)
-    except Exception:  # noqa: BLE001 - never deny on our own failure; batch_auth still asks
+    except Exception:  # never deny on our own failure; batch_auth still asks
         return 0
     if reason:
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",

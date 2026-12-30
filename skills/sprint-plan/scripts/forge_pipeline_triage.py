@@ -71,18 +71,18 @@ try:
 except ImportError:
     _item_list_cache = None
 
-from pipeline_rank import (  # noqa: E402
+from pipeline_rank import (
     EPIC_LABEL, GROUP_NOT_READY, Ranking, check_ratchet, inherit_epic_group,
     rank,
 )
-from milestone_summary_analysis import dependencies  # noqa: E402
-from milestone_summary_source import (  # noqa: E402
+from milestone_summary_analysis import dependencies
+from milestone_summary_source import (
     MILESTONE_REPOS, fetch_issues, known_milestones, milestone_counts,
     read_anchor, resolve_milestone,
 )
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import _home  # noqa: E402
+import _home
 
 FORGE_REPO = "vitalharmony/harmonic-forge"
 HRSE_REPO = "vitalharmony/hrse"

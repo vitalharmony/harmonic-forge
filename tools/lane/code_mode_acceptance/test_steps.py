@@ -16,10 +16,10 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
-import builders  # noqa: E402
-import model_picker  # noqa: E402
-import screen  # noqa: E402
-import steps  # noqa: E402
+import builders
+import model_picker
+import screen
+import steps
 
 RULE = "─" * 60
 EMPTY = f"some output\n{RULE}\n❯ \n{RULE}\n  ? for shortcuts\n"

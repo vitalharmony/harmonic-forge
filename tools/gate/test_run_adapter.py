@@ -19,7 +19,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import run_adapter  # noqa: E402
+import run_adapter
 
 MODULE = '''
 def swept(**kwargs):

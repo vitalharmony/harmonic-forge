@@ -13,8 +13,8 @@ from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import _preflight  # noqa: E402
-from test_l1_post_dry_run import Harness  # noqa: E402
+import _preflight
+from test_l1_post_dry_run import Harness
 
 PRECLOSE = HERE / "preclose_check.py"
 #: The module-level sample: kill_check's real run. preclose_check's FORCE modes

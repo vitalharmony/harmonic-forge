@@ -10,8 +10,8 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import manifest_identity as mi  # noqa: E402
-from manifest import ManifestError  # noqa: E402
+import manifest_identity as mi
+from manifest import ManifestError
 
 MANIFEST = """\
 [[project]]

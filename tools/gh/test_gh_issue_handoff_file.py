@@ -21,10 +21,10 @@ from unittest.mock import patch
 
 os.environ["HARMONIC_FORGE_TESTING"] = "1"
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import _caller_path  # noqa: E402
-import gh_issue  # noqa: E402
-import l1_post  # noqa: E402
-import pitch_receipt  # noqa: E402
+import _caller_path
+import gh_issue
+import l1_post
+import pitch_receipt
 
 FORGE = "vitalharmony/harmonic-forge"
 HRSE = "vitalharmony/hrse"
@@ -491,7 +491,7 @@ class PrecheckReceipt(Harness):
         `mise run gh-new-issue -- <args>` with no `--repo`; the tool's dry-run
         receipt, after `gate_argv`, carries the same fingerprint."""
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "precheck"))
-        import gate  # noqa: PLC0415
+        import gate
         user = self.argv(drop=("--repo",))
         call = gate._mise_call(["mise", "run", "gh-new-issue", "--", *user])
         mode, real = gate.receipts.classify(call.tool, call.argv)

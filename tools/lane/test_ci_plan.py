@@ -14,7 +14,7 @@ from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import ci_plan  # noqa: E402
+import ci_plan
 
 TASKS = {
     "check": {"run": ["set -e\npython3 scripts/run_gate_steps.py --task check-steps"],

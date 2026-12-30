@@ -20,7 +20,7 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import batch_preflight as bp  # noqa: E402
+import batch_preflight as bp
 
 
 def issue(labels: list[str], state: str = "OPEN") -> str:

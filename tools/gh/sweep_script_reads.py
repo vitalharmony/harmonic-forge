@@ -44,7 +44,7 @@ def reads(block: str, path: str) -> bool:
 
 
 def _cases(spec_body: str) -> list[dict]:
-    from post_lane_discussion import _spec_block  # noqa: PLC0415
+    from post_lane_discussion import _spec_block
     block, _ = _spec_block(spec_body or "")
     if block is None:
         return []
@@ -60,7 +60,7 @@ def unread_helpers(sweep_body: str, spec_body: str, tier_p: bool) -> list[str]:
     """One problem line per case and declared helper whose sweep block has no
     `read_line`. A case with no `helpers` key (a spec posted before
     harmonic-forge#2007) or no parseable block yields none."""
-    from l1_post import _canonical_case_id, sweep_case_blocks  # noqa: PLC0415
+    from l1_post import _canonical_case_id, sweep_case_blocks
     blocks = {_canonical_case_id(case): block
               for case, block in sweep_case_blocks(sweep_body, tier_p).items()}
     problems: list[str] = []

@@ -14,9 +14,9 @@ import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-import belt_candidates  # noqa: E402
-import candidate_store  # noqa: E402  (harmonic-forge#1593: the writer)
-import l2_post as lp  # noqa: E402
+import belt_candidates
+import candidate_store  # (harmonic-forge#1593: the writer)
+import l2_post as lp
 
 
 class L2PostBeltCandidateIntegrationTests(unittest.TestCase):

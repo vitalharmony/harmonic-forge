@@ -16,8 +16,8 @@ from unittest.mock import patch
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "hooks"))
-import batch_auth  # noqa: E402
-import imc_waiver  # noqa: E402
+import batch_auth
+import imc_waiver
 
 KEY = "F892"
 URL = "https://github.com/vitalharmony/harmonic-forge/issues/892#issuecomment-123"
@@ -26,7 +26,7 @@ URL = "https://github.com/vitalharmony/harmonic-forge/issues/892#issuecomment-12
 def setUpModule() -> None:
     """Who sent the prompt is not under test here. A Claude session's own
     entrypoint would ask for a proof (harmonic-forge#2133)."""
-    import os  # noqa: PLC0415
+    import os
     env = patch.dict(os.environ)
     env.start()
     unittest.addModuleCleanup(env.stop)
@@ -259,7 +259,7 @@ class EndTests(unittest.TestCase):
     """harmonic-forge#1042: `imc_waiver.py end`."""
 
     def setUp(self) -> None:
-        import preclose_check  # noqa: PLC0415
+        import preclose_check
         self.pc = preclose_check
         self.tmp = Path(tempfile.mkdtemp())
         self.state = self.tmp / "imc"
@@ -356,7 +356,7 @@ class EndTests(unittest.TestCase):
         """Reforge pass 2 sticky-wicket: only the pass count may refuse here.
         cap_message is pinned to STICKY_WICKET, so the `len(waived) >=
         MAX_PASSES` check is the deciding condition."""
-        import preclose_passes  # noqa: PLC0415
+        import preclose_passes
         self.preclose = {"status": "complete", "pass_history": [
             {"sha": "a", "surviving": 2, "completed_at": "2026-10-17T02:00:00Z", "cross_family_ran": True}]}
         with patch.object(preclose_passes, "cap_message",
@@ -399,7 +399,7 @@ class EndTests(unittest.TestCase):
 
     def test_end_refuses_a_capped_epoch_with_no_grant_time(self) -> None:
         """harmonic-forge#1154 (d)."""
-        import imc_waiver  # noqa: PLC0415
+        import imc_waiver
         self.preclose = {"status": "complete", "pass_history": [
             {"sha": "a", "surviving": 2, "completed_at": "2026-10-16T22:00:00Z", "cross_family_ran": True},
             {"sha": "b", "surviving": 1, "completed_at": "2026-10-16T23:00:00Z", "cross_family_ran": True}]}
@@ -453,7 +453,7 @@ class EndTests(unittest.TestCase):
 
     def test_cap_with_survivors_and_a_waived_pass_is_the_stop(self) -> None:
         """harmonic-forge#1826 reforge: survivors on the last pass still stop."""
-        import imc_waiver  # noqa: PLC0415
+        import imc_waiver
         self.preclose = {"status": "complete", "pass_history": [
             {"sha": "a", "surviving": 0, "completed_at": "2026-10-16T22:00:00Z", "cross_family_ran": True},
             {"sha": "b", "surviving": 3, "completed_at": "2026-10-17T02:00:00Z", "cross_family_ran": True}]}
@@ -463,7 +463,7 @@ class EndTests(unittest.TestCase):
     def test_clean_cap_with_no_pass_under_the_waiver_is_no_stop(self) -> None:
         """harmonic-forge#1826 reforge: the cap alone is not the stop; neither
         post-grant pass ran the forced cross-family call."""
-        import imc_waiver  # noqa: PLC0415
+        import imc_waiver
         self.preclose = {"status": "complete", "pass_history": [
             {"sha": "a", "surviving": 2, "completed_at": "2026-10-17T02:00:00Z", "cross_family_ran": False},
             {"sha": "b", "surviving": 0, "completed_at": "2026-10-17T03:00:00Z", "cross_family_ran": False}]}
@@ -473,7 +473,7 @@ class EndTests(unittest.TestCase):
 
     def test_one_clean_waived_pass_below_the_cap_is_no_stop(self) -> None:
         """harmonic-forge#1826 reforge: below the cap a pass can still run."""
-        import imc_waiver  # noqa: PLC0415
+        import imc_waiver
         self.preclose = {"status": "complete", "pass_history": [
             {"sha": "a", "surviving": 0, "completed_at": "2026-10-17T02:00:00Z", "cross_family_ran": True}]}
         self.assertIsNone(imc_waiver.imc_stop("o/r", 1, imc_waiver._iso(self.now)))
@@ -561,7 +561,7 @@ class EndTests(unittest.TestCase):
 
     def test_reforge_before_the_waiver_needs_a_grant_time(self) -> None:
         """harmonic-forge#1300 AC2: no granted_at, no stop."""
-        import imc_waiver  # noqa: PLC0415
+        import imc_waiver
         self.preclose = {"status": "complete",
                          "pass_history": [{"sha": "a", "surviving": 3, **self.PRE_GRANT}],
                          "mechanism_cluster": {"epoch": 0, "verdict": "REFORGE"}}
@@ -569,7 +569,7 @@ class EndTests(unittest.TestCase):
 
     def test_reforge_with_no_passes_is_no_stop(self) -> None:
         """harmonic-forge#1300 AC2: a REFORGE cluster with an empty pass history."""
-        import imc_waiver  # noqa: PLC0415
+        import imc_waiver
         self.preclose = {"status": "complete", "pass_history": [],
                          "mechanism_cluster": {"epoch": 0, "verdict": "REFORGE"}}
         self.assertIsNone(imc_waiver.imc_stop("o/r", 1, imc_waiver._iso(self.now)))
@@ -739,7 +739,7 @@ class EndTests(unittest.TestCase):
         self.assertTrue(all(t["consumed"] for t in entry["targets"]))
 
     def test_end_puts_the_revoked_grant_on_record_as_ended(self) -> None:
-        import merge_grant  # noqa: PLC0415
+        import merge_grant
         with patch.object(merge_grant, "STATE_DIR", self.tmp / "merge-grants"), \
                 patch.dict(imc_waiver.os.environ, {"LANE": "1"}), \
                 patch.object(merge_grant.imc_waiver, "post_and_confirm", return_value=URL) as post:
@@ -748,7 +748,7 @@ class EndTests(unittest.TestCase):
                          [f"## Merge grant ended — {KEY}", f"## IMC ended — {KEY}"])
 
     def test_a_failed_grant_record_never_fails_the_end(self) -> None:
-        import merge_grant  # noqa: PLC0415
+        import merge_grant
         for fault in (SystemExit("refused"), RuntimeError("boom")):
             with self.subTest(fault=fault), patch.object(merge_grant, "sync", side_effect=fault):
                 self.setUp()
@@ -1180,7 +1180,7 @@ class RearmAfterEndTests(unittest.TestCase):
         lane = patch.dict(imc_waiver.os.environ, {"LANE": "1"})
         lane.start()
         self.addCleanup(lane.stop)
-        import preclose_check  # noqa: PLC0415
+        import preclose_check
         self.preclose = sticky_receipt()
         finder = patch.object(preclose_check, "find_receipt",
                               lambda repo, issue: self.preclose)
@@ -1195,7 +1195,7 @@ class RearmAfterEndTests(unittest.TestCase):
             "line": f"BATCH {KEY} IMC {KEY}", "hook_version": "1"}))
 
     def test_k6_end_then_operator_line_rearms_record_and_guard(self) -> None:
-        import expand_lane_shorthand as hook  # noqa: PLC0415
+        import expand_lane_shorthand as hook
 
         # The waiver predates sticky_receipt()'s two passes (02:00Z), so `end` is at its IMC stop.
         first = datetime(2026, 10, 17, 1, 2, 3, tzinfo=timezone.utc)

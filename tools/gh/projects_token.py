@@ -281,8 +281,8 @@ def migrate(slot: str, home: str | None = None) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    import argparse  # noqa: PLC0415
-    import sys  # noqa: PLC0415
+    import argparse
+    import sys
     parser = argparse.ArgumentParser(description="Slot token maintenance (harmonic-forge#1577).")
     sub = parser.add_subparsers(dest="cmd", required=True)
     m = sub.add_parser("migrate", help="move a slot's hosts.yml oauth_token to its bare token file")

@@ -55,10 +55,10 @@ sys.path.insert(0, str(TOOLS / "memory"))
 sys.path.insert(0, str(TOOLS / "gh"))
 sys.path.insert(0, str(HERE))
 
-import bounded_scan  # noqa: E402
-import capture_failure  # noqa: E402
-import gh_scan_patterns  # noqa: E402
-import never_refuse_sample  # noqa: E402
+import bounded_scan
+import capture_failure
+import gh_scan_patterns
+import never_refuse_sample
 
 SIZE = 200
 #: At most this many posts from one issue (Lane 1 ruling 4), so a few long
@@ -458,7 +458,7 @@ def main(argv: list[str] | None = None) -> int:
     except Failed as exc:
         print(f"never-refuse-posts: {exc}", file=sys.stderr)
         return EXIT_ERROR
-    except Exception as exc:  # noqa: BLE001 - every other error is exit 3, never 1
+    except Exception as exc:  # every other error is exit 3, never 1
         print(f"never-refuse-posts: error: {type(exc).__name__}", file=sys.stderr)
         with contextlib.suppress(OSError, ValueError):
             sys.stdout.flush()

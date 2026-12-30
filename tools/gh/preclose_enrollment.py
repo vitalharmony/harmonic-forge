@@ -147,7 +147,7 @@ def decide(path: Path, directory: Path, repo: str, issue: int, requested: str,
         raise _unreadable(path) from None
     if existing is None and _has_content(path):
         raise _unreadable(path)
-    record = lambda arm, enrolled, assigned, source: {  # noqa: E731
+    record = lambda arm, enrolled, assigned, source: {
         "arm": arm, "enrolled": enrolled, "assigned": assigned, "source": source,
         "reason": reason or None, "decided_at": _now(), "decided_sha": head_sha}
     if existing:
@@ -221,7 +221,7 @@ def main() -> None:
     parser.add_argument("--note", help="Why (required with --enroll/--stop).")
     args = parser.parse_args()
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import preclose_check  # noqa: PLC0415
+    import preclose_check
     directory = preclose_check.receipt_dir()
     if args.status:
         print(f"enrolling: {enrolling(directory)} ({directory / EXPERIMENT_FILE})")

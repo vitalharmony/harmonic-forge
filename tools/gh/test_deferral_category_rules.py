@@ -24,11 +24,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import candidate_store  # noqa: E402  (harmonic-forge#1593: the writer the readers read)
-import deferral_store  # noqa: E402
-import gh_copy  # noqa: E402
-import gh_read  # noqa: E402
-import watch_lane_posts  # noqa: E402
+import candidate_store  # (harmonic-forge#1593: the writer the readers read)
+import deferral_store
+import gh_copy
+import gh_read
+import watch_lane_posts
 
 REPO = "vitalharmony/hrse"
 N = 2764

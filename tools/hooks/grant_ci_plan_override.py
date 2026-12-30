@@ -24,8 +24,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "lane"))
-from ci_plan import allow_path  # noqa: E402
-from expand_lane_shorthand import _provenance_refusal, directive_lines  # noqa: E402
+from ci_plan import allow_path
+from expand_lane_shorthand import _provenance_refusal, directive_lines
 
 LANES = ("1", "2")
 _ALLOW_EDIT_RE = re.compile(r"^[ \t]*ALLOW EDIT\b(?P<reason>.*)$")
@@ -66,7 +66,7 @@ def main() -> int:
     try:
         payload = json.load(sys.stdin)
         message = handle(payload, os.environ.get("LANE")) if isinstance(payload, dict) else None
-    except Exception as exc:  # noqa: BLE001 - never cost the operator a message
+    except Exception as exc:  # never cost the operator a message
         message = f"grant_ci_plan_override: no grant recorded ({type(exc).__name__}: {exc})"
     if message:
         print(json.dumps({

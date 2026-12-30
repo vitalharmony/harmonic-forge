@@ -12,9 +12,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-import belt_candidates as bc  # noqa: E402
-import candidate_store as cs  # noqa: E402
-import deferral_store as ds  # noqa: E402  (harmonic-forge#1564)
+import belt_candidates as bc
+import candidate_store as cs
+import deferral_store as ds  # (harmonic-forge#1564)
 
 UTC = timezone.utc
 

@@ -19,7 +19,7 @@ from forge_pipeline_triage import (
     render_summary_failure, render_summary_section, run_triage,
 )
 from milestone_summary_analysis import dependencies, file_scope, tooling_marker
-from milestone_summary_render import _intersection, render
+from milestone_summary_render import _intersection, render  # noqa: F401  (the tests reach _intersection here)
 from milestone_summary_source import (
     FETCH_LIMIT, MILESTONE_REPOS, FORGE_REPO, REPO_PREFIX, board_fields,
     cache_dir, gh_json, known_milestones, milestone_counts, read_anchor,
@@ -220,7 +220,7 @@ def main(argv: list[str] | None = None) -> None:
         pipeline_section = render_summary_section(entries, milestone)
     except KeyboardInterrupt:
         raise
-    except BaseException as exc:  # noqa: BLE001 - see above
+    except BaseException as exc:  # see above
         pipeline_section = render_summary_failure(exc)
 
     summary = render(records, milestone, correction, cache, blanks, forge,

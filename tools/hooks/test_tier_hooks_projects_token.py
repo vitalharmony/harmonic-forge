@@ -20,9 +20,9 @@ for path in (HOOKS, GH):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
-import item_list_cache  # noqa: E402
-import model_tier_gate  # noqa: E402
-import tier_model_trigger_check  # noqa: E402
+import item_list_cache
+import model_tier_gate
+import tier_model_trigger_check
 
 PROJECTS_TOKEN = "projects-token-1456"
 SLOT_TOKEN = "fine-grained-slot-token"
@@ -87,7 +87,7 @@ class TierHooksReadWithProjectsToken(Harness):
         """The branch live hooks take: hook_identity.slot_env returns the
         repo's slot env, so lookup_tier builds the slot closure (preclose
         pass 1 test-honesty finding)."""
-        import hook_identity  # noqa: PLC0415
+        import hook_identity
         for lane in ("1", "2"):
             with self.subTest(lane=lane):
                 slot = self.lane_env(lane)

@@ -13,7 +13,7 @@ TOOLS_DIR = Path(__file__).resolve().parents[1]
 GH_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(TOOLS_DIR))
 
-from run_tests import contained_tempdir, hermetic_identity_probe, redirected_belt_candidates_dir  # noqa: E402
+from run_tests import contained_tempdir, hermetic_identity_probe, redirected_belt_candidates_dir
 
 
 def main() -> int:

@@ -18,7 +18,7 @@ from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import panel_replay as pr  # noqa: E402
+import panel_replay as pr
 
 BODY = "\n".join(f"line {i}" for i in range(1, 81)) + "\n"
 D1_PATCH = "--- a/tools/mod.py\n+++ b/tools/mod.py\n@@ -1 +1 @@\n-GOOD = 1\n+GOOD = 0\n"

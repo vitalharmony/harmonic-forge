@@ -82,7 +82,7 @@ def account_for_origin(url: str, path: Path | None = None, *, checkout: Path | N
     key = origin_repo(url)
     project = by_repo(path).get(key)
     if project is None and checkout is not None:
-        import manifest_overlay  # noqa: PLC0415 -- R1: the overlay is reached from here only
+        import manifest_overlay  # R1: the overlay is reached from here only
         project = manifest_overlay.path_project(Path(checkout).expanduser().resolve(), None, path)
     if project is None or project.repo != key:
         raise ManifestError(f"no [[project]] entry for {key}; refusing to fall back to the "
@@ -273,7 +273,7 @@ def apply_project_identity(repo: str, path: Path | None = None) -> str:
     Inside a lane (LANE 1-3) it refuses before any `gh` call: the ambient login
     there is the shared keyring's, which F1466 forbids in lanes (ruling D14).
     """
-    import manifest_invoking  # noqa: PLC0415 -- harmonic-forge#1579: posting entrypoints only
+    import manifest_invoking  # harmonic-forge#1579: posting entrypoints only
     if normalize_repo(repo) not in by_repo(path):
         account = manifest_invoking.project_for_repo(repo, path=path).account
         if not account:

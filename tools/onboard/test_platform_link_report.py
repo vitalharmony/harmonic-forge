@@ -22,7 +22,7 @@ _HERE = Path(__file__).resolve().parent
 _ROOT = _HERE.parents[1]
 sys.path.insert(0, str(_HERE))
 
-import platform_link_report as reporter  # noqa: E402
+import platform_link_report as reporter
 
 _spec = importlib.util.spec_from_file_location("sync_rules", _ROOT / "sync_rules.py")
 assert _spec and _spec.loader

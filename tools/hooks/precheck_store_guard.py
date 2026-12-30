@@ -228,13 +228,13 @@ def _deny() -> str:
 def main() -> int:
     try:
         payload = json.loads(sys.stdin.buffer.read().decode("utf-8"))
-    except Exception:  # noqa: BLE001 - an unreadable payload decides nothing
+    except Exception:  # an unreadable payload decides nothing
         return 0
     if not isinstance(payload, dict):
         return 0
     try:
         reason = guard(payload)
-    except Exception as exc:  # noqa: BLE001 - fail closed on the guard
+    except Exception as exc:  # fail closed on the guard
         reason = f"precheck store guard could not inspect this call ({type(exc).__name__}); denied"
     if reason:
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",

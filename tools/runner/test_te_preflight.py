@@ -13,8 +13,8 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import preflight  # noqa: E402
-import te_run  # noqa: E402
+import preflight
+import te_run
 
 STUB_BWRAP = Path(__file__).resolve().parent / "testdata" / "stub_bwrap.py"
 
@@ -155,7 +155,7 @@ class ItemChecks(Base):
         sh("git", "init", "-q", "--bare", "-b", "main", str(self.fork), cwd=self.tmp)
         (self.tmp / "wt").mkdir()
         # The fixture repo has no sync_rules.py; linking has its own tests (#1127).
-        import provision  # noqa: PLC0415
+        import provision
         patcher = mock.patch.object(provision, "provision_clone")
         patcher.start()
         self.addCleanup(patcher.stop)

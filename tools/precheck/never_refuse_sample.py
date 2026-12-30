@@ -46,9 +46,9 @@ TOOLS = HERE.parent
 sys.path.insert(0, str(TOOLS / "memory"))
 sys.path.insert(0, str(TOOLS / "hooks"))
 
-import capture_failure  # noqa: E402
-import secret_scan  # noqa: E402
-from shell_parse import (  # noqa: E402
+import capture_failure
+import secret_scan
+from shell_parse import (
     HEREDOC_START,
     GroupMarker,
     NotOrdinary,
@@ -912,7 +912,7 @@ def main(argv: list[str] | None = None) -> int:
     except Failed as exc:
         print(f"never-refuse-sample: {exc}", file=sys.stderr)
         return EXIT_ERROR
-    except Exception as exc:  # noqa: BLE001 - every other error is exit 3, never 1
+    except Exception as exc:  # every other error is exit 3, never 1
         print(f"never-refuse-sample: error: {type(exc).__name__}", file=sys.stderr)
         with contextlib.suppress(OSError, ValueError):
             sys.stdout.flush()

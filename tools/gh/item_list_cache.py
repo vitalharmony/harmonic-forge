@@ -666,7 +666,7 @@ def _board_call(run, args: list[str], owner: str | None):
     if run is not None and base is not None and not isinstance(base, dict):
         return run(args)
     if run is None:
-        import subprocess  # noqa: PLC0415
+        import subprocess
         return subprocess.run(args, capture_output=True, text=True, env=_board_env(args, owner=owner))
     return run(args, env=_board_env(args, base=base, owner=owner))
 
@@ -678,7 +678,7 @@ def _board_env(args: list[str], base: dict | None = None, owner: str | None = No
     """`projects_env` for one board read, with harmonic-forge#1466's
     `NoLaneToken` turned into this module's `GhItemListError`, which the Tier
     hooks already report as LOOKUP_FAILED (they never crash on it)."""
-    from projects_token import NoLaneToken, projects_env  # noqa: PLC0415 -- harmonic-forge#1396
+    from projects_token import NoLaneToken, projects_env  # harmonic-forge#1396
     try:
         return projects_env(args, base=base, owner=owner)
     except NoLaneToken as exc:

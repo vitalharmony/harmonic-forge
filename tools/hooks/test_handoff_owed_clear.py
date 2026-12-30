@@ -16,7 +16,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import handoff_owed  # noqa: E402
+import handoff_owed
 
 REPO = "vitalharmony/hrse"
 KEY = "vitalharmony/hrse#2615"
@@ -24,7 +24,7 @@ RECORDED = calendar.timegm(time.strptime("2026-11-29T10:00:00Z", "%Y-%m-%dT%H:%M
 FOOTER = ("<!-- l1-post v1; kind=handoff; plan-first=false; sha=abc1234; "
           "body-sha256=" + "0" * 64 + "; checks=body-validation,tier-set -->")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gh"))
-import l1_post  # noqa: E402
+import l1_post
 #: A posted handoff: every heading l1_post requires, then its footer.
 HANDOFF = ("## Handoff: x\n\n"
            + "".join(f"### {h}\ncontent for {h}\n\n" for h in l1_post.HANDOFF_HEADINGS)
@@ -42,7 +42,7 @@ def _issue(state="open", created="2026-11-29T09:59:55Z", comments=()):
         {"state": state, "created_at": created, "comments": list(comments)}, "")
 
 
-UNREADABLE = lambda repo, issue, timeout: (None, "`gh api` exited 1 (HTTP 404)")  # noqa: E731
+UNREADABLE = lambda repo, issue, timeout: (None, "`gh api` exited 1 (HTTP 404)")
 
 
 class _Store(unittest.TestCase):

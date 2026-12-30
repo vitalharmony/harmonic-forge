@@ -30,8 +30,8 @@ def slot_env(repo: str | None) -> dict[str, str] | None:
     try:
         if _ONBOARD not in sys.path:
             sys.path.insert(0, _ONBOARD)
-        from manifest_identity import slot_env_or_none  # noqa: PLC0415
-    except Exception:  # noqa: BLE001 -- a hook must never fail on import
+        from manifest_identity import slot_env_or_none
+    except Exception:  # a hook must never fail on import
         return None
     return slot_env_or_none(repo)
 
@@ -41,8 +41,8 @@ def repo_from_checkout(cwd: str | Path | None) -> str | None:
     try:
         if _ONBOARD not in sys.path:
             sys.path.insert(0, _ONBOARD)
-        from manifest_identity import repo_for_path_or_none  # noqa: PLC0415
-    except Exception:  # noqa: BLE001
+        from manifest_identity import repo_for_path_or_none
+    except Exception:
         return None
     return repo_for_path_or_none(cwd or Path.cwd())
 
@@ -50,9 +50,9 @@ def repo_from_checkout(cwd: str | Path | None) -> str | None:
 def _slot_file_token(config_dir: str) -> str:
     """The slot's own file token, or '' when it has none that can be read."""
     try:
-        from manifest_identity import _hosts_file_token  # noqa: PLC0415
+        from manifest_identity import _hosts_file_token
         return _hosts_file_token(Path(config_dir))
-    except Exception:  # noqa: BLE001 -- the read then fails, and the gate refuses
+    except Exception:  # the read then fails, and the gate refuses
         return ""
 
 

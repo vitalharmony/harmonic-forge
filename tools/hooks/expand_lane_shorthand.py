@@ -64,18 +64,18 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import NamedTuple
 
-from hook_identity import slot_env as _slot_env  # noqa: E402
+from hook_identity import slot_env as _slot_env
 
 # harmonic-forge#1663: importing does not arm; `main` arms on its first line.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "onboard"))
 try:
-    import manifest_overlay  # noqa: E402
-except Exception:  # noqa: BLE001 -- guarded as batch_gate guards it
+    import manifest_overlay
+except Exception:  # guarded as batch_gate guards it
     # If manifest_overlay cannot import, no code path in this process can read
     # the overlay through it, so there is nothing to refuse: arming is a no-op
     # and the hook expands exactly as it did before arming existed, instead of
     # exiting 1 on every prompt (harmonic-forge#1663 pass-1 survivor 1).
-    class manifest_overlay:  # noqa: N801 -- stands in for the module
+    class manifest_overlay:  # stands in for the module
         @staticmethod
         def refuse_reads(reason: str) -> None:
             pass
@@ -281,7 +281,7 @@ def collect_live_issue_refs(prompt: str, doc_text: str) -> list[tuple[str, str]]
     try:
         scope = _manifest_scope()
         forge = scope.forge_project()
-    except Exception:  # noqa: BLE001 -- no manifest module: as with no known forge, drop nothing
+    except Exception:  # no manifest module: as with no known forge, drop nothing
         forge = None
     prefixes = {p: rc for p, rc in parse_repo_prefixes(doc_text).items() if p != "L"}
     seen: list[tuple[str, str]] = []
@@ -356,10 +356,10 @@ def _lane1_comment_filter():
     the caller then withholds every comment, never shows them unfiltered."""
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gh"))
-        from fetch_lane1_context import is_lane1_comment  # noqa: PLC0415
+        from fetch_lane1_context import is_lane1_comment
 
         return is_lane1_comment
-    except Exception:  # noqa: BLE001
+    except Exception:
         return None
 
 
@@ -491,10 +491,10 @@ def _provenance_refusal(prompt: str, line_index: int) -> str | None:
     """
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
-        from batch_provenance import refusal_reason  # noqa: PLC0415
+        from batch_provenance import refusal_reason
 
         return refusal_reason(prompt, line_index)
-    except Exception:  # noqa: BLE001
+    except Exception:
         # Fail CLOSED: the one direction that cannot be wrong here. A grant
         # this hook cannot vouch for is not made -- the operator re-sends the
         # message and loses a few seconds; the alternative is minting merge
@@ -590,9 +590,9 @@ _FENCE_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})(.*)$")
 def _valid_prefixes() -> set[str]:
     """The BATCH key letters: `projects.toml`'s prefixes, empty when it cannot be read."""
     try:
-        from batch_auth import REPO_PREFIXES  # noqa: PLC0415
+        from batch_auth import REPO_PREFIXES
         return {p.upper() for p in REPO_PREFIXES.values()}
-    except Exception:  # noqa: BLE001 - fail closed: no letter is a key
+    except Exception:  # fail closed: no letter is a key
         return set()
 
 
@@ -711,7 +711,7 @@ def _authorize_batch(prompt: str, state_path: Path | None, session_id: str | Non
         return DryRun(True, f"BATCH: would authorize {', '.join(keys)}")
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
-        from batch_auth import DEFAULT_TTL_HOURS, top_up  # noqa: PLC0415
+        from batch_auth import DEFAULT_TTL_HOURS, top_up
 
         # harmonic-forge#612: no `gh issue close` target -- BATCH grants
         # merges only. A batched issue closes by an explicit close command
@@ -722,7 +722,7 @@ def _authorize_batch(prompt: str, state_path: Path | None, session_id: str | Non
         fresh = top_up(keys, actions=["gh pr merge", "gh pr merge"],
                        state_path=state_path, session_id=session_id,
                        rearm_used_up=True, rearmed=rearmed)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return (f"BATCH authorization FAILED for {', '.join(keys)}: {exc}. "
                 "Every merge will prompt. Fix before relying on it.")
     extended = [k for k in keys if k not in fresh and k.upper() not in rearmed]
@@ -745,8 +745,8 @@ def _authorize_batch(prompt: str, state_path: Path | None, session_id: str | Non
 def _grant_record_note(keys: list[str]) -> str:
     """What puts this grant on GitHub, where forge's `merge-record` check reads it
     (harmonic-forge#2242). This hook never waits on GitHub, so it only says so."""
-    from _lane3_env import FORGE_REPO  # noqa: PLC0415
-    from batch_auth import REPO_PREFIXES  # noqa: PLC0415
+    from _lane3_env import FORGE_REPO
+    from batch_auth import REPO_PREFIXES
 
     prefix = REPO_PREFIXES.get(FORGE_REPO)
     if not prefix or not any(key.upper().startswith(prefix) for key in keys):
@@ -765,14 +765,14 @@ _IMC_LABEL = "tooling-exception"
 
 
 def _manifest_scope():
-    import manifest_scope  # noqa: PLC0415 -- `onboard` is on sys.path from the top of this file
+    import manifest_scope  # `onboard` is on sys.path from the top of this file
 
     return manifest_scope
 
 
 def _imc_module():
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gh"))
-    import imc_waiver  # noqa: PLC0415
+    import imc_waiver
 
     return imc_waiver
 
@@ -821,7 +821,7 @@ def authorize_imc(prompt: str, session_id: str | None, lane: str | None,
     try:
         result = _authorize_imc(prompt, session_id, lane, label_reader or read_issue_labels,
                                 now, dry_run)
-    except Exception as exc:  # noqa: BLE001 - fail closed: nothing recorded
+    except Exception as exc:  # fail closed: nothing recorded
         result = f"IMC REFUSED: the IMC check failed ({type(exc).__name__}: {exc}). No waiver recorded."
     return _dry(result) if dry_run else result
 
@@ -1048,14 +1048,14 @@ def _dry(result) -> "DryRun | None":
 
 def _gate_module():
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "precheck"))
-    import gate  # noqa: PLC0415
+    import gate
 
     return gate
 
 
 def _force_module():
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gh"))
-    import force_grant  # noqa: PLC0415
+    import force_grant
 
     return force_grant
 
@@ -1068,7 +1068,7 @@ def authorize_force(prompt: str, session_id: str | None, lane: str | None, now=N
     Every refusal says why and writes nothing. Never raises."""
     try:
         result = _authorize_force(prompt, session_id, lane, now, dry_run)
-    except Exception as exc:  # noqa: BLE001 - fail closed: nothing written
+    except Exception as exc:  # fail closed: nothing written
         result = f"FORCE REFUSED: the FORCE check failed ({type(exc).__name__}: {exc}). No grant written."
     return _dry(result) if dry_run else result
 
@@ -1137,7 +1137,7 @@ def _authorize_force(prompt, session_id, lane, now, dry_run=False):
         # harmonic-forge#1756: a rebase binds the hand-resolved head, likewise new.
         try:
             reviewed = grants.reviewed_match(repo, number, sha_prefix or "")
-        except Exception as exc:  # noqa: BLE001 - an unread receipt may hold the head
+        except Exception as exc:  # an unread receipt may hold the head
             # harmonic-forge#1422 sticky-wicket: one read, one file, its path named.
             return (f"FORCE REFUSED for {key}: {exc}, so {sha_prefix} cannot be shown "
                     "unreviewed. Repair what it names, then retype the line. No grant written.")
@@ -1185,9 +1185,9 @@ def _local_time(value: object) -> str:
         settings = str(Path(__file__).resolve().parent.parent / "settings")
         if settings not in sys.path:
             sys.path.insert(0, settings)
-        import instance  # noqa: PLC0415
+        import instance
         return instance.local_time(value)
-    except Exception:  # noqa: BLE001
+    except Exception:
         return str(value)
 
 
@@ -1205,7 +1205,7 @@ def authorize_park(prompt: str, session_id: str | None, lane: str | None, now=No
     says why and writes nothing. Never raises."""
     try:
         result = _authorize_park(prompt, session_id, lane, now, dry_run)
-    except Exception as exc:  # noqa: BLE001 - fail closed: nothing written
+    except Exception as exc:  # fail closed: nothing written
         result = f"PARK REFUSED: the PARK check failed ({type(exc).__name__}: {exc}). No grant written."
     return _dry(result) if dry_run else result
 
@@ -1229,7 +1229,7 @@ def _authorize_park(prompt, session_id, lane, now, dry_run=False):
         return (f"PARK REFUSED for {key}: LANE is not set, and PARK applies only to a lane "
                 "session's task list. No grant written.")
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import repos  # noqa: PLC0415
+    import repos
     if not repos.key_match(key):
         return f"PARK REFUSED for {key}: no repo prefix matches it. No grant written."
     if key[1] == "0":
@@ -1240,7 +1240,7 @@ def _authorize_park(prompt, session_id, lane, now, dry_run=False):
     if not session_id:
         return (f"PARK REFUSED for {key}: the prompt carries no session id to bind the grant "
                 "to. No grant written.")
-    import park_grant  # noqa: PLC0415
+    import park_grant
     grant = park_grant.write(key, session_id, typed, now, dry_run=dry_run)
     if dry_run:
         return DryRun(True, f"PARK: would grant {key}.")
@@ -1274,7 +1274,7 @@ _RESUME_REMINDER = ("Precheck everything, always. Try-fail is not acceptable. "
 def _resume_projects() -> dict:
     """`{prefix: Project}` for every `projects.toml` entry that has a repo.
     Imported here, so an ordinary prompt never loads the manifest."""
-    import manifest  # noqa: PLC0415 -- tools/onboard is on sys.path (module top)
+    import manifest  # tools/onboard is on sys.path (module top)
 
     return {p.prefix.upper(): p for p in manifest.load() if p.repo}
 
@@ -1284,7 +1284,7 @@ def authorize_resume(prompt: str, lane: str | None, dry_run: bool = False):
     RESUME. Every refusal says why. Writes nothing and never raises."""
     try:
         result = _authorize_resume(prompt, lane, dry_run)
-    except Exception as exc:  # noqa: BLE001 - nothing is written either way
+    except Exception as exc:  # nothing is written either way
         result = f"RESUME REFUSED: the RESUME check failed ({type(exc).__name__}: {exc})."
     return _dry(result) if dry_run else result
 
@@ -1333,14 +1333,14 @@ def authorize_scan(prompt: str, session_id: str | None, now=None, dry_run: bool 
     LANE requirement: a wayfinder run is a no-lane session."""
     try:
         result = _authorize_scan(prompt, session_id, now, dry_run)
-    except Exception as exc:  # noqa: BLE001 - fail closed: nothing written
+    except Exception as exc:  # fail closed: nothing written
         result = f"SCAN REFUSED: the SCAN check failed ({type(exc).__name__}: {exc}). No grant written."
     return _dry(result) if dry_run else result
 
 
 def _authorize_scan(prompt, session_id, now, dry_run=False):
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import scan_grant  # noqa: PLC0415
+    import scan_grant
     lines = prompt.splitlines()
     if not any(scan_grant.ANY_RE.match(line) for line in lines):
         return ""
@@ -1378,7 +1378,7 @@ _UI_DROP_RE = re.compile(r"^UI[ \t]+([A-Za-z]\d{1,6})[ \t]+drop(?:[ \t]*:[ \t]*(
 
 def _ui_module():
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gh"))
-    import ui_grant  # noqa: PLC0415
+    import ui_grant
 
     return ui_grant
 
@@ -1391,7 +1391,7 @@ def authorize_ui(prompt: str, session_id: str | None, lane: str | None, now=None
     why and writes nothing. Never raises."""
     try:
         result = _authorize_ui(prompt, session_id, lane, now, dry_run)
-    except Exception as exc:  # noqa: BLE001 - fail closed: nothing written
+    except Exception as exc:  # fail closed: nothing written
         result = f"UI REFUSED: the UI check failed ({type(exc).__name__}: {exc}). No grant written."
     return _dry(result) if dry_run else result
 
@@ -1511,7 +1511,7 @@ _TRANSCRIPT_TAIL_BYTES = 262144
 
 def _telemetry_attrib():
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "telemetry"))
-    import attrib  # noqa: E402
+    import attrib
     return attrib
 
 
@@ -1677,7 +1677,7 @@ def main() -> None:
         batch_receipt = " ".join(p for p in (batch_receipt, scan_receipt) if p)
     # harmonic-forge#2150: a typed `/release X.Y` approves that release's own merge.
     try:
-        import release_grant  # noqa: PLC0415
+        import release_grant
         release_receipt = release_grant.authorize(prompt, payload.get("cwd"), payload.get("session_id"))
     except Exception:
         release_receipt = ""
@@ -1700,7 +1700,7 @@ def main() -> None:
         refs = collect_live_issue_refs(prompt, doc_text)
         try:
             refs = [ref for ref in refs if _manifest_scope().home_project(ref[0])]
-        except Exception:  # noqa: BLE001 -- the expansion still prints; nothing is fetched
+        except Exception:  # the expansion still prints; nothing is fetched
             refs = []
     except Exception:
         # Fail open (AC2): never block the operator's message on a doc

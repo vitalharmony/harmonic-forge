@@ -36,7 +36,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from store_path import MAX_INDEX_BYTES, resolve_store  # noqa: E402
+from store_path import MAX_INDEX_BYTES, resolve_store
 
 #: `MEMORY.md` is the index, not a memory; `README.md` documents the store.
 #: Neither carries memory frontmatter and neither is linked from the index, so
@@ -402,9 +402,9 @@ def _learning_on() -> bool:
     """Whether learning is on (harmonic-forge#2158); any fault reads as on."""
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "settings"))
-        import instance  # noqa: PLC0415
+        import instance
         return instance.side_on("learning")
-    except Exception:  # noqa: BLE001
+    except Exception:
         return True
 
 
@@ -430,7 +430,7 @@ def run(store: Path, gate: bool, today: date | None = None) -> int:
         ("Check 7 — staleness (report-only)", check_staleness(store)),
     ]
     if _learning_on():
-        import memory_promotion  # noqa: PLC0415 -- learning's side, loaded only when it is on
+        import memory_promotion  # learning's side, loaded only when it is on
         gating.append(("Check 8 — lesson aging and promotion",
                        memory_promotion.check_aging(store, today)))
         advisory.append(("Check 9 — feedback without rule_check (report-only)",

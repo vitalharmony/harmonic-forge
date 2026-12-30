@@ -15,7 +15,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import transaction_log as tl  # noqa: E402
+import transaction_log as tl
 
 PKG = "frontend/package.json"
 

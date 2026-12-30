@@ -14,7 +14,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from _scratch_doctor import CODE, DoctorCase  # noqa: E402
+from _scratch_doctor import CODE, DoctorCase
 
 OLD, NEW, BARE = "v0.9.0", "v0.10.0", "v0.4.0"
 

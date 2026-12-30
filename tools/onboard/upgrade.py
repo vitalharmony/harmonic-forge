@@ -30,7 +30,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True  # before the first forge import
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import doctor  # noqa: E402
+import doctor
 
 SCRIPT = "tools/onboard/upgrade.py"
 RECORD = "forge-previous-tag"
@@ -167,7 +167,7 @@ def main(argv: list[str] | None = None) -> int:
     if blocked is not None:
         print("upgrade: %s; %s" % (blocked.message, blocked.fix), file=sys.stderr)
         return 1
-    import doctor_forge_checks as forge  # noqa: PLC0415 -- it needs tomllib
+    import doctor_forge_checks as forge  # it needs tomllib
     for name in (*forge.manifest_git._GIT_ENV, "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
                  "GIT_ALTERNATE_OBJECT_DIRECTORIES", "FORGE_PROJECTS_MANIFEST"):
         os.environ.pop(name, None)  # not facts about the install, as in `doctor`

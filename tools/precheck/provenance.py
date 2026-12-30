@@ -143,8 +143,8 @@ for _extra in (HERE, FORGE_ROOT / "tools" / "hooks", FORGE_ROOT / "tools" / "reg
     if str(_extra) not in sys.path:
         sys.path.insert(0, str(_extra))
 
-import shell_parse  # noqa: E402
-from receipt_runner import strip_ansi  # noqa: E402 - as l2_post strips its narrative (survivor 11)
+import shell_parse
+from receipt_runner import strip_ansi  # as l2_post strips its narrative (survivor 11)
 
 INDEX_ENV = "PROVENANCE_INDEX_DIR"
 #: The outcome every finding records; the call proceeds (R1, amendment item 4).
@@ -427,12 +427,12 @@ def _path_suffixes(path: str) -> list[str]:
 
 @functools.lru_cache(maxsize=1)
 def _registry() -> dict:
-    import effects  # noqa: PLC0415
+    import effects
     return effects.load()
 
 
-def _effects():  # noqa: ANN202 - the module
-    import effects  # noqa: PLC0415
+def _effects():  # the module
+    import effects
     return effects
 
 
@@ -520,7 +520,7 @@ def _classify(argv: list[str]) -> Call:
         tool, rest = found
         if _is_help(rest):
             return Call("other", argv, name=tool["path"])
-        import gate_receipt  # noqa: PLC0415
+        import gate_receipt
         precheck = gate_receipt.precheck_tool(tool["path"])
         if precheck is not None:
             verdict = gate_receipt.classify(precheck, list(rest))
@@ -594,7 +594,7 @@ def _names_pattern() -> re.Pattern:
         for entry in reg["outside"]:
             if isinstance(entry.get("provenance"), dict):
                 names.update(entry["programs"])
-    except Exception:  # noqa: BLE001 - a broken registry still checks every named publisher
+    except Exception:  # a broken registry still checks every named publisher
         names = set(FALLBACK_NAMES)
     # A name may follow a `/` (a path to the program) but never precede one
     # (`tools/gh/...` names a directory, not gh).
@@ -825,7 +825,7 @@ def index_root() -> Path:
     override = os.environ.get(INDEX_ENV)
     if override:
         return Path(override)
-    import gate_receipt  # noqa: PLC0415
+    import gate_receipt
     return gate_receipt.store_dir() / "provenance-index"
 
 
@@ -840,7 +840,7 @@ def prune_indexes(now: float | None = None) -> None:
     touched. Every build saves its index, so only a session idle past the TTL
     loses one; resumed, it rebuilds from offset 0 (an `index` row while it
     warms)."""
-    import decision_row  # noqa: PLC0415
+    import decision_row
     cutoff = (time.time() if now is None else now) - decision_row.CALL_TTL
     with contextlib.suppress(OSError), os.scandir(index_root()) as entries:
         for entry in entries:
@@ -853,7 +853,7 @@ def prune_indexes(now: float | None = None) -> None:
 
 
 def _shape_ok(item: dict) -> bool:
-    import never_refuse_sample  # noqa: PLC0415
+    import never_refuse_sample
     return never_refuse_sample._shape_ok(item)
 
 
@@ -937,7 +937,7 @@ def creditable(command: str, depth: int = 0) -> bool:
     try:
         for token in lexer:
             if token and all(c in _CREDIT_PUNCTUATION for c in token):
-                for op in shell_parse._split_operators(token):  # noqa: SLF001 - the same operator table
+                for op in shell_parse._split_operators(token):  # the same operator table
                     if op not in CREDIT_OPERATORS:
                         return False
                     head, target = (True, False) if op == "&&" else (head, True)
@@ -945,7 +945,7 @@ def creditable(command: str, depth: int = 0) -> bool:
             if target:
                 target = False
                 continue
-            if head and not shell_parse._ASSIGNMENT.match(token):  # noqa: SLF001
+            if head and not shell_parse._ASSIGNMENT.match(token):
                 if token in BASH_RESERVED or (token in BASH_BUILTINS and token != "cd"):
                     return False
                 head = False
@@ -1199,7 +1199,7 @@ def _add_range(state: dict, keys: list[str], start: int, end: int, pos: str, msg
             ranges.append(entry)
 
 
-def _result_text(content) -> str:  # noqa: ANN001 - transcript JSON
+def _result_text(content) -> str:  # transcript JSON
     if isinstance(content, list):
         return "\n".join(x.get("text", "") for x in content if isinstance(x, dict) and isinstance(x.get("text"), str))
     return content if isinstance(content, str) else ""
@@ -1422,7 +1422,7 @@ def transcript_files(transcript_path: str | Path, agent_id: str | None = None) -
 
 
 @contextlib.contextmanager
-def _locked(directory: Path, deadline: float | None):  # noqa: ANN201 - a context manager
+def _locked(directory: Path, deadline: float | None):  # a context manager
     directory.mkdir(parents=True, exist_ok=True)
     with (directory / ".lock").open("a+") as handle:
         while True:
@@ -1495,7 +1495,7 @@ def record_prompt(payload: dict) -> bool:
     """Step 9 (UserPromptSubmit): record the digests of the current prompt's
     values under its `prompt_id`, only for a prompt that passes R-0117's
     envelope test (batch_provenance). True when a record was written."""
-    import batch_provenance  # noqa: PLC0415
+    import batch_provenance
     prompt, sid = payload.get("prompt"), payload.get("session_id")
     if not isinstance(prompt, str) or not prompt.strip() or not isinstance(sid, str) or not sid:
         return False
@@ -1580,7 +1580,6 @@ def claims(body: str, kind: str | None, tool: str) -> list[tuple[str, str]]:
     """(label, item text) for each DJC 8 claim in the body, read after
     `strip_ansi`, as l2_post strips its narrative before posting (survivor 11)."""
     text = strip_ansi(strip_footer(body))
-    lines = text.splitlines()
     out: list[tuple[str, str]] = []
     name = Path(tool).name
     tc = (name == "l1_post.py" and kind in ("sweep", "ready-for-l3", "ae-and-sweep"))
@@ -1590,8 +1589,8 @@ def claims(body: str, kind: str | None, tool: str) -> list[tuple[str, str]]:
         # canonicalization (`P<n>` read as `TC<n>`, keyed on the body's own
         # write-tier ceiling), so every case l1_post accepts is a claim and
         # TC-prefixed prose outside the case section is not.
-        from _sweep_tier import parse_write_tier  # noqa: PLC0415
-        from l1_post import sweep_case_blocks  # noqa: PLC0415
+        from _sweep_tier import parse_write_tier
+        from l1_post import sweep_case_blocks
         tier_p = parse_write_tier(text) == "P"
         for case, block in sweep_case_blocks(text, tier_p).items():
             out.append((f"TC{case}", block.rstrip("\n")))
@@ -1799,7 +1798,7 @@ def read_shadow(sid: str) -> list[dict]:
 # --------------------------------------------------------------------------
 # The harness (step 8).
 
-def refuses(command: str, cwd: str | None, env_names) -> str | None:  # noqa: ANN001 - harness contract
+def refuses(command: str, cwd: str | None, env_names) -> str | None:  # harness contract
     """The replay harness's command-sample layer: None, always. This step
     records and never denies (R1), so the sample bar is 0 refusals."""
     return None

@@ -43,9 +43,9 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import imc_waiver  # noqa: E402  (key, time and atomic-write helpers, one copy)
+import imc_waiver  # (key, time and atomic-write helpers, one copy)
 sys.path.insert(0, str(HERE.parent / "settings"))
-from instance import local_time  # noqa: E402  (harmonic-forge#1951: display only)
+from instance import local_time  # (harmonic-forge#1951: display only)
 
 #: `None` means `~/.claude/state/force`, resolved at call time, so a test that
 #: patches this global or `HOME` never reaches the live store.
@@ -92,8 +92,8 @@ def covered_head(repo: str, issue: int) -> str | None:
     """The head a force for this issue covers: the latest post-verdict check's
     `head_sha` when one exists (the PATCH path, where `--force` is what covers
     the final head), else the receipt's latest pass head. None: no receipt."""
-    import preclose_check  # noqa: PLC0415  (imports this module; never at top level)
-    import preclose_passes  # noqa: PLC0415
+    import preclose_check  # (imports this module; never at top level)
+    import preclose_passes
     return preclose_passes.force_head(preclose_check.find_receipt(repo, issue))
 
 
@@ -111,8 +111,8 @@ def reviewed_heads(repo: str, issue: int) -> set[str]:
     is not refused; it costs one retyped FORCE line (the F1419 incident). A
     pass recorded between this read and the grant's write is not seen (a
     millisecond window, which the same retyped line covers)."""
-    import preclose_check  # noqa: PLC0415  (imports this module; never at top level)
-    import preclose_passes  # noqa: PLC0415
+    import preclose_check  # (imports this module; never at top level)
+    import preclose_passes
     record = preclose_check.preclose_record.latest(repo, issue)
     if record is not None:
         if not preclose_passes.reviewed_fields_well_formed(record):
@@ -137,7 +137,7 @@ class UnreadableReceipt(Exception):
 
 
 def _legacy_receipt_path(repo: str, issue: int):
-    import preclose_check  # noqa: PLC0415
+    import preclose_check
     try:
         return preclose_check.legacy_receipt_dir() / f"{preclose_check._repo_key(repo)}_{issue}.json"
     except SystemExit:

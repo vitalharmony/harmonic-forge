@@ -17,7 +17,7 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import memory_fold_notice as notice  # noqa: E402
+import memory_fold_notice as notice
 
 LINE = "memory-fold owed: 7 days since last fold"
 

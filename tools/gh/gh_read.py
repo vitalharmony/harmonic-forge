@@ -44,10 +44,10 @@ for _sub in ("onboard", "gh"):
     if str(_TOOLS / _sub) not in sys.path:
         sys.path.insert(0, str(_TOOLS / _sub))
 
-import _etag_cache  # noqa: E402
-import gh_budget  # noqa: E402
-import gh_read_graphql as graphql  # noqa: E402
-from gh_read_graphql import MAX_PAGES, PAGE_SIZE, NotFound, ReadFailed, Refused  # noqa: E402
+import _etag_cache
+import gh_budget
+import gh_read_graphql as graphql
+from gh_read_graphql import MAX_PAGES, PAGE_SIZE, NotFound, ReadFailed, Refused
 
 MAX_THREADS = 100
 SIDES = ("core", "graphql")
@@ -79,7 +79,7 @@ def _routed(account: str, reads: dict) -> tuple[str, object]:
             return side, reads[side]()
         except NotFound:
             raise
-        except Exception as exc:  # noqa: BLE001 -- a refusal, a timeout or an unknown shape
+        except Exception as exc:  # a refusal, a timeout or an unknown shape
             failures.append(f"{_SIDE_NAMES[side]}: {type(exc).__name__}: {exc}")
     raise ReadFailed("; ".join(failures))
 
@@ -197,7 +197,7 @@ def _rest_pull(account: str, repo: str, number: int) -> dict:
 # ------------------------------------------------------------------ the reads
 
 def _account(repo: str) -> str:
-    from manifest_identity import account_for  # noqa: PLC0415 -- raises ManifestError
+    from manifest_identity import account_for  # raises ManifestError
     return account_for(repo)
 
 
@@ -237,7 +237,7 @@ def milestones(repo: str) -> list[dict]:
 def thread(repo: str, number: int, *, max_age: float | None = None) -> gh_copy.Answer:
     """The issue, its comments, their age in seconds and whether they are stale. Live unless
     the caller gives a `max_age`."""
-    import gh_copy  # noqa: PLC0415 -- it imports this module
+    import gh_copy  # it imports this module
     if max_age is not None:
         return gh_copy.thread(repo, number, max_age)
     started = time.time()
@@ -252,7 +252,7 @@ def pull(repo: str, number: int) -> dict:
 def _print_thread(args: argparse.Namespace) -> int:
     try:
         answer = thread(args.repo, args.number, max_age=args.max_age)
-    except Exception as exc:  # noqa: BLE001 -- as in main
+    except Exception as exc:  # as in main
         print(f"gh-read: failed: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
     print(f"gh-read: {'STALE, ' if answer.stale else ''}{answer.age:.0f} s old", file=sys.stderr)
@@ -282,7 +282,7 @@ def main(argv: list[str] | None = None) -> int:
              "milestones": lambda: _milestones(args.repo)}
     try:
         side, value = calls[args.read]()
-    except Exception as exc:  # noqa: BLE001 -- no answer: say so, and print no JSON
+    except Exception as exc:  # no answer: say so, and print no JSON
         print(f"gh-read: failed: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
     print(f"gh-read: {_SIDE_NAMES[side]}", file=sys.stderr)

@@ -9,7 +9,7 @@ from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import belt_heartbeat  # noqa: E402
+import belt_heartbeat
 
 
 def setUpModule() -> None:
@@ -71,8 +71,8 @@ class HeartbeatTests(unittest.TestCase):
         self.assertEqual(names, ["heartbeat-l1-vh-all.json"])
 
     def test_the_cli_exits_0_when_fresh_and_1_when_stale_or_missing(self):
-        import io  # noqa: PLC0415
-        from contextlib import redirect_stdout  # noqa: PLC0415
+        import io
+        from contextlib import redirect_stdout
         argv = ["read", "--lane", "l1", "--workspace", "vh"]
         with redirect_stdout(io.StringIO()) as out:
             self.assertEqual(belt_heartbeat.main(argv), 1)
@@ -157,8 +157,8 @@ class OneKeyTests(unittest.TestCase):
         self.assertEqual(offenders, [])
 
     def test_the_cli_accepts_the_session_lane_and_a_scope(self):
-        import io  # noqa: PLC0415
-        from contextlib import redirect_stdout  # noqa: PLC0415
+        import io
+        from contextlib import redirect_stdout
         belt_heartbeat.write("l1", "vh", "o/r")
         with redirect_stdout(io.StringIO()):
             self.assertEqual(belt_heartbeat.main(["read", "--lane", "1", "--workspace", "vh",
@@ -178,7 +178,7 @@ class WatcherWritesItTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         sys.path.insert(0, str(HERE.parent / "gh"))
-        import watch_lane_posts  # noqa: PLC0415
+        import watch_lane_posts
         self.watcher = watch_lane_posts
         # Each test is a fresh watcher process: no cutoff printed yet.
         printed = mock.patch.object(watch_lane_posts, "_AFK_CUTOFFS_PRINTED", set())
@@ -220,8 +220,8 @@ class WatcherWritesItTests(unittest.TestCase):
             self.assertEqual(self.watcher.belt_lane(None), "none")
 
     def test_the_cutoff_line_prints_once_per_episode_and_survives_a_restart(self):
-        import io  # noqa: PLC0415
-        from contextlib import redirect_stdout  # noqa: PLC0415
+        import io
+        from contextlib import redirect_stdout
         afk = self.watcher._afk_toggle
         afk.toggle({"prompt": "/afk on", "session_id": "s", "cwd": os.getcwd()}, "cli", now=1.0)
         out = io.StringIO()
@@ -232,8 +232,8 @@ class WatcherWritesItTests(unittest.TestCase):
         self.assertEqual(out.getvalue().count("afk-idle-cutoff l1"), 1)
 
     def test_three_workspace_belts_of_one_lane_each_announce_once(self):
-        import io  # noqa: PLC0415
-        from contextlib import redirect_stdout  # noqa: PLC0415
+        import io
+        from contextlib import redirect_stdout
         afk = self.watcher._afk_toggle
         afk.toggle({"prompt": "/afk on", "session_id": "s", "cwd": os.getcwd()}, "cli", now=1.0)
         out = io.StringIO()
@@ -247,8 +247,8 @@ class WatcherWritesItTests(unittest.TestCase):
     def test_a_failing_marker_write_still_announces_once_per_process(self):
         """epoch-2 (cross-family): the line goes out before the marker, so a
         failed marker write no longer swallows it; the process does not repeat it."""
-        import io  # noqa: PLC0415
-        from contextlib import redirect_stdout  # noqa: PLC0415
+        import io
+        from contextlib import redirect_stdout
         afk = self.watcher._afk_toggle
         afk.toggle({"prompt": "/afk on", "session_id": "s", "cwd": os.getcwd()}, "cli", now=1.0)
         out = io.StringIO()
@@ -261,7 +261,7 @@ class WatcherWritesItTests(unittest.TestCase):
     def test_the_line_is_flushed_before_the_marker_is_written(self):
         """epoch-2 (cross-family): a watcher dying after the marker write and
         before the flush lost the cutoff line for good."""
-        import io  # noqa: PLC0415
+        import io
         afk = self.watcher._afk_toggle
         afk.toggle({"prompt": "/afk on", "session_id": "s", "cwd": os.getcwd()}, "cli", now=1.0)
         delivered = io.StringIO()
@@ -287,8 +287,8 @@ class WatcherWritesItTests(unittest.TestCase):
         self.assertIn("afk-idle-cutoff l1", seen["at_mark"])
 
     def test_no_cutoff_line_before_the_hour_or_with_afk_off(self):
-        import io  # noqa: PLC0415
-        from contextlib import redirect_stdout  # noqa: PLC0415
+        import io
+        from contextlib import redirect_stdout
         afk = self.watcher._afk_toggle
         out = io.StringIO()
         with redirect_stdout(out):
@@ -299,7 +299,7 @@ class WatcherWritesItTests(unittest.TestCase):
         self.assertEqual(out.getvalue(), "")
 
     def _loop_statements(self):
-        import ast  # noqa: PLC0415
+        import ast
         tree = ast.parse(Path(self.watcher.__file__).read_text(encoding="utf-8"))
         main = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "_main")
         loop = next(n for n in ast.walk(main) if isinstance(n, ast.While)
@@ -307,7 +307,7 @@ class WatcherWritesItTests(unittest.TestCase):
         return loop.body
 
     def _direct_calls(self, name):
-        import ast  # noqa: PLC0415
+        import ast
         return [i for i, st in enumerate(self._loop_statements())
                 if isinstance(st, ast.Expr) and isinstance(st.value, ast.Call)
                 and getattr(st.value.func, "id", None) == name]
@@ -318,7 +318,7 @@ class WatcherWritesItTests(unittest.TestCase):
         self.assertEqual(len(self._direct_calls("announce_afk_idle_cutoff")), 1)
 
     def test_the_heartbeat_write_is_an_unguarded_statement_after_the_tick_write(self):
-        import ast  # noqa: PLC0415
+        import ast
         body = self._loop_statements()
         tick_write = [i for i, st in enumerate(body) if isinstance(st, ast.Try)
                       and any(isinstance(n, ast.Call) and getattr(n.func, "attr", None) == "write"
@@ -330,7 +330,7 @@ class WatcherWritesItTests(unittest.TestCase):
         self.assertGreater(self._direct_calls("announce_afk_idle_cutoff")[0], writes[0])
 
     def test_the_poll_loop_passes_the_scope_repo_to_both_the_writer_and_the_cutoff(self):
-        import ast  # noqa: PLC0415
+        import ast
         body = self._loop_statements()
         write = body[self._direct_calls("write_poll_heartbeat")[0]].value
         cutoff = body[self._direct_calls("announce_afk_idle_cutoff")[0]].value

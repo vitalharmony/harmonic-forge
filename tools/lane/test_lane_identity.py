@@ -19,13 +19,13 @@ from unittest import mock
 LANE_DIR = Path(__file__).resolve().parent
 ONBOARD = LANE_DIR.parent / "onboard"
 sys.path.insert(0, str(LANE_DIR))
-from _lane3_policy import needs_trusted_lane3_policy  # noqa: E402
+from _lane3_policy import needs_trusted_lane3_policy
 sys.path.insert(0, str(ONBOARD))
 
-import lane_targets as lt  # noqa: E402
-import manifest_identity  # noqa: E402
-import manifest_labels as ml  # noqa: E402
-from test_lane_launchers import _FixtureTree, _agent_args  # noqa: E402
+import lane_targets as lt
+import manifest_identity
+import manifest_labels as ml
+from test_lane_launchers import _FixtureTree, _agent_args
 
 REAL_MANIFEST = LANE_DIR.parent.parent / "projects.toml"
 

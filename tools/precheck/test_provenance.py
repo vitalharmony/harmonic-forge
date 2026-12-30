@@ -26,13 +26,13 @@ FORGE = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(FORGE / "tools" / "gh"))
 sys.path.insert(0, str(FORGE / "tools" / "hooks"))
-import decision_row  # noqa: E402
-import force_grant  # noqa: E402
-import gate  # noqa: E402
-import provenance as P  # noqa: E402
-import record_precheck_outcome as rec  # noqa: E402
-import record_provenance as rp  # noqa: E402
-from test_batch_provenance import _session  # noqa: E402
+import decision_row
+import force_grant
+import gate
+import provenance as P
+import record_precheck_outcome as rec
+import record_provenance as rp
+from test_batch_provenance import _session
 
 WOULD = "would-refuse"
 
@@ -742,7 +742,7 @@ class GateStep(Case):
         """Pass-1 finding 20 (A25): with the registry unloadable, a command
         naming a body publisher is recorded as `fault`, never silent, and an
         unrelated command writes nothing."""
-        import effects  # noqa: PLC0415
+        import effects
         P._registry.cache_clear()
         P._names_pattern.cache_clear()
         self.addCleanup(P._registry.cache_clear)
@@ -999,8 +999,8 @@ class Index(Case):
 
 class IndexUnderStoreGuard(Case):
     def test_the_default_index_is_in_the_gate_store_and_the_guard_denies_writes(self) -> None:
-        import gate_receipt  # noqa: PLC0415
-        import precheck_store_guard  # noqa: PLC0415
+        import gate_receipt
+        import precheck_store_guard
         unset = {k: "" for k in ("PROVENANCE_INDEX_DIR", "PRECHECK_GATE_DIR", "PREFLIGHT_RECEIPT_DIR")}
         with mock.patch.dict(os.environ, unset):
             root = P.index_root()
@@ -1176,7 +1176,7 @@ class LayerSet(unittest.TestCase):
         """Pass-2 survivor 15: `score()` loads each layer through
         `load_module`; this module's dataclasses under future annotations
         need it registered in `sys.modules` before exec."""
-        import replay_harness  # noqa: PLC0415
+        import replay_harness
         parsed = replay_harness.load_layer_set(HERE / "layersets" / "registry-v1.json")
         modules = [layer["module"] for layer in parsed["layers"] if layer["module"] is not None]
         self.assertIn("provenance.py", [Path(m).name for m in modules])
@@ -1270,13 +1270,13 @@ class Epoch3Survivors(Case):
     def test_s3_a_publisher_never_reads_an_abbreviated_kind(self) -> None:
         """Row 3: `--ki sweep` and `--kin=sweep` never parse as `--kind`, so
         the publisher refuses them before posting anything."""
-        import argparse  # noqa: PLC0415
-        import l1_post  # noqa: PLC0415
-        import l2_post  # noqa: PLC0415
-        import post_lane_discussion  # noqa: PLC0415
+        import argparse
+        import l1_post
+        import l2_post
+        import post_lane_discussion
         original = argparse.ArgumentParser.parse_args
 
-        def parse_then_stop(parser, args=None, namespace=None):  # noqa: ANN001, ANN202
+        def parse_then_stop(parser, args=None, namespace=None):
             original(parser, args, namespace)
             raise _Parsed
 
@@ -1389,7 +1389,7 @@ class Epoch3Pass2Survivors(Case):
 
     def test_p2s1_every_case_line_l1_post_accepts_is_a_claim(self) -> None:
         """Row 1: the claim recognizer is l1_post's own case-line grammar."""
-        import l1_post  # noqa: PLC0415
+        import l1_post
         for entry, label in (("1. TC1 — ready", "TC1"), ("- TC1 — ready", "TC1"), ("* TC1: ready", "TC1"),
                              ("1. **TC1** — ready", "TC1"), ("1. TC7b — ready", "TC7b"), ("TC1 — ready", "TC1")):
             with self.subTest(entry=entry):

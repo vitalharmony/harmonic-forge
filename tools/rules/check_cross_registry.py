@@ -52,7 +52,7 @@ _HERE = Path(__file__).resolve().parent
 _DEFAULT_REGISTRY = _HERE / "registry.toml"
 
 sys.path.insert(0, str(_HERE))
-import registry_sources  # noqa: E402
+import registry_sources
 
 #: The SKIPPED line's account of where it looked (harmonic-forge#1572).
 NO_SIBLING = ("no onboarded project in projects.toml has "

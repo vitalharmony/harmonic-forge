@@ -17,13 +17,13 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "onboard"))
 
-import batch_preflight as bp  # noqa: E402
-import block_data_migration_close as dmc  # noqa: E402
-import block_missing_preclose_inspection as mpi  # noqa: E402
-import block_undetermined_phase_close as upc  # noqa: E402
-import hook_identity as hi  # noqa: E402
-import manifest_identity as mi  # noqa: E402
-import report_red_main as rrm  # noqa: E402
+import batch_preflight as bp
+import block_data_migration_close as dmc
+import block_missing_preclose_inspection as mpi
+import block_undetermined_phase_close as upc
+import hook_identity as hi
+import manifest_identity as mi
+import report_red_main as rrm
 
 REGISTERED = "vitalharmony/hrse"
 

@@ -21,10 +21,10 @@ from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import _etag_cache  # noqa: E402
-import gh_copy as C  # noqa: E402
-import gh_read as R  # noqa: E402
-import gh_read_graphql as G  # noqa: E402
+import _etag_cache
+import gh_copy as C
+import gh_read as R
+import gh_read_graphql as G
 
 ME, REPO = "vitalharmony", "vitalharmony/harmonic-forge"
 T0 = "2026-12-01T00:00:00Z"

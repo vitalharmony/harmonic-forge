@@ -10,8 +10,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import l1_post as L  # noqa: E402
-from run_tests import REAL_TMPDIR_ENV, real_tmpdir  # noqa: E402
+import l1_post as L
+from run_tests import REAL_TMPDIR_ENV, real_tmpdir
 
 SOURCE = Path(L.__file__).read_text(encoding="utf-8")
 

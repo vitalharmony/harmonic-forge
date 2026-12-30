@@ -12,7 +12,7 @@ from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "hooks"))
-import route_floor_marker as marker  # noqa: E402
+import route_floor_marker as marker
 
 MOD = HERE / "mod" / "hooks" / "register.ts"
 

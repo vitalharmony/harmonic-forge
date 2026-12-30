@@ -60,9 +60,9 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import forge_onboard as fo  # noqa: E402
-from forge_onboard import FAIL, OK, WARN, Check  # noqa: E402
-import worktree_table  # noqa: E402
+import forge_onboard as fo
+from forge_onboard import FAIL, OK, WARN, Check
+import worktree_table
 
 #: The launchers' own rule: a `-laneN` suffix is stripped from the toplevel's
 #: basename (`[[ "$base" =~ ^(.+)-lane[0-9]+$ ]]`). Bash's ERE `.` matches a

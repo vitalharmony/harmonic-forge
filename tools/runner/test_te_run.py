@@ -12,7 +12,6 @@ import os
 import re
 import shlex
 import shutil
-import stat
 import subprocess
 import sys
 import tempfile
@@ -24,10 +23,10 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import te_run  # noqa: E402
+import te_run
 
 
-def NO_CHECKS(issue: int) -> list[str]:  # noqa: N802 -- add-time checks have their own tests
+def NO_CHECKS(issue: int) -> list[str]:  # add-time checks have their own tests
     return []
 
 ISSUE = ("Body.\n\n## Acceptance criteria\n\n1. The widget returns 2. More text.\n"

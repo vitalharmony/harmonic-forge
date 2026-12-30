@@ -13,10 +13,10 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import emit  # noqa: E402
-import sticky_events as se  # noqa: E402
-import sticky_report as report  # noqa: E402
-from test_sticky_events import c, gate, verdict, WHERE  # noqa: E402
+import emit
+import sticky_events as se
+import sticky_report as report
+from test_sticky_events import c, gate, verdict, WHERE
 
 
 def c4():
@@ -108,8 +108,8 @@ class ReportTests(unittest.TestCase):
         """Pass-1 finding: a commit made at 20:14 -08:00 splits at 04:14Z, so a
         verdict at 23:00Z the day before is 'before'. Passing git's %cI (local
         offset) to the view's naive cast labels it 'after'."""
-        import subprocess  # noqa: PLC0415
-        import tempfile as _t  # noqa: PLC0415
+        import subprocess
+        import tempfile as _t
         repo = Path(_t.mkdtemp(dir=self.store))
         env = {**os.environ, "GIT_COMMITTER_DATE": "2026-12-02T20:14:08-08:00",
                "GIT_AUTHOR_DATE": "2026-12-02T20:14:08-08:00"}

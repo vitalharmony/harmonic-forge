@@ -10,7 +10,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import sticky_events as se  # noqa: E402
+import sticky_events as se
 
 WHERE = {"account": "vitalharmony", "org": "vitalharmony", "repo": "vitalharmony/hrse", "issue": 7}
 
@@ -187,14 +187,14 @@ class PayloadTests(unittest.TestCase):
         self.assertNotIn("Gate Results", dumped)
 
     def test_events_pass_the_schema(self):
-        import emit  # noqa: PLC0415
+        import emit
 
         for event in run([gate(1), rework(2), gate(3), gate(4), verdict(5), gate(6), gate(7)]):
             emit.prepare(dict(event))
 
     def test_a_body_excerpt_in_attrs_is_refused(self):
         """Kill check 6: the existing guard, as a regression."""
-        import emit  # noqa: PLC0415
+        import emit
 
         event = run([gate(1), gate(2), verdict(3)])[-1]
         event["attrs"]["excerpt"] = "narrow fix"
@@ -202,7 +202,7 @@ class PayloadTests(unittest.TestCase):
             emit.prepare(event)
 
     def test_subject_ids_carry_the_extractor_version_and_are_unique(self):
-        import eras  # noqa: PLC0415
+        import eras
 
         events = run([gate(1), gate(2), verdict(3), gate(4), gate(5), verdict(6)])
         ids = [(e["subject_id"], e["event_type"]) for e in events]

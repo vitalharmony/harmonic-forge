@@ -70,7 +70,6 @@ inferred from history (sticky-wicket reforge, F1034).
 from __future__ import annotations
 
 import fcntl
-import hashlib
 import json
 import os
 import re
@@ -86,7 +85,7 @@ _GH = _HERE.parent / "gh"
 _BUSY = _HERE.parent / "worktree" / "check_worktree_busy.py"
 
 sys.path.insert(0, str(_HERE.parent / "settings"))
-import roots  # noqa: E402  (harmonic-forge#1529)
+import roots  # (harmonic-forge#1529)
 
 
 def worktrees_root() -> Path:
@@ -134,19 +133,19 @@ def repo_slug(repo_dir: str) -> str:
 
 def _watch():
     sys.path.insert(0, str(_GH))
-    import lane_comment_grammar  # noqa: PLC0415 -- lazy: it imports _carry_forward
+    import lane_comment_grammar  # lazy: it imports _carry_forward
     return lane_comment_grammar
 
 
 def _gate_ci():
     sys.path.insert(0, str(_GH))
-    import gate_ci  # noqa: PLC0415 -- lazy, beside watch_lane_posts
+    import gate_ci  # lazy, beside watch_lane_posts
     return gate_ci
 
 
 def _thread():
     sys.path.insert(0, str(_GH))
-    import issue_thread  # noqa: PLC0415 -- lazy: the network reader
+    import issue_thread  # lazy: the network reader
     return issue_thread
 
 
@@ -157,11 +156,11 @@ def regenerate_config(repo_dir: str) -> tuple[dict[str, str], str | None]:
     a project declaring nothing, yields `({}, None)`: today's behavior."""
     sys.path.insert(0, str(_HERE.parent / "onboard"))
     try:
-        import manifest  # noqa: PLC0415 -- lazy: only a conflicting rebase needs it
-        from manifest_protocol import normalize_repo  # noqa: PLC0415
+        import manifest  # lazy: only a conflicting rebase needs it
+        from manifest_protocol import normalize_repo
         url = git(repo_dir, "remote", "get-url", "origin").stdout.strip()
         project = manifest.by_repo().get(normalize_repo(url))
-    except Exception:  # noqa: BLE001 -- an unreadable manifest declares nothing
+    except Exception:  # an unreadable manifest declares nothing
         return {}, None
     protocol = getattr(project, "protocol", None)
     if protocol is None or not protocol.rebase_regenerate:
@@ -322,19 +321,19 @@ def newest_lane_marker(repo_dir: str, issue: int, hidden: list | None = None,
 
 def _carry_forward_fields(body: str) -> dict[str, str] | None:
     sys.path.insert(0, str(_GH))
-    import _carry_forward  # noqa: PLC0415
+    import _carry_forward
     return _carry_forward.footer_fields(body)
 
 
 def _retest_names(body: str) -> int | None:
     sys.path.insert(0, str(_GH))
-    import _retest  # noqa: PLC0415
+    import _retest
     return _retest.footer_gate_result(body)
 
 
 def _carry_forward_intact(comment: dict) -> bool:
     sys.path.insert(0, str(_GH))
-    import _carry_forward  # noqa: PLC0415
+    import _carry_forward
     body = comment.get("body") or ""
     return bool(_carry_forward._BODY_SHA_MARKER.search(body)) and \
         _carry_forward.clr.verify_body_sha256(comment)
@@ -379,7 +378,7 @@ def lane3_open_on(repo_dir: str, sha: str) -> list[str]:
 
 def _same_sha(a: str | None, b: str | None) -> bool:
     sys.path.insert(0, str(_GH))
-    import check_lane3_ready  # noqa: PLC0415
+    import check_lane3_ready
     return check_lane3_ready.same_sha(a, b)
 
 
@@ -706,7 +705,7 @@ def rebase_and_push(repo_dir: str, issue: int, branch: str, old: str,
     finally:
         try:
             remove_prep(repo_dir, prep)
-        except BaseException as cleanup:  # noqa: BLE001 -- never replaces a failure
+        except BaseException as cleanup:  # never replaces a failure
             if failure is None:
                 raise
             note = f"(prep removal failed: {type(cleanup).__name__}: {cleanup})"
@@ -876,7 +875,7 @@ def check(repo_dir: str, issue: int, branch: str) -> tuple[int, list[str]]:
 
 def main(argv: list[str]) -> int:
     sys.path.insert(0, str(_GH))
-    import _preflight  # noqa: PLC0415 -- tools/gh, beside watch_lane_posts
+    import _preflight  # tools/gh, beside watch_lane_posts
     if {"-h", "--help"} & set(argv):
         print(__doc__)
         return 0

@@ -22,7 +22,7 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import hrse_gate_broker as b  # noqa: E402
+import hrse_gate_broker as b
 
 SHA = "a" * 40
 OTHER_SHA = "b" * 40

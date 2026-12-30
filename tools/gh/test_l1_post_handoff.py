@@ -397,12 +397,12 @@ class UnfilledIssuePlaceholderDryRunTests(unittest.TestCase):
     and neither half can post."""
 
     def test_ae_and_sweep_refuses_before_either_half_posts(self) -> None:
-        import sys  # noqa: PLC0415
+        import sys
         sys.path.insert(0, str(ROOT))
-        import test_l1_post_dry_run as dry  # noqa: PLC0415
+        import test_l1_post_dry_run as dry
 
         class Run(dry.Harness):
-            def runTest(self) -> None:  # noqa: N802
+            def runTest(self) -> None:
                 pass
 
         run = Run()

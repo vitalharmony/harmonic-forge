@@ -18,8 +18,8 @@ HERE = Path(__file__).resolve().parent
 HOOK = HERE / "enforce_belt_arming.py"
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "lane"))
-import belt_plan  # noqa: E402
-import enforce_belt_arming as guard  # noqa: E402
+import belt_plan
+import enforce_belt_arming as guard
 
 
 #: Every hook process in this file records arming here, never in the real cache.

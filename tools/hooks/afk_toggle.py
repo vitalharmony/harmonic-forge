@@ -89,7 +89,7 @@ def workspace_of(cwd: str | None) -> str:
                              capture_output=True, text=True, timeout=5)
         if out.returncode == 0 and out.stdout.strip():
             return str(Path(out.stdout.strip()).resolve())
-    except Exception:  # noqa: BLE001 - fall back to the cwd itself
+    except Exception:  # fall back to the cwd itself
         pass
     return str(Path(cwd).resolve())
 
@@ -156,10 +156,10 @@ def record_lane_action(lane: str | None = None, now: float | None = None) -> boo
             _atomic_write(last_action_path(digit),
                           json.dumps({"lane": digit, "at": time.time() if now is None else now}))
         return True
-    except Exception as exc:  # noqa: BLE001 - a liveness note must never fail a post
+    except Exception as exc:  # a liveness note must never fail a post
         try:
             print(f"[afk] lane action not recorded: {type(exc).__name__}: {exc}", file=sys.stderr)
-        except Exception:  # noqa: BLE001 - a closed stderr must not fail a confirmed post
+        except Exception:  # a closed stderr must not fail a confirmed post
             pass
         return False
 
@@ -237,16 +237,16 @@ def _live_sessions(home: Path, proc_root: str) -> tuple[list[Session], list[str]
     non-`claude` pid, or a well-typed `pid`/`procStart` that differs. Any other failure on a record
     counts (a missing registry is none; an unlistable one counts 1)."""
     try:
-        import session_model  # noqa: PLC0415
-        from tasklist_owed import SHARED_LIST_ENV  # noqa: PLC0415
-    except Exception as exc:  # noqa: BLE001 - counted, the typing session still reads
+        import session_model
+        from tasklist_owed import SHARED_LIST_ENV
+    except Exception as exc:  # counted, the typing session still reads
         return [], [f"live sessions not read ({type(exc).__name__})"], 1
     registry = home / ".claude" / "sessions"
     try:
         names = sorted(p.name for p in registry.iterdir())
     except FileNotFoundError:
         return [], [], 0
-    except Exception as exc:  # noqa: BLE001 - counted
+    except Exception as exc:  # counted
         return [], [f"live sessions not read ({type(exc).__name__})"], 1
     sessions, unreadable = [], 0
     for name in names:
@@ -285,7 +285,7 @@ def _live_sessions(home: Path, proc_root: str) -> tuple[list[Session], list[str]
                     cwd = os.readlink(f"{proc_root}/{pid}/cwd")
                 except OSError:
                     cwd = None
-        except Exception:  # noqa: BLE001 - any failure on a live record is counted
+        except Exception:  # any failure on a live record is counted
             unreadable += 1
             continue
         sessions.append(Session(sid, lane, cwd, pid, shared))
@@ -306,11 +306,11 @@ def _read_store(store: Path) -> tuple[list[dict], int, str | None]:
             return [], 1, _SYMLINK
     except FileNotFoundError:
         return [], 0, None
-    except Exception as exc:  # noqa: BLE001 - counted
+    except Exception as exc:  # counted
         return [], 1, type(exc).__name__
     try:
         paths = sorted(p for p in store.iterdir() if p.suffix == ".json")
-    except Exception as exc:  # noqa: BLE001 - counted
+    except Exception as exc:  # counted
         return [], 1, type(exc).__name__
     entries, unreadable, first = [], 0, None
     for path in paths:
@@ -322,7 +322,7 @@ def _read_store(store: Path) -> tuple[list[dict], int, str | None]:
                     raise OSError(errno.EINVAL, "not a regular file")
                 data = json.loads(fh.read().decode("utf-8"))
             mtime = info.st_mtime
-        except Exception as exc:  # noqa: BLE001 - one bad file never hides the others
+        except Exception as exc:  # one bad file never hides the others
             unreadable += 1
             loop = isinstance(exc, OSError) and exc.errno == errno.ELOOP
             first = first or (_SYMLINK if loop else type(exc).__name__)
@@ -345,7 +345,7 @@ def _owed_listing(home: Path, session_id: object, cwd: object,
     entry with a non-str `status`, or an open one with a non-str owner or
     non-dict `metadata`, is malformed. The only dedupe is the typing session's
     own id among the live records; entries are never deduped by issue key."""
-    from tasklist_owed import OPEN_STATUSES, SHARED_LIST_ENV  # noqa: PLC0415
+    from tasklist_owed import OPEN_STATUSES, SHARED_LIST_ENV
     live, failures, not_read = _live_sessions(home, proc_root)
     lines = [Line(f) for f in failures]
     sessions = []
@@ -380,7 +380,7 @@ def _owed_listing(home: Path, session_id: object, cwd: object,
                         owed.append((owner, entry["_mtime"], entry["_name"],
                                      json.dumps(entry.get("subject")),
                                      json.dumps(metadata.get("bg_ref"))))
-                except Exception:  # noqa: BLE001 - a malformed entry is counted
+                except Exception:  # a malformed entry is counted
                     unreadable += 1
                     first = first or "malformed entry"
             owed.sort(key=lambda item: (-item[1], item[2]))
@@ -466,7 +466,7 @@ def parse(prompt: object) -> str | None:
 
 
 def _interactive(entrypoint: str | None) -> bool:
-    from batch_provenance import _INTERACTIVE_ENTRYPOINTS  # noqa: PLC0415
+    from batch_provenance import _INTERACTIVE_ENTRYPOINTS
     return entrypoint in _INTERACTIVE_ENTRYPOINTS
 
 
@@ -487,7 +487,7 @@ def _drain_state() -> Drained | str:
                     archive = state_dir() / f"drained-{ts}-{n}.jsonl"
                     n += 1
                 os.replace(queue_path(), archive)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         if is_on():
             return (f"afk is STILL ON: the state file could not be removed ({type(exc).__name__}). "
                     "Remove ~/.claude/state/afk/state.json by hand.")
@@ -521,7 +521,7 @@ def _read_archive(archive: Path | None) -> tuple[list[Line], str | None]:
             else:
                 text = f"{n}. unparseable queue line: {json.dumps(line)}"
             entries.append(Line(text, "queue", (n, lineno)))
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return [], f"{type(exc).__name__}: {exc}"
     return entries, None
 
@@ -564,12 +564,12 @@ def _off(payload: dict, proc_root: str = "/proc") -> str:
     try:
         owed, groups = _owed_listing(Path.home(), payload.get("session_id"),
                                      payload.get("cwd"), proc_root)
-    except Exception as exc:  # noqa: BLE001 - the listing is best effort
+    except Exception as exc:  # the listing is best effort
         owed, groups = f"task lists not read ({type(exc).__name__})", []
     try:
         entries, read_error = _read_archive(drained.archive)
         return _clamp(_heads(drained, entries, read_error, owed) + groups, drained.archive)
-    except Exception as exc:  # noqa: BLE001 - afk is already off (#12)
+    except Exception as exc:  # afk is already off (#12)
         message = f"afk is OFF. The message could not be built ({type(exc).__name__})."
         if drained.archive is not None:
             message += f" Queue archived to {json.dumps(str(drained.archive))}."
@@ -583,7 +583,7 @@ def _off_headless() -> str:
     try:
         with Locked():
             state_path().unlink(missing_ok=True)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         if is_on():
             return (f"afk is STILL ON: the state file could not be removed ({type(exc).__name__}). "
                     "Remove ~/.claude/state/afk/state.json by hand.")
@@ -615,10 +615,10 @@ def toggle(payload: dict, entrypoint: str | None, now: float | None = None,
             return "afk is OFF."
         try:
             since = json.loads(state_path().read_text(encoding="utf-8")).get("since")
-        except Exception:  # noqa: BLE001
+        except Exception:
             since = None
         return f"afk is ON since {since or 'unknown'}."
-    from batch_provenance import proof_refusal  # noqa: PLC0415
+    from batch_provenance import proof_refusal
     unproved = proof_refusal(prompt)
     if unproved is not None:
         return f"afk REFUSED: {unproved}. Nothing was written."
@@ -634,7 +634,7 @@ def toggle(payload: dict, entrypoint: str | None, now: float | None = None,
 def main() -> int:
     try:
         payload = json.loads(sys.stdin.buffer.read().decode("utf-8"))
-    except Exception:  # noqa: BLE001 - an unreadable payload decides nothing
+    except Exception:  # an unreadable payload decides nothing
         return 0
     if not isinstance(payload, dict) or payload.get("hook_event_name") not in (None, "UserPromptSubmit"):
         return 0
@@ -642,7 +642,7 @@ def main() -> int:
         return 0
     try:
         message = toggle(payload, os.environ.get("CLAUDE_CODE_ENTRYPOINT"))
-    except Exception as exc:  # noqa: BLE001 - nothing written
+    except Exception as exc:  # nothing written
         message = f"afk: nothing changed ({type(exc).__name__})."
     if message:
         print(json.dumps({"systemMessage": message,

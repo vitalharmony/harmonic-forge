@@ -20,9 +20,9 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import query_rules  # noqa: E402
-import registry_sources as rs  # noqa: E402
-from test_registry_sources import Fixture, entry, registry  # noqa: E402
+import query_rules
+import registry_sources as rs
+from test_registry_sources import Fixture, entry
 
 ABSOLUTE = "No lane closes or merges on its own.\n"
 

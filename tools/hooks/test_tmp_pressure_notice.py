@@ -17,7 +17,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import tmp_pressure_notice as n  # noqa: E402
+import tmp_pressure_notice as n
 
 NOW = datetime(2026, 12, 5, 20, 0, tzinfo=timezone.utc)
 

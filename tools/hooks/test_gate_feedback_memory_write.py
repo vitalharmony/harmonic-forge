@@ -19,7 +19,7 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import gate_feedback_memory_write as gate  # noqa: E402
+import gate_feedback_memory_write as gate
 
 IDS = {"R-0039", "R-0160"}
 

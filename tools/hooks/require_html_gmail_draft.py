@@ -44,7 +44,7 @@ def decide(payload: object) -> str | None:
 def main() -> None:
     try:
         reason = decide(json.loads(sys.stdin.read()))
-    except Exception:  # noqa: BLE001 -- fail open, see the module docstring
+    except Exception:  # fail open, see the module docstring
         sys.exit(0)
     if reason:
         print(json.dumps({"hookSpecificOutput": {

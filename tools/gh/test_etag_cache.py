@@ -11,8 +11,8 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import _etag_cache  # noqa: E402
-from belt_mechanics import CallCounter  # noqa: E402
+import _etag_cache
+from belt_mechanics import CallCounter
 
 
 class FakeGitHub:

@@ -18,16 +18,16 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "hooks"))
 
-import afk_toggle  # noqa: E402
-import l1_post  # noqa: E402
-import l2_post as lp  # noqa: E402
-import post_lane_discussion as pld  # noqa: E402
+import afk_toggle
+import l1_post
+import l2_post as lp
+import post_lane_discussion as pld
 
 
 # harmonic-forge#1920: a real lane-comment post now needs a precheck receipt
 # (`_preflight.require`, the tool-side backstop). These tests exercise what runs
 # after it, so it is stubbed here; test_post_lane_discussion_dry_run.py tests it.
-import _preflight  # noqa: E402
+import _preflight
 _BACKSTOP = mock.patch.object(_preflight, "require", return_value=None)
 
 

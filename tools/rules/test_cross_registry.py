@@ -19,8 +19,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import check_cross_registry as cross  # noqa: E402
-import check_rule_drift as drift  # noqa: E402
+import check_cross_registry as cross
+import check_rule_drift as drift
 
 
 def _registry(path: Path, band_min, band_max, ids, accepted=None) -> Path:

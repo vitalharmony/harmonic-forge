@@ -63,9 +63,9 @@ from typing import Callable
 _HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(_HERE))
 
-import check_lane3_ready as clr  # noqa: E402
-import gate_ci  # noqa: E402
-import preclose_passes as pp  # noqa: E402
+import check_lane3_ready as clr
+import gate_ci
+import preclose_passes as pp
 
 WAIT_EXIT = 3
 BASE_EXIT = 4
@@ -106,7 +106,7 @@ def _git(*args: str, cwd: Path | str | None = None) -> subprocess.CompletedProce
 
 
 def _watch():
-    import lane_comment_grammar  # noqa: PLC0415 -- lazy: it imports this module
+    import lane_comment_grammar  # lazy: it imports this module
     return lane_comment_grammar
 
 
@@ -161,7 +161,7 @@ def check_pass_comment(comments: list[dict], pass_comment_id: int, from_sha: str
 
 
 def _when(value):
-    from datetime import datetime  # noqa: PLC0415
+    from datetime import datetime
     if not isinstance(value, str) or not value:
         return None
     try:
@@ -291,7 +291,7 @@ def check_not_tooling_exception(labels: set[str] | None) -> list[Refusal]:
 def declared_generated(cwd) -> set[str]:
     """`[project.protocol] rebase_regenerate` paths, read as `lane1-rebase` reads them."""
     sys.path.insert(0, str(_HERE.parent / "lane"))
-    import lane1_rebase  # noqa: PLC0415
+    import lane1_rebase
     declared, _ = lane1_rebase.regenerate_config(str(cwd or "."))
     return set(declared)
 
@@ -302,7 +302,7 @@ def validate(repo: str, issue: int, pass_comment_id: int, from_sha: str, sha: st
              excluded: set[str] | None = None) -> list[Refusal]:
     """Every refusal for carrying PASS `pass_comment_id` from `from_sha` to `sha`."""
     git = git or _git
-    import issue_thread  # noqa: PLC0415 -- lazy: the network reader
+    import issue_thread  # lazy: the network reader
     if comments is None:
         comments = issue_thread.comments(repo, issue)
     if labels is None:
@@ -359,7 +359,7 @@ def check(repo: str, issue: int, branch: str, run=None, git: GitRunner | None = 
           cwd=None, comments: list[dict] | None = None, labels: set[str] | None = None,
           excluded: set[str] | None = None) -> tuple[int, list[str]]:
     """Re-run every check against the newest carry-forward's own fields."""
-    import issue_thread  # noqa: PLC0415 -- lazy: the network reader
+    import issue_thread  # lazy: the network reader
     if comments is None:
         comments = issue_thread.comments(repo, issue)
     if comments is None:
@@ -387,11 +387,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         sys.path.insert(0, str(_HERE.parent / "onboard"))
-        from manifest_identity import apply_project_identity  # noqa: PLC0415
+        from manifest_identity import apply_project_identity
         apply_project_identity(args.repo)
     except SystemExit:
         raise
-    except Exception as exc:  # noqa: BLE001 -- the read then fails loudly on its own
+    except Exception as exc:  # the read then fails loudly on its own
         print(f"[carry-forward] identity not applied: {exc}", file=sys.stderr)
     code, refusals = check(args.repo, args.issue, args.branch)
     if code == BASE_EXIT:

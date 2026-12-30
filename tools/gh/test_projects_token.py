@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import projects_token as pt  # noqa: E402
+import projects_token as pt
 
 
 class ProjectsEnvTests(unittest.TestCase):
@@ -258,7 +258,7 @@ class OwnerPassingCallers(unittest.TestCase):
         return mock.Mock(returncode=0, stdout="{}", stderr="")
 
     def test_set_single_select_passes_its_owner(self):
-        import gh_issue  # noqa: PLC0415
+        import gh_issue
         fields = [{"name": "Theme", "id": "F_t", "options": [{"name": "Career", "id": "O_c"}]}]
         with mock.patch.object(gh_issue, "_run_board", return_value=self._ok()) as run:
             gh_issue._set_single_select("IT_1", "PVT_1", fields, "Theme", "Career", owner="vitalharmony")
@@ -266,14 +266,14 @@ class OwnerPassingCallers(unittest.TestCase):
         self.assertEqual(run.call_args.kwargs.get("owner"), "vitalharmony")
 
     def test_set_number_passes_its_owner(self):
-        import board_fields  # noqa: PLC0415
+        import board_fields
         with mock.patch.object(board_fields.gh_issue, "_run_board", return_value=self._ok()) as run:
             board_fields._set_number("IT_1", "PVT_1", {"id": "F_s"}, 3.0, owner="vitalharmony")
         self.assertEqual(run.call_args.args[0][:3], ["gh", "project", "item-edit"])
         self.assertEqual(run.call_args.kwargs.get("owner"), "vitalharmony")
 
     def test_item_add_names_its_owner(self):
-        import gh_issue  # noqa: PLC0415
+        import gh_issue
         calls = []
 
         def run(cmd, check=False, owner=None):
@@ -288,7 +288,7 @@ class OwnerPassingCallers(unittest.TestCase):
 
     def test_l1_post_project_calls_are_owner_naming_reads(self):
         src = (Path(__file__).resolve().parent / "l1_post.py").read_text(encoding="utf-8")
-        import re  # noqa: PLC0415
+        import re
         subs = re.findall(r'run\("gh", "project", "([a-z-]+)"[^)]*?"--owner"', src, re.S)
         every = re.findall(r'run\("gh", "project", "([a-z-]+)"', src)
         self.assertTrue(every)
@@ -301,11 +301,11 @@ class NoLaneTokenCallerContracts(unittest.TestCase):
     NoLaneToken into its own visible failure and never runs gh."""
 
     def test_callers_fail_visibly_without_running_gh(self):
-        import subprocess  # noqa: PLC0415
-        import gh_issue  # noqa: PLC0415
-        import l1_post  # noqa: PLC0415
-        import projects_token  # noqa: PLC0415
-        import repo_hygiene  # noqa: PLC0415
+        import subprocess
+        import gh_issue
+        import l1_post
+        import projects_token
+        import repo_hygiene
         boom = projects_token.NoLaneToken("no lane token")
         cmd = ["gh", "project", "view", "1", "--owner", "vitalharmony"]
         with mock.patch.object(projects_token, "projects_env", side_effect=boom), \

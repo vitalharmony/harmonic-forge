@@ -159,7 +159,7 @@ def _prefixes() -> dict[str, str]:
     fallback `l1_post` uses when it cannot be imported."""
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "hooks"))
     try:
-        from batch_auth import REPO_PREFIXES  # noqa: PLC0415
+        from batch_auth import REPO_PREFIXES
         return dict(REPO_PREFIXES)
     except ImportError:
         return {"vitalharmony/hrse": "H", "vitalharmony/harmonic-forge": "F",

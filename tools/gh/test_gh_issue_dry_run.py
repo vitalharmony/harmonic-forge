@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import test_gh_issue_handoff_file as handoff_tests  # noqa: E402
+import test_gh_issue_handoff_file as handoff_tests
 
 gh_issue = handoff_tests.gh_issue
 FORGE = handoff_tests.FORGE

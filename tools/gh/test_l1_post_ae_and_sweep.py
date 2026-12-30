@@ -35,7 +35,7 @@ post = load("l1_post")
 
 # harmonic-forge#1016: shared ci_conclusion stub -- ready-for-l3 reads CI
 # before static_checks; never make a real `gh api` call from a test.
-import unittest.mock as _ci_mock  # noqa: E402
+import unittest.mock as _ci_mock
 _CI_PATCH = _ci_mock.patch.object(post.gate_ci, "ci_conclusion", return_value=("pending", "stub"))
 # harmonic-forge#894 step 4: a pre-merge AE reads CI; never from a test.
 _AE_CI_PATCH = _ci_mock.patch.object(post, "_ae_ci_gate", return_value="ci-green")
@@ -43,7 +43,7 @@ _AE_CI_PATCH = _ci_mock.patch.object(post, "_ae_ci_gate", return_value="ci-green
 
 # harmonic-forge#1115 AC9: a standalone AE or sweep reads the thread for the
 # other half; an empty fake thread, never a real `gh api` call from a test.
-import check_lane3_ready as _lane3_ready  # noqa: E402
+import check_lane3_ready as _lane3_ready
 # harmonic-forge#1179: the thread holds one Lane 3 spec, id 999, the spec the
 # tests name, so `_spec_body`'s newest-spec check passes; no footer, so no
 # other reader of the thread sees an AE or a sweep in it.
@@ -67,7 +67,7 @@ _PREFLIGHT_PATCH = _ci_mock.patch("_preflight.require", return_value=None)
 _LANE3_ENV_PATCH = _ci_mock.patch.object(post._lane3_env, "check", return_value=[])
 
 
-def setUpModule():  # noqa: N802
+def setUpModule():
     _LANE3_ENV_PATCH.start()
     _CI_PATCH.start()
     _AE_CI_PATCH.start()
@@ -78,7 +78,7 @@ def setUpModule():  # noqa: N802
     _PREFLIGHT_PATCH.start()
 
 
-def tearDownModule():  # noqa: N802
+def tearDownModule():
     _PREFLIGHT_PATCH.stop()
     _LANE3_ENV_PATCH.stop()
     _CI_PATCH.stop()
@@ -282,8 +282,8 @@ class MainIntegrationTests(unittest.TestCase):
         """harmonic-forge#874: main()'s ae-and-sweep path runs the auto-AE
         check before either half posts."""
         sys.path.insert(0, str(ROOT))
-        import _auto_ae  # noqa: PLC0415
-        import check_lane3_ready  # noqa: PLC0415
+        import _auto_ae
+        import check_lane3_ready
         self.ae_file.write_text(AE_BODY.replace("the spec in", "auto-AE (R-0378), the spec in"))
         self.sweep_file.write_text(SWEEP_BODY)
         with patch.object(post, "run", side_effect=_fake_run), \
@@ -300,7 +300,7 @@ class MainIntegrationTests(unittest.TestCase):
     def test_a_standalone_auto_ae_is_refused_through_main(self) -> None:
         """harmonic-forge#874: an auto-AE posts only with its sweep."""
         sys.path.insert(0, str(ROOT))
-        import check_lane3_ready  # noqa: PLC0415
+        import check_lane3_ready
         self.ae_file.write_text(AE_BODY.replace("the spec in", "auto-AE (R-0378), the spec in"))
         argv = ["l1_post.py", "--repo", "vitalharmony/harmonic-forge", "--issue", "1", "--kind", "ae",
                 "--sha", FAKE_SHA, "--branch", "x", "--file", str(self.ae_file)]

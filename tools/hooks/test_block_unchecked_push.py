@@ -12,8 +12,8 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import block_unchecked_push as B  # noqa: E402
-import check_receipt as C  # noqa: E402
+import block_unchecked_push as B
+import check_receipt as C
 
 TE_BRANCH = "fix/975-x"
 

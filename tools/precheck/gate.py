@@ -70,9 +70,9 @@ sys.path.insert(0, str(FORGE_ROOT / "tools" / "hooks"))
 sys.path.insert(0, str(FORGE_ROOT / "tools" / "gh"))
 sys.path.insert(0, str(FORGE_ROOT / "tools" / "registry"))
 
-import decision_row  # noqa: E402
-import gate_receipt as receipts  # noqa: E402
-import shell_parse  # noqa: E402
+import decision_row
+import gate_receipt as receipts
+import shell_parse
 
 PRECEDENT = ("Precedent: F1279 fold 2: H2529's refusal was right; its cost was a refusal "
              "that did not print this command.")
@@ -212,9 +212,9 @@ def _issue_key(argv: list[str]) -> str | None:
     if not repo or not issue or not issue.isdigit():
         return None
     try:
-        import batch_auth  # noqa: PLC0415
+        import batch_auth
         return batch_auth.issue_key(repo, int(issue))
-    except Exception:  # noqa: BLE001 - no key is the placeholder, never an error
+    except Exception:  # no key is the placeholder, never an error
         return None
 
 
@@ -270,7 +270,7 @@ def _plain_call(command: str) -> _Call | None:
     nothing else: one simple command, no redirect, no separator on either side,
     only words bash passes on literally (`consent_ticket.plain_words`), no
     prefix (`env X=1`, `timeout 60`, `bash -c`) and no interpreter flag."""
-    import consent_ticket  # noqa: PLC0415
+    import consent_ticket
     items = shell_parse.simple_commands(command)
     if len(items) != 1 or not isinstance(items[0], shell_parse.SimpleCommand):
         return None
@@ -410,7 +410,7 @@ def _decide_call(call: _Call, sid: str, cwd: str, deadline: float, *, store: boo
     # own row. Never changes the refusal: a raise reaching the outer `except`
     # below would turn it into an allow.
     with contextlib.suppress(Exception):
-        import budget  # noqa: PLC0415
+        import budget
         budget.shadow_check(receipts.store_dir(), sid, call.tool["path"], mode["name"], mode["class"],
                             end=end)
     return refusal_text(call, mode, fp, rid)
@@ -440,7 +440,7 @@ def decide_command(command: str, sid: str, cwd: str, *, store: bool = True,
             if not calls:
                 return None
         if store:
-            import effects  # noqa: PLC0415
+            import effects
             for argv in others:
                 found = effects.classify_outside(argv, receipts.registry())
                 if found is not None and not found.read:
@@ -458,7 +458,7 @@ def decide_command(command: str, sid: str, cwd: str, *, store: bool = True,
             if reason:
                 return reason
         return None
-    except Exception:  # noqa: BLE001 - fail open: the tool's own consume() still refuses
+    except Exception:  # fail open: the tool's own consume() still refuses
         if store:
             with contextlib.suppress(Exception):
                 log("error", sid=sid, tuid=tuid, reason="fault")
@@ -483,7 +483,7 @@ def decide(payload: dict, *, rewrite: bool = False) -> str | Rewrite | None:
 def refuses(command: str, cwd: str | None, env_names) -> str | None:
     """The replay harness's layer function: the store guard, then the gate
     with no session and no store (every real run of a precheck mode refuses)."""
-    import precheck_store_guard  # noqa: PLC0415
+    import precheck_store_guard
     reason = precheck_store_guard.guard({"tool_name": "Bash", "tool_input": {"command": command}})
     if reason:
         return reason
@@ -550,7 +550,7 @@ def check_command(command: str, sid: str, cwd: str) -> list[dict]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    import argparse  # noqa: PLC0415
+    import argparse
     parser = argparse.ArgumentParser(description="The precheck gate's read-only check form (harmonic-forge#1772).")
     sub = parser.add_subparsers(dest="command", required=True)
     check = sub.add_parser("check", help="print the hook's decision for a Bash command as JSON; writes nothing")
@@ -567,7 +567,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("check takes the command as one quoted word after --")
     try:
         objects = check_command(words[0], receipts.session(), args.cwd or os.getcwd())
-    except Exception:  # noqa: BLE001 - mirrors decide_command's catch-all, which records a fault
+    except Exception:  # mirrors decide_command's catch-all, which records a fault
         objects = [{"decision": "error", "reason": "fault"}]
     for obj in objects:
         print(json.dumps(obj, sort_keys=True))

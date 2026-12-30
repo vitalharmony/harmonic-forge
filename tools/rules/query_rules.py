@@ -50,7 +50,7 @@ _DEFAULT_REGISTRY = _HERE / "registry.toml"
 _HOME = Path.home()
 
 sys.path.insert(0, str(_HERE))
-import registry_sources  # noqa: E402
+import registry_sources
 
 #: Every static location that wires a hook, checked live. Missing paths are
 #: reported as absent rather than skipped silently — an absent checkout

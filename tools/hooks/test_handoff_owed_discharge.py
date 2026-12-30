@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import handoff_owed  # noqa: E402
+import handoff_owed
 
 REPO = "o/r"
 

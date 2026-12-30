@@ -9,10 +9,10 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import gh_issue  # noqa: E402
-import l1_post  # noqa: E402
-import release_milestone  # noqa: E402
-import watch_lane_posts  # noqa: E402
+import gh_issue
+import l1_post
+import release_milestone
+import watch_lane_posts
 
 ROWS = (
     (["0.3", "Later"], "0.3"),

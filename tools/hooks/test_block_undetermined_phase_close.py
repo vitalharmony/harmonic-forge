@@ -16,7 +16,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gh"))
 
-import block_undetermined_phase_close as hook  # noqa: E402
+import block_undetermined_phase_close as hook
 
 HOOK = Path(__file__).resolve().parent / "block_undetermined_phase_close.py"
 REPO = "vitalharmony/hrse"
@@ -42,7 +42,7 @@ def denied(payload: dict) -> bool:
 
 class KeywordRegexParityTests(unittest.TestCase):
     def test_byte_identical_to_block_closing_keywords(self) -> None:
-        import block_closing_keywords as canonical  # noqa: PLC0415
+        import block_closing_keywords as canonical
 
         self.assertEqual(hook.CLOSING_KEYWORD.pattern, canonical.CLOSING_KEYWORD.pattern)
         self.assertEqual(hook.CLOSING_KEYWORD.flags, canonical.CLOSING_KEYWORD.flags)
@@ -58,7 +58,7 @@ class ParseTests(unittest.TestCase):
     def test_issue_close_repo_equals_is_ambiguous(self) -> None:
         # harmonic-forge#1339 operator ruling: no flag grammar; the `=` form is
         # not canonical, so it is AMBIGUOUS.
-        import batch_auth  # noqa: PLC0415
+        import batch_auth
         target = hook.classify_issue_close_target(["gh", "issue", "close", "191",
                                                     f"--repo={REPO}"])
         self.assertIs(target[0], batch_auth.AMBIGUOUS)
@@ -66,13 +66,13 @@ class ParseTests(unittest.TestCase):
     def test_close_with_comment_is_ambiguous(self) -> None:
         # harmonic-forge#1339 operator ruling: no flag grammar, so a repo flag
         # outside the canonical form is AMBIGUOUS.
-        import batch_auth  # noqa: PLC0415
+        import batch_auth
         target = hook.classify_issue_close_target(["gh", "issue", "close", "5", "--repo",
                                                     "o/r", "--comment", "x"])
         self.assertIs(target[0], batch_auth.AMBIGUOUS)
 
     def test_repo_glued_inside_another_flags_value_is_ambiguous(self) -> None:
-        import batch_auth  # noqa: PLC0415
+        import batch_auth
         target = hook.classify_pr_merge_target("gh pr merge 7 --body -Rx --repo o/r".split())
         self.assertIs(target[0], batch_auth.AMBIGUOUS)
 
@@ -87,7 +87,7 @@ class ParseTests(unittest.TestCase):
             ("o/r", "5"))
 
     def test_differing_repo_flags_are_ambiguous(self) -> None:
-        import batch_auth  # noqa: PLC0415
+        import batch_auth
         target = hook.classify_issue_close_target("gh issue close 5 -R a/b --repo c/d".split())
         self.assertIs(target[0], batch_auth.AMBIGUOUS)
         # harmonic-forge#1497: a repo flag before the root is undecided, so this

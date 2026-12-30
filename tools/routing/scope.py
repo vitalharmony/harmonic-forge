@@ -24,7 +24,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from gates import Scope  # noqa: E402
+from gates import Scope
 
 #: a span may wrap a line and has no length cap: a cap is another place a path can hide
 _SPAN = re.compile(r"`([^`]+)`")

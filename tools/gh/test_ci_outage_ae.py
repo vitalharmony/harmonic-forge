@@ -27,14 +27,14 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "hooks"))
-import l1_post as L  # noqa: E402
-import post_lane_discussion as P  # noqa: E402
-import check_receipt  # noqa: E402
-import ci_outage  # noqa: E402
-import force_grant  # noqa: E402
-import gate_ci  # noqa: E402
-import imc_waiver  # noqa: E402
-from test_gate_ci import check, fake_gh  # noqa: E402
+import l1_post as L
+import post_lane_discussion as P
+import check_receipt
+import ci_outage
+import force_grant
+import gate_ci
+import imc_waiver
+from test_gate_ci import check, fake_gh
 
 REPO, ISSUE, KEY, SLUG = "vitalharmony/hrse", 12, "H12", "vitalharmony__hrse"
 S2 = "6" * 40
@@ -42,7 +42,7 @@ _SAME = object()
 
 
 def git_repo(root: Path, origin: str | None = None) -> str:
-    run = lambda *a: subprocess.run(["git", *a], cwd=root, check=True, capture_output=True)  # noqa: E731
+    run = lambda *a: subprocess.run(["git", *a], cwd=root, check=True, capture_output=True)
     if not (root / ".git").exists():
         run("init", "-q")
         if origin:
@@ -260,7 +260,7 @@ class AeSide(World, unittest.TestCase):
     def test_09_a_force_line_replacing_the_slot_before_reserve_posts_nothing(self) -> None:
         self.grant()
         self.check_full()
-        later = lambda *a, **k: self.grant(cid="901", later=1)  # noqa: E731 - a later FORCE line, same SHA
+        later = lambda *a, **k: self.grant(cid="901", later=1)  # a later FORCE line, same SHA
         self.refused("could not be consumed", before_reserve=later)
         self.assertEqual(force_grant.read_grant(KEY)["status"], "usable")
 

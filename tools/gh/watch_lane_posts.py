@@ -241,28 +241,28 @@ from typing import Any, Callable, Iterable, NamedTuple
 sys.path.insert(0, str(Path(__file__).parent))
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "onboard"))
-import manifest as onboard_manifest  # noqa: E402
-from manifest_identity import workspace_for  # noqa: E402
-from manifest_identity import workspaces as manifest_workspaces  # noqa: E402
+import manifest as onboard_manifest
+from manifest_identity import workspace_for
+from manifest_identity import workspaces as manifest_workspaces
 
-import belt_batch_view  # noqa: E402
-import _etag_cache  # noqa: E402  (harmonic-forge#1393: conditional reads, and the call counter)
-import gh_budget  # noqa: E402
-import gh_copy  # noqa: E402
-import gh_read  # noqa: E402  (harmonic-forge#2168: every thread, from the lanes' shared copy)
-import release_milestone  # noqa: E402  (harmonic-forge#1382 C1: the one current-release definition)
-import belt_candidates  # noqa: E402
-import deferral_store  # noqa: E402  (harmonic-forge#1564: core, so filing never imports the belt)
-from retired_artifacts import RETIRED_ARTIFACTS  # noqa: E402
+import belt_batch_view
+import _etag_cache  # (harmonic-forge#1393: conditional reads, and the call counter)
+import gh_budget
+import gh_copy
+import gh_read  # (harmonic-forge#2168: every thread, from the lanes' shared copy)
+import release_milestone  # (harmonic-forge#1382 C1: the one current-release definition)
+import belt_candidates
+import deferral_store  # (harmonic-forge#1564: core, so filing never imports the belt)
+from retired_artifacts import RETIRED_ARTIFACTS
 #: harmonic-forge#851: the FAIL/PASS reader for a gate result is
 #: `lane_state.py`'s, imported rather than restated -- a second regex is how
 #: two readers of one heading drift apart.
-import gate_ci  # noqa: E402
-import markdown_strip  # noqa: E402
-import footer_digest  # noqa: E402
-import staleness_ff  # noqa: E402
+import gate_ci
+import markdown_strip
+import footer_digest
+import staleness_ff
 # harmonic-forge#1592: the comment grammar is core; the belt re-imports it.
-from lane_comment_grammar import (  # noqa: E402
+from lane_comment_grammar import (
     _GATE_RESULT_HEADING,
     _KIND_RE,
     _L2_COMPLETION_RE,
@@ -292,8 +292,8 @@ from lane_comment_grammar import (  # noqa: E402
 # it was.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "hooks"))
 try:
-    import tasklist_owed as _tasklist_owed  # noqa: E402
-except Exception as _exc:  # noqa: BLE001 -- AC6: a broken module must not stop the belt
+    import tasklist_owed as _tasklist_owed
+except Exception as _exc:  # AC6: a broken module must not stop the belt
     print(f"[watch_lane_posts] task-list markers off: tasklist_owed did not import: {_exc}",
           file=sys.stderr)
     _tasklist_owed = None
@@ -304,19 +304,19 @@ except Exception as _exc:  # noqa: BLE001 -- AC6: a broken module must not stop 
 # direction that lets a tick re-arm it.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lane"))
 try:
-    import belt_heartbeat as _belt_heartbeat  # noqa: E402
-except Exception as _exc:  # noqa: BLE001
+    import belt_heartbeat as _belt_heartbeat
+except Exception as _exc:
     print(f"[watch_lane_posts] heartbeat off: belt_heartbeat did not import: {_exc}",
           file=sys.stderr)
     _belt_heartbeat = None
 try:
-    import afk_toggle as _afk_toggle  # noqa: E402  (harmonic-forge#1398: the afk cutoff)
-except Exception as _exc:  # noqa: BLE001
+    import afk_toggle as _afk_toggle  # (harmonic-forge#1398: the afk cutoff)
+except Exception as _exc:
     print(f"[watch_lane_posts] afk cutoff off: afk_toggle did not import: {_exc}",
           file=sys.stderr)
     _afk_toggle = None
 
-from belt_mechanics import (  # noqa: E402
+from belt_mechanics import (
     CallCounter,
     GhAsError,
     IdentityMismatch,
@@ -357,7 +357,7 @@ def _account_of(repo: str) -> str:
         try:
             _REPO_ACCOUNTS = {p.repo.lower(): p.account for p in onboard_manifest.load()
                               if p.repo and p.account}
-        except Exception:  # noqa: BLE001 -- unreadable manifest: fall back to the default
+        except Exception:  # unreadable manifest: fall back to the default
             _REPO_ACCOUNTS = {}
     return _REPO_ACCOUNTS.get((repo or "").lower()) or _ACCOUNT
 
@@ -389,7 +389,7 @@ def _current_release(repo: str) -> object:
         # `gh_read` gives closed milestones too, and the lowest title wins (harmonic-forge#2168).
         result = release_milestone.current_release(
             [m["title"] for m in gh_read.milestones(repo) if m["state"] == "open"])
-    except Exception as exc:  # noqa: BLE001 -- reported; the caller fails closed
+    except Exception as exc:  # reported; the caller fails closed
         print(f"[watch_lane_posts] {repo} milestones unreadable: {exc}", file=sys.stderr)
     if result is _RELEASE_READ_FAILED:
         print(f"[watch_lane_posts] {repo}: {CURRENT_RELEASE} unresolved (milestones read failed), "
@@ -427,7 +427,7 @@ def _active_milestones(repo: str) -> frozenset[str] | None:
                         # as "no filtering" at discover_queue, so hold instead (pass 1).
                         return None
                 return frozenset(titles)
-    except Exception as exc:  # noqa: BLE001 -- reported; the caller fails closed
+    except Exception as exc:  # reported; the caller fails closed
         print(f"[watch_lane_posts] projects.toml unreadable, holding milestoned candidates: {exc}",
               file=sys.stderr)
         return None
@@ -538,7 +538,7 @@ def _load_held_announced(path: Path) -> None:
         data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return
-    except Exception as exc:  # noqa: BLE001 - a bad store must not stop the belt
+    except Exception as exc:  # a bad store must not stop the belt
         print(f"[watch_lane_posts] held-thread store {path} unreadable ({exc}); loading it "
               "empty, so a held thread may be announced again", file=sys.stderr)
         return
@@ -566,7 +566,7 @@ def _save_held_announced() -> bool:
                        encoding="utf-8")
         os.replace(tmp, path)
         return True
-    except Exception as exc:  # noqa: BLE001 - the belt must outlive a bad state dir
+    except Exception as exc:  # the belt must outlive a bad state dir
         print(f"[watch_lane_posts] held-thread store {path} not written ({exc}); a restarted "
               "belt may announce this hold again", file=sys.stderr)
         return False
@@ -798,7 +798,7 @@ def _sticky_owes(repo: str, issue: int, comments: list[dict]) -> str | None:
     `sticky-wicket`."""
     if not _sticky_wicket_owed(repo, issue, comments):
         return None
-    import sticky_receipt  # noqa: PLC0415 -- imports this module; deferred to break the cycle
+    import sticky_receipt  # imports this module; deferred to break the cycle
 
     # An owed pair always lies after the receipt's `through`, so any recorded
     # verdict is through an earlier round: the pair is a repeat fire.
@@ -808,7 +808,7 @@ def _sticky_owes(repo: str, issue: int, comments: list[dict]) -> str | None:
 
 def _sticky_wicket_owed(repo: str, issue: int, comments: list[dict]) -> bool:
     """harmonic-forge#997: the countable sticky-wicket trigger, uncovered."""
-    import sticky_receipt  # noqa: PLC0415 -- imports this module; deferred to break the cycle
+    import sticky_receipt  # imports this module; deferred to break the cycle
 
     receipt = sticky_receipt.read(repo, issue)
     through = (int(receipt.get("through") or 0)
@@ -1443,7 +1443,7 @@ def _from_copy(repo: str, issue: int) -> _Read | None:
             _COUNTER.from_copy += _COUNTER.http_requests == calls
             return read
         why = "not found" if answer.not_found else "could not be refreshed"
-    except Exception as exc:  # noqa: BLE001 -- reported, and GitHub is asked next
+    except Exception as exc:  # reported, and GitHub is asked next
         why = str(exc)
     finally:
         if _TICK_READS_ON:
@@ -1479,7 +1479,7 @@ def _read_live(repo: str, issue: int) -> _Read:
             failed = _as_read(found, None)
         at = _ADDRESS.fullmatch(found["html_url"])
         return _as_read(found, gh_read.graphql.paired(found, gh_read._rest_comments(account, at[1], int(at[2]))))
-    except Exception as exc:  # noqa: BLE001 -- reported, not swallowed
+    except Exception as exc:  # reported, not swallowed
         print(f"[watch_lane_posts] {repo}#{issue}: thread read failed over REST as {account}: {exc}",
               file=sys.stderr)
     return failed
@@ -1549,7 +1549,7 @@ def _http_status(repo: str, path: str) -> int | None:
     this runs inside `_issue_meta`'s error path and must never escape it."""
     try:
         raw = gh_as(_account_of(repo), ["api", "--include", path], check=False, counter=_COUNTER)
-    except Exception:  # noqa: BLE001 -- unreadable is the safe answer here
+    except Exception:  # unreadable is the safe answer here
         return None
     codes = [int(m.group(1)) for line in (raw or "").splitlines()
              if (m := _STATUS_LINE.match(line.strip()))]
@@ -1600,7 +1600,7 @@ def _retire_imc(repo: str, issue: int) -> None:
     close the hook missed. The state comes from this cycle's `_issue_meta`
     read, so no extra API call; never interrupts the cycle."""
     try:
-        import imc_waiver  # noqa: PLC0415
+        import imc_waiver
         key = imc_waiver.issue_key(repo, issue)
         if key:
             imc_waiver.retire(key, reason="closed", known_closed=True, blocking=False)
@@ -1614,7 +1614,7 @@ def _prune_batch(batch_state_path: Path | None) -> None:
     `imc_waiver.prune_batch`, so the belt still imports nothing from
     `tools/hooks` itself (`test_the_belt_does_not_import_batch_auth`)."""
     try:
-        import imc_waiver  # noqa: PLC0415
+        import imc_waiver
         imc_waiver.prune_batch(batch_state_path)
     except Exception as exc:
         print(f"[watch_lane_posts] batch prune failed (non-fatal): {exc}", file=sys.stderr)
@@ -1945,13 +1945,11 @@ def branch_ahead_without_completion(worktree: str, repo: str, issue: int) -> str
     if comments is None:
         return None
     last_l2: tuple[str, str] | None = None
-    last_l2_at: str | None = None
     last_l2_body = ""
     for comment in comments:
         classified = _classify(comment.get("body", ""))
         if classified is not None and not _is_l2_finding(*classified) and classified[0] == "l2":
             last_l2 = classified
-            last_l2_at = comment.get("created_at")
             last_l2_body = comment.get("body", "")
     branch = _worktree_branch(worktree) or "?"
     if last_l2 is not None and _is_l2_completion(*last_l2):
@@ -2179,7 +2177,7 @@ def _scope_roots(repo: str, account: str, workspace: str | None) -> set[str]:
 def _manifest_projects(account: str, workspace: str | None = None) -> list:
     try:
         projects = onboard_manifest.load()
-    except Exception as exc:  # noqa: BLE001 — surfaced, never swallowed
+    except Exception as exc:  # surfaced, never swallowed
         raise AccountReposUnavailable(
             f"could not read projects.toml: {exc}. Refusing to arm a belt on an "
             "unknown repo set -- an empty one reads as 'no work anywhere'.") from exc
@@ -2775,7 +2773,7 @@ def _action_signature(path: Path) -> tuple[int, int, int] | None:
     the type, size and body describe the same file. Any failure is `None`."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0))
-    except Exception:  # noqa: BLE001 -- no file, unreadable, no HOME
+    except Exception:  # no file, unreadable, no HOME
         return None
     try:
         info = os.fstat(fd)
@@ -2785,7 +2783,7 @@ def _action_signature(path: Path) -> tuple[int, int, int] | None:
         if len(body) > _NUDGE_MAX_BYTES or not isinstance(json.loads(body), dict):
             return None
         return (info.st_ino, info.st_mtime_ns, info.st_size)
-    except Exception:  # noqa: BLE001 -- unreadable, not JSON
+    except Exception:  # unreadable, not JSON
         return None
     finally:
         os.close(fd)
@@ -2801,7 +2799,7 @@ def _nudge_signatures(digits: list[str], *, path_of=None) -> dict[str, tuple[int
     for digit in digits:
         try:
             out[digit] = _action_signature(path_of(digit))
-        except Exception:  # noqa: BLE001 -- Path.home() can raise
+        except Exception:  # Path.home() can raise
             out[digit] = None
     return out
 
@@ -3266,7 +3264,7 @@ def _workspace_repos(workspace: str) -> list[str]:
     try:
         return manifest_repos(_BELT_ARGV["1"][_BELT_ARGV["1"].index("--account-repos") + 1],
                               workspace)
-    except Exception:  # noqa: BLE001 -- a table build never fails a belt; no scoped entries
+    except Exception:  # a table build never fails a belt; no scoped entries
         return []
 
 
@@ -3695,7 +3693,7 @@ def _session_task_entries(session: str | None = None) -> list[dict] | None:
         if store is None:
             return None
         return _tasklist_owed.read_entries(store.name, store.parent)
-    except Exception:  # noqa: BLE001 -- unreadable streams the line (AC2)
+    except Exception:  # unreadable streams the line (AC2)
         return None
 
 
@@ -3740,7 +3738,7 @@ def line_streams(line: str, lane: str, entries: list[dict] | None,
     try:
         key = _tasklist_owed.key_for(match.group("repo"), int(match.group("issue")))
         held = _tasklist_owed.open_entries(entries, key) if key else None
-    except Exception:  # noqa: BLE001 -- cannot judge: stream
+    except Exception:  # cannot judge: stream
         return True
     if held is None:
         return True
@@ -4015,8 +4013,8 @@ def _account_for_repo_arg(repos, account_repos: str | None = None) -> str | None
     onboard = str(Path(__file__).resolve().parents[1] / "onboard")
     if onboard not in sys.path:
         sys.path.insert(0, onboard)
-    from manifest import ManifestError  # noqa: PLC0415
-    from manifest_identity import account_for  # noqa: PLC0415
+    from manifest import ManifestError
+    from manifest_identity import account_for
     accounts = set()
     for repo in repos:
         try:
@@ -4152,7 +4150,7 @@ def announce_afk_idle_cutoff(lane: str, scope: str = "all", workspace: str | Non
             print("[watch_lane_posts] afk cutoff marker not written; a restarted belt may "
                   "announce this episode again", file=sys.stderr)
         return True
-    except Exception as exc:  # noqa: BLE001 - the belt must outlive a bad state file
+    except Exception as exc:  # the belt must outlive a bad state file
         print(f"[watch_lane_posts] afk cutoff check failed: {exc}", file=sys.stderr)
         return False
 
@@ -4204,7 +4202,7 @@ def _main() -> int:
     _check_git_staleness(parser)
     serving_lane = belt_lane(args.queue_for)
     belt_scope = heartbeat_scope(args.repo, args.scope_repo)
-    _belt_lock_handle = _acquire_belt_lock(  # noqa: F841
+    _belt_lock_handle = _acquire_belt_lock(
         _belt_lock_entry["lock"], _belt_lock_entry.get("workspace_lock"))
     # Union, not replacement: an explicitly named --worktrees path stays
     # watched. It no longer doubles as a repo-root seed (harmonic-forge#594) --
@@ -4280,7 +4278,6 @@ def _main() -> int:
     #: not the worktree-scan ambiguity `queue_cycle`'s carry-forward logic
     #: was written to protect against.
     recorded_only = not explicit_worktrees and not args.issues and repo_roots is None
-    since = _now()
     print(f"[watch_lane_posts] worktrees={args.worktrees or None} "
           f"static={sorted(static_pairs) or None} queue_for={args.queue_for or None} "
           f"lanes={sorted(watch) or None} every {args.interval}s", file=sys.stderr)
@@ -4417,7 +4414,7 @@ def _main() -> int:
                            _COUNTER.from_copy)
         try:
             _etag_cache.prune()  # harmonic-forge#1393: entries unused for 24 hours go
-        except Exception as exc:  # noqa: BLE001 - a cache sweep must never stop the belt
+        except Exception as exc:  # a cache sweep must never stop the belt
             print(f"[watch_lane_posts] etag cache prune failed: {exc}", file=sys.stderr)
         _COUNTER.ratelimit.clear()  # harmonic-forge#959: a per-tick snapshot
         _COUNTER.ratelimit_graphql.clear()
@@ -4518,7 +4515,6 @@ def _main() -> int:
         deliver_comment_lines(comment_lines, seen, watermarks, deferred_advances)
         if comment_lines:
             cycle_emitted = True
-        since = now
 
         #: harmonic-forge#583 AC4 preclose finding: this was gated on `"l2"
         #: in watch`, which reads as "surface *other* lanes' Lane 2 posts to

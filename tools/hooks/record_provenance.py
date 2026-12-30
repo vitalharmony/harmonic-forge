@@ -62,7 +62,7 @@ def _first(store: Path, sid: str, tuid: str | None, ordinal: int) -> bool:
     first delivery win and a later one gets EEXIST. With no tool_use_id there
     is no key and the row is written; a marker the store cannot write never
     withholds the row."""
-    import decision_row  # noqa: PLC0415
+    import decision_row
     path = decision_row.call_path(store, decision_row.digest(sid), decision_row.digest(tuid))
     if path is None:
         return True
@@ -88,8 +88,8 @@ def _write(sid: str, tuid: str | None, rows: list[dict]) -> bool:
     """Append each row whose (session, tool_use_id, ordinal) marker is new.
     Returns whether ordinal 0's marker was new: a repeated delivery appends
     no shadow record either (pass-2 survivor 6)."""
-    import decision_row  # noqa: PLC0415
-    import gate_receipt  # noqa: PLC0415
+    import decision_row
+    import gate_receipt
     store = gate_receipt.store_dir()
     new = False
     for ordinal, data in enumerate(rows):
@@ -105,12 +105,12 @@ def _deadline_row(payload: object, state: dict) -> None:
     if not state.get("armed") or not isinstance(payload, dict):
         return
     _path()
-    import decision_row  # noqa: PLC0415
+    import decision_row
     sid, tuid, fields = state["sid"], state["tuid"], state["fields"]
     _write(sid, tuid, [decision_row.row("would-refuse", reason="deadline", **fields)])
 
 
-def record(payload: dict, watchdog=None, state: dict | None = None) -> None:  # noqa: ANN001
+def record(payload: dict, watchdog=None, state: dict | None = None) -> None:
     """The provenance step for one finished Bash call. Never raises.
     `watchdog`: rows are written through its `emit`, so its own row and
     these are never both written."""
@@ -124,9 +124,9 @@ def record(payload: dict, watchdog=None, state: dict | None = None) -> None:  # 
         command = (payload.get("tool_input") or {}).get("command")
         if not isinstance(command, str) or not command.strip():
             return
-        import decision_row  # noqa: PLC0415
-        import gate_receipt  # noqa: PLC0415
-        from record_precheck_outcome import exit_code  # noqa: PLC0415
+        import decision_row
+        import gate_receipt
+        from record_precheck_outcome import exit_code
         deadline = time.monotonic() + PROVENANCE_DEADLINE_S
         sid = str(payload.get("session_id") or "").strip() or gate_receipt.NO_SESSION
         tuid = _str(payload.get("tool_use_id"))
@@ -137,7 +137,7 @@ def record(payload: dict, watchdog=None, state: dict | None = None) -> None:  # 
         first = None
         shadow = None
         try:
-            import provenance  # noqa: PLC0415
+            import provenance
             if provenance.names_publisher(command):
                 state.update(armed=True, sid=sid, tuid=tuid, fields=dict(fields))
             # Operator ruling Q19: stale per-session indexes are pruned here,
@@ -156,11 +156,11 @@ def record(payload: dict, watchdog=None, state: dict | None = None) -> None:  # 
             if found is not None and found.pending is not None:
                 try:
                     outcome, why, found = provenance.shadow_check(found.pending, deadline)
-                except Exception:  # noqa: BLE001 - recorded, never raised
+                except Exception:  # recorded, never raised
                     outcome, why, found = provenance.WOULD_REFUSE, "fault", None
             if outcome == provenance.WOULD_REFUSE and found is not None:
                 shadow = found
-        except Exception:  # noqa: BLE001 - recorded, never raised
+        except Exception:  # recorded, never raised
             outcome, why = "would-refuse", "fault"
         rows = [decision_row.row(outcome, reason=why, tool=c.name, mode=c.mode, **fields) for c in calls] \
             or [decision_row.row(outcome, reason=why, tool=getattr(first, "name", None),
@@ -168,7 +168,7 @@ def record(payload: dict, watchdog=None, state: dict | None = None) -> None:  # 
         # Pass-2 survivor 6: the shadow record follows the rows, in the same
         # emit, and only when ordinal 0's row was new, so it can never turn a
         # row into `fault`; a failure after the rows is swallowed above.
-        write = lambda: (_write(sid, tuid, rows) and shadow is not None  # noqa: E731
+        write = lambda: (_write(sid, tuid, rows) and shadow is not None
                          and provenance.record_shadow(sid, shadow, tuid))
         if watchdog is None:
             write()
@@ -186,12 +186,12 @@ def main() -> None:
             _deadline_row(box.get("payload"), state)
 
     with contextlib.suppress(Exception):
-        import hook_watchdog  # noqa: PLC0415
+        import hook_watchdog
         watchdog = hook_watchdog.Watchdog(WATCHDOG_S, on_timeout).start()
     try:
         box["payload"] = json.load(sys.stdin)
         record(box["payload"], watchdog, state)
-    except Exception:  # noqa: BLE001 -- never affects the session
+    except Exception:  # never affects the session
         pass
     finally:
         if watchdog is not None:

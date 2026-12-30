@@ -19,10 +19,10 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "hooks"))
-import attrib  # noqa: E402
-import emit  # noqa: E402
-import llm_usage  # noqa: E402
-import llm_usage_report  # noqa: E402
+import attrib
+import emit
+import llm_usage
+import llm_usage_report
 
 FIX = HERE / "fixtures" / "llm_usage"
 ROLLOUT = "rollout-2026-10-26T10-00-00-{}.jsonl"

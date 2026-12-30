@@ -67,7 +67,7 @@ def denied_task(payload: dict) -> str | None:
         return None
     if tool_input.get("run_in_background") is True:
         return None
-    from shell_parse import strict_segments, strip_invocation_prefix  # noqa: PLC0415
+    from shell_parse import strict_segments, strip_invocation_prefix
 
     try:
         segments = strict_segments(str(tool_input.get("command") or ""))

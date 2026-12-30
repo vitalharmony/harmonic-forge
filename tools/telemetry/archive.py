@@ -128,7 +128,7 @@ _REGISTRY: Optional[list[tuple[Path, str, Origin]]] = None
 def _load_registry(manifest_file: Optional[Path] = None) -> list[tuple[Path, str, Origin]]:
     if str(_ONBOARD) not in sys.path:
         sys.path.insert(0, str(_ONBOARD))
-    import manifest  # noqa: PLC0415 -- bare-name import, as the rest of tools/ does
+    import manifest  # bare-name import, as the rest of tools/ does
 
     entries: list[tuple[Path, str, Origin]] = []
     for project in manifest.load(manifest_file):
@@ -212,7 +212,7 @@ def origin_for_key(key: Optional[str]) -> Origin:
         if _PREFIX_REPOS is None:
             if str(_ONBOARD) not in sys.path:
                 sys.path.insert(0, str(_ONBOARD))
-            import manifest  # noqa: PLC0415
+            import manifest
             _PREFIX_REPOS = manifest.prefix_repos()
         return origin_for_repo(_PREFIX_REPOS.get(key[:1].lower()))
     except Exception:

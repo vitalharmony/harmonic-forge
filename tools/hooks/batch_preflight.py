@@ -57,15 +57,15 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from hook_identity import slot_env as _slot_env  # noqa: E402
+from hook_identity import slot_env as _slot_env
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 # harmonic-forge#1077: loaded at import, so the preclose answer below is the
 # merge hook's own even when a later caller's sys.path cannot import it.
 try:
-    import block_missing_preclose_inspection as _merge_hook  # noqa: E402
-except Exception:  # noqa: BLE001
+    import block_missing_preclose_inspection as _merge_hook
+except Exception:
     _merge_hook = None
 
 #: The guard whose precondition is per-issue and therefore the expensive one:
@@ -108,7 +108,7 @@ def resolve_repo(key: str) -> tuple[str, str] | None:
     if not match:
         return None
     try:
-        from batch_auth import REPO_PREFIXES  # noqa: PLC0415
+        from batch_auth import REPO_PREFIXES
 
         for repo, prefix in REPO_PREFIXES.items():
             if prefix.upper() == match.group(1).upper():
@@ -172,9 +172,9 @@ def check_authorization(key: str) -> Finding:
     Cheap to check here, invisible until it bites otherwise.
     """
     try:
-        from datetime import datetime, timezone  # noqa: PLC0415
+        from datetime import datetime, timezone
 
-        from batch_context import live_batch_keys  # noqa: PLC0415
+        from batch_context import live_batch_keys
 
         live = {k.upper() for k in live_batch_keys(datetime.now(timezone.utc))}
     except Exception:
@@ -192,9 +192,9 @@ def check_grant_record(key: str, pr: str | None) -> list[Finding]:
     """Is the live grant, a BATCH one or the release PR's own, on record on GitHub
     (harmonic-forge#2242)? No row without a live grant: the authorization row says that."""
     try:
-        import merge_grant  # noqa: PLC0415
+        import merge_grant
         posted = merge_grant.is_posted(key, pr)
-    except Exception as exc:  # noqa: BLE001 - unreadable is never "posted"
+    except Exception as exc:  # unreadable is never "posted"
         return [Finding(key, "grant on GitHub", UNKNOWN, f"could not be checked ({exc})")]
     if posted is None:
         return []
@@ -227,7 +227,7 @@ def _open_prs(repo: str, issue: str) -> list[str] | None:
         prs = json.loads(raw or "")
         if len(prs) >= PR_LIMIT:
             return None
-        import batch_auth  # noqa: PLC0415
+        import batch_auth
         suffix = f"({repo.split('/')[-1]}#{issue})".lower()
         named = []
         for pr in prs:
@@ -240,7 +240,7 @@ def _open_prs(repo: str, issue: str) -> list[str] | None:
                     or batch_auth.issue_key(repo, issue) in keys:
                 named.append(number)
         return named
-    except Exception:  # noqa: BLE001 - unreadable is never "none"
+    except Exception:  # unreadable is never "none"
         return None
 
 
@@ -260,7 +260,7 @@ def check_merge_guards(name: str, repo: str, pr: str, head: str) -> tuple[list[F
     def ask(guard: str, question) -> bool:
         try:
             refusal = question()
-        except Exception as exc:  # noqa: BLE001 - unreadable is never clear
+        except Exception as exc:  # unreadable is never clear
             found.append(Finding(name, guard, UNKNOWN, f"could not be checked ({exc})"))
             return False
         found.append(Finding(name, guard, UNMET if refusal else OK, refusal or "allows the merge"))
@@ -281,19 +281,19 @@ def check_merge_guards(name: str, repo: str, pr: str, head: str) -> tuple[list[F
         return _merge_hook._stale_receipt_message(repo, issue, pr, head, why)
 
     def phase() -> str | None:
-        import block_undetermined_phase_close  # noqa: PLC0415
+        import block_undetermined_phase_close
         refused = block_undetermined_phase_close.segment_verdict(
             merge_command(repo, pr, head), None, {}, strict_repo=True)
         return refused[0] if refused else None
 
-    import close_gate  # noqa: PLC0415
+    import close_gate
     with close_gate.strict(None):
         # A guard that allows the merge has read the receipt. One that refuses stops
         # at a missing label, which would hide a missing receipt.
         for issue in [] if ask("preclose guard", preclose) else issues:
             try:
                 labels = _merge_hook.labels_for(repo, issue) or set()
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 found.append(Finding(name, "review receipt", UNKNOWN,
                                      f"could not read #{issue}'s labels ({exc})"))
                 continue
@@ -307,10 +307,10 @@ def check_ci(name: str, repo: str, pr: str, head: str) -> Finding:
     """CI by the BATCH merge path's own judge. Never `gh pr checks` or
     `statusCheckRollup`: the Lane 1 token cannot read either on a private repo."""
     try:
-        import batch_auth  # noqa: PLC0415
+        import batch_auth
         state, detail, sha = batch_auth.merge_ci_state(
             repo, pr, run=batch_auth._ci_runner(repo, time.monotonic() + CI_SECONDS))
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return Finding(name, "CI", UNKNOWN, f"could not be read ({exc})")
     if sha and sha != head:
         return Finding(name, "CI", UNKNOWN, "the PR's head moved during this report; run it again")
@@ -351,10 +351,10 @@ def check_release(key: str, repo: str, pr: str, authorization: Finding) -> Findi
     """The authorization row, once the operator's `/release X.Y` approval is asked too
     (harmonic-forge#2150). A row that covers nothing says so in the words the release
     skill looks for; a failed read is never reported as "does not cover"."""
-    import release_grant as rg  # noqa: PLC0415
+    import release_grant as rg
     try:
         found = rg.report_row(repo, pr, RELEASE_SECONDS)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         found = rg.Outcome(rg.UNCHECKED, str(exc))
     line = f"`/release {found.version}`"
     if found.state == rg.COVERED:
@@ -413,8 +413,8 @@ def _printed_prs(raw: str) -> list[tuple[str, str]]:
     printed by a command that ran `gh pr create`. Comment links do not count."""
     if os.environ.get("LANE") != "1":
         return []
-    from record_tasklist_post import _PR_URL, _output  # noqa: PLC0415
-    from shell_parse import command_segments, strip_invocation_prefix  # noqa: PLC0415
+    from record_tasklist_post import _PR_URL, _output
+    from shell_parse import command_segments, strip_invocation_prefix
     payload = json.loads(raw)
     for segment in command_segments(payload["tool_input"]["command"]):
         tokens = strip_invocation_prefix(segment)
@@ -424,7 +424,7 @@ def _printed_prs(raw: str) -> list[tuple[str, str]]:
 
 
 def _pr_report(prs: list[tuple[str, str]]) -> str:
-    from batch_auth import issue_key  # noqa: PLC0415
+    from batch_auth import issue_key
     out: list[str] = []
     for repo, pr in prs:
         found, line, issues = check_pr(f"PR {pr}", repo, pr)
@@ -444,9 +444,9 @@ def _after_bash_main() -> int:
     if not raw.strip():
         return main([])
     try:
-        from hook_watchdog import Watchdog  # noqa: PLC0415
+        from hook_watchdog import Watchdog
         prs = _printed_prs(raw)
-    except Exception:  # noqa: BLE001 - no PR was found, so no report is owed
+    except Exception:  # no PR was found, so no report is owed
         return 0
     if not prs:
         return 0
@@ -458,7 +458,7 @@ def _after_bash_main() -> int:
     watchdog = Watchdog(REPORT_SECONDS, lambda: show(unfinished)).start()
     try:
         text = _pr_report(prs)
-    except Exception:  # noqa: BLE001 - never fails the call, never silent
+    except Exception:  # never fails the call, never silent
         text = unfinished
     watchdog.emit(lambda: show(text))
     return 0
@@ -517,13 +517,13 @@ def main(argv: list[str] | None = None) -> int:
     keys = list(args.key)
     if args.from_state:
         try:
-            from datetime import datetime, timezone  # noqa: PLC0415
+            from datetime import datetime, timezone
 
-            from batch_context import live_batch_keys  # noqa: PLC0415
+            from batch_context import live_batch_keys
 
             keys += [k for k in live_batch_keys(datetime.now(timezone.utc))
                      if k not in keys]
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             print(f"batch-preflight: cannot read the authorization state: {exc}",
                   file=sys.stderr)
             return 2

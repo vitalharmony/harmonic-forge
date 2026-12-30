@@ -30,9 +30,9 @@ from typing import Iterable, Optional
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import attrib  # noqa: E402
-import emit  # noqa: E402
-import llm_usage  # noqa: E402
+import attrib
+import emit
+import llm_usage
 
 TOKEN_FIELDS = ("input_uncached", "cached_read", "cache_write", "output")
 UNASSIGNED = "unassigned"

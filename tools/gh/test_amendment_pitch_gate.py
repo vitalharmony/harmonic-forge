@@ -15,11 +15,11 @@ from unittest.mock import patch
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import pitch_receipt  # noqa: E402
-import l1_post  # noqa: E402
-import post_lane_discussion  # noqa: E402
-import post_lane1_issue  # noqa: E402
-import post_comment  # noqa: E402
+import pitch_receipt
+import l1_post
+import post_lane_discussion
+import post_lane1_issue
+import post_comment
 
 REPO, ISSUE = "vitalharmony/harmonic-forge", 91426
 TE = {"tooling-exception"}
@@ -31,7 +31,7 @@ NO_HANDOFF = [{"body": "just a note\n<!-- l1-post v1; kind=discussion; posted-by
 # before its post (`_preflight.require`, the tool-side backstop). These tests
 # exercise what runs after it, so the backstop is stubbed for this module;
 # test_post_comment_dry_run.py tests it.
-import _preflight as _preflight_1905  # noqa: E402
+import _preflight as _preflight_1905
 _backstop_1905 = unittest.mock.patch.object(_preflight_1905, "require", return_value=None)
 
 

@@ -16,8 +16,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import gh_issue  # noqa: E402
-import test_gh_issue as base  # noqa: E402
+import gh_issue
+import test_gh_issue as base
 
 #: The table's attributes, never its class: a TestCase bound here would run twice.
 ROWS, BOARD_ARGS = base.TestPostCreateFailureTable.ROWS, base.TestPostCreateFailureTable.BOARD_ARGS
@@ -273,7 +273,7 @@ class Round1Survivors(unittest.TestCase):
     def _route_rerun(self):
         """The printed route repair for a Path 2 filing whose record failed."""
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "routing"))
-        import route_store  # noqa: PLC0415
+        import route_store
         with patch.object(route_store, "record", side_effect=RuntimeError("store down")):
             code, err, _ = _drive(PARKING + ["--body", "edits `tools/hooks/x.py`"], _route_at_filing=None)
         self.assertEqual(code, 1, err)
@@ -283,13 +283,13 @@ class Round1Survivors(unittest.TestCase):
     def _run_rerun(self, rerun, before=None):
         import shlex
         import subprocess
-        import emit  # noqa: PLC0415
+        import emit
         with tempfile.TemporaryDirectory() as tmp, \
                 patch.dict(os.environ, {emit.STORE_ENV: tmp, emit.TESTING_ENV: "1"}):
             if before is not None:
                 before()
             subprocess.run(shlex.split(rerun), check=True, env=os.environ)
-            import route_store  # noqa: PLC0415
+            import route_store
             return route_store.current(f"{FORGE}#42"), route_store.evaluated_path(f"{FORGE}#42")
 
     def test_4_an_unrecorded_filing_checkpoint_is_named_with_a_rerun_that_records_it(self):
@@ -301,7 +301,7 @@ class Round1Survivors(unittest.TestCase):
         """Sticky verdict P2 (round 2 survivor 2): path 1 recorded since the
         filing stays 1 after the printed repair runs (tighten-only)."""
         route_store, rerun = self._route_rerun()
-        import gates  # noqa: PLC0415
+        import gates
 
         def stricter():
             route_store.record(f"{FORGE}#42", gates.Route(1, "handoff", "stricter"),
@@ -365,8 +365,8 @@ NOT_WORDS = re.compile(r"[`$|&<>\"'\\]|(?<![\w])--?[A-Za-z]|\S\.(?:py|sh)\b"
 def _program_ok(word: str) -> bool:
     """A `python3 -c` program is a closed-set repair only when its statements are
     imports and calls, and every call is the discharge or route record or a helper."""
-    import ast  # noqa: PLC0415
-    import shlex  # noqa: PLC0415
+    import ast
+    import shlex
     tree = ast.parse(shlex.split(word)[0])
     if not all(isinstance(s, (ast.Import, ast.Expr)) for s in tree.body):
         return False
@@ -460,7 +460,7 @@ class P2RepairsAreAClosedSet(unittest.TestCase):
 
     def test_the_route_entry_is_in_the_closed_set(self):
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "routing"))
-        import route_store  # noqa: PLC0415
+        import route_store
         with patch.object(route_store, "record", side_effect=RuntimeError("store down")):
             code, err, _ = _drive(PARKING + ["--body", "edits `tools/hooks/x.py`"], _route_at_filing=None)
         self.assertEqual(code, 1, err)

@@ -133,7 +133,6 @@ class TestIssueForms(unittest.TestCase):
             rr.parse_issue("hrse")
 
     def test_a_key_for_another_repo_is_refused_and_nothing_is_written(self):
-        import os
         with tempfile.TemporaryDirectory() as d:
             subprocess.run(["git", "init", "-q"], cwd=d, check=True)
             subprocess.run(["git", "remote", "add", "origin",

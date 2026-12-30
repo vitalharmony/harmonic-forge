@@ -14,9 +14,9 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import batch_auth  # noqa: E402
-import record_tasklist_post as hook  # noqa: E402
-import tasklist_owed as owed  # noqa: E402
+import batch_auth
+import record_tasklist_post as hook
+import tasklist_owed as owed
 
 
 def bash(command, stdout=""):
@@ -82,7 +82,7 @@ class Events(unittest.TestCase):
         """harmonic-forge#1339 operator ruling: a non-canonical repo flag is
         AMBIGUOUS, so no marker -- and never the cwd repo."""
         calls = []
-        record = lambda *a, **k: calls.append(a) or None  # noqa: E731
+        record = lambda *a, **k: calls.append(a) or None
         with mock.patch.object(hook, "_cwd_repo", side_effect=AssertionError("cwd read")), \
                 mock.patch.object(batch_auth, "issue_key", side_effect=record), \
                 mock.patch.object(batch_auth, "derive_issue_key", side_effect=record):
@@ -96,7 +96,7 @@ class Events(unittest.TestCase):
         """Fails if `_advisory_repo`'s AMBIGUOUS skip is removed: the sentinel
         would then be handed to issue_key/derive_issue_key."""
         calls = []
-        record = lambda *a, **k: calls.append(a) or None  # noqa: E731
+        record = lambda *a, **k: calls.append(a) or None
         commands = ("gh -R vitalharmony/hrse issue close 5 --repo vitalharmony/harmonic-forge",
                     "gh pr merge 5 -r -R vitalharmony/harmonic-forge",
                     "gh api repos/vitalharmony/hrse/issues/5 -X PATCH -f state=closed "

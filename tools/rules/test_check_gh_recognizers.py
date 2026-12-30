@@ -21,7 +21,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 
-import check_gh_recognizers as check  # noqa: E402
+import check_gh_recognizers as check
 
 
 class Root:
@@ -279,10 +279,10 @@ class TC8WidenedShapes(unittest.TestCase):
 HOOKS = REPO / "tools" / "hooks"
 sys.path.insert(0, str(HOOKS))
 
-import batch_auth  # noqa: E402
-import block_data_migration_close  # noqa: E402
-import block_missing_preclose_inspection  # noqa: E402
-import test_gh_argv_adapters as table  # noqa: E402
+import batch_auth
+import block_data_migration_close
+import block_missing_preclose_inspection
+import test_gh_argv_adapters as table
 
 #: BATCH is read through decide() with no grant (classify_* return None on an
 #: undecided call by design; only decide() asks), as the differential does.

@@ -15,8 +15,8 @@ import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-import block_lane1_status_claims as hook  # noqa: E402
-import main_checkout_discard as guard  # noqa: E402
+import block_lane1_status_claims as hook
+import main_checkout_discard as guard
 
 DENIED = [
     "git checkout -- file.txt", "git checkout .", "git checkout -- .",

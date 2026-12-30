@@ -25,7 +25,7 @@ from pathlib import Path, PurePosixPath
 from typing import Iterator
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gate"))
-import touched_tests  # noqa: E402
+import touched_tests
 
 SECTIONS = (
     "importers",

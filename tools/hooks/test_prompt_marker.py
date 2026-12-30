@@ -15,10 +15,10 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 SCRIPT = HERE / "prompt_marker.py"
 sys.path.insert(0, str(HERE))
-import prompt_marker  # noqa: E402
+import prompt_marker
 
 sys.path.insert(0, str(HERE.parents[1] / "tools" / "precheck"))
-import decision_row  # noqa: E402
+import decision_row
 
 SECRET = "please merge F1770 with my-secret-token"
 
@@ -104,7 +104,7 @@ class Marker(unittest.TestCase):
     def test_classify_reuses_batch_provenance(self) -> None:
         """The classification follows what batch_provenance says about each
         prompt: an envelope, a non-interactive entrypoint, or neither."""
-        import batch_provenance  # noqa: PLC0415
+        import batch_provenance
         cases = [("<command-name>/afk</command-name>", "cli", "injected:"),
                  ("hello", "cli", "operator"),
                  ("hello", "sdk-cli", "headless")]

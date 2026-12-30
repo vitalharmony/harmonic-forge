@@ -45,10 +45,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "onboard"))
-from ci_plan_constraints import (changed_files, constraints, git as _git,  # noqa: E402,F401
+from ci_plan_constraints import (changed_files, constraints, git as _git,
                                  repo_root, root_relative)
-from manifest_identity import ManifestError, project_for_path  # noqa: E402
-import manifest_overlay  # noqa: E402 -- harmonic-forge#1527 R1
+from manifest_identity import ManifestError, project_for_path
+import manifest_overlay  # harmonic-forge#1527 R1
 
 RECEIPT_DIR_ENV = "HARMONIC_FORGE_CI_PLAN_DIR"
 SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")

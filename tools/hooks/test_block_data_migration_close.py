@@ -12,7 +12,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import block_data_migration_close as hook  # noqa: E402
+import block_data_migration_close as hook
 
 HOOK = Path(__file__).resolve().parent / "block_data_migration_close.py"
 REPO = "vitalharmony/hrse"

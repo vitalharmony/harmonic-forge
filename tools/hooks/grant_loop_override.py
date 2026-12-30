@@ -39,8 +39,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from enforce_belt_arming import GRANT_TTL_SECONDS, LANES, _belt_off, write_grant  # noqa: E402
-from expand_lane_shorthand import _local_time, _provenance_refusal, directive_lines  # noqa: E402
+from enforce_belt_arming import GRANT_TTL_SECONDS, LANES, _belt_off, write_grant
+from expand_lane_shorthand import _local_time, _provenance_refusal, directive_lines
 
 _ALLOW_LOOP_RE = re.compile(r"^[ \t]*ALLOW LOOP\b(?P<reason>.*)$")
 
@@ -88,7 +88,7 @@ def main() -> int:
     try:
         payload = json.load(sys.stdin)
         message = handle(payload, os.environ.get("LANE")) if isinstance(payload, dict) else None
-    except Exception as exc:  # noqa: BLE001 - never cost the operator a message
+    except Exception as exc:  # never cost the operator a message
         message = f"grant_loop_override: no grant recorded ({type(exc).__name__}: {exc})"
     if message:
         print(json.dumps({

@@ -44,12 +44,12 @@ json.dump(out, sys.stdout)
 
 def commands() -> list[str]:
     sys.path.insert(0, str(HOOKS))
-    import block_data_migration_close  # noqa: PLC0415
-    import test_block_data_migration_close as tests  # noqa: PLC0415
+    import block_data_migration_close
+    import test_block_data_migration_close as tests
     # K1's grid first: its test fails, and so stops the recording run, until the
     # table holds main's output for every grid command.
     _write({**json.loads(OUT.read_text(encoding="utf-8")), **main_outputs(tests.grid())})
-    import test_gh_argv_adapters_differential as differential  # noqa: PLC0415
+    import test_gh_argv_adapters_differential as differential
     recorded = differential.recorded(
         "test_block_data_migration_close", [(block_data_migration_close, "find_close_targets")])
     found = [entry for entry in recorded if isinstance(entry, str)]

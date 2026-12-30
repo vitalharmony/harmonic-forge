@@ -18,7 +18,7 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import lane3_audit as audit  # noqa: E402
+import lane3_audit as audit
 
 
 def _git(*args: str, cwd: Path) -> None:

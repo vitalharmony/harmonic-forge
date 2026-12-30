@@ -21,9 +21,9 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "settings"))
 
-import enforce_belt_arming  # noqa: E402
-import instance  # noqa: E402
-import start_gate as sg  # noqa: E402
+import enforce_belt_arming
+import instance
+import start_gate as sg
 
 UTC = timezone.utc
 
@@ -664,7 +664,7 @@ class StartGateCase(unittest.TestCase):
     def test_missing_tzdata_holds(self) -> None:
         # S5: no tz database raises ZoneInfoNotFoundError (a KeyError) for the
         # default zone; it is held as an unreadable zone.
-        from zoneinfo import ZoneInfoNotFoundError  # noqa: PLC0415
+        from zoneinfo import ZoneInfoNotFoundError
         with mock.patch.object(instance, "timezone",
                                side_effect=ZoneInfoNotFoundError("No time zone found")):
             self.assertIsNone(sg._zone())

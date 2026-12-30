@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import consumer_check as cc  # noqa: E402
+import consumer_check as cc
 
 
 @dataclass

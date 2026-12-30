@@ -14,11 +14,11 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import manifest_identity as mi  # noqa: E402
-import manifest_overlay as mo  # noqa: E402
-import manifest_slots as ms  # noqa: E402
-from manifest_protocol import ManifestError  # noqa: E402
-from test_manifest_overlay import make_repo  # noqa: E402
+import manifest_identity as mi
+import manifest_overlay as mo
+import manifest_slots as ms
+from manifest_protocol import ManifestError
+from test_manifest_overlay import make_repo
 
 PROJECTS = """\
 [[project]]

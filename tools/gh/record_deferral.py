@@ -22,9 +22,9 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import deferral_store  # noqa: E402
+import deferral_store
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "onboard"))
-from manifest import ManifestError, require_onboarded_repo  # noqa: E402
+from manifest import ManifestError, require_onboarded_repo
 
 
 def main(argv: list[str] | None = None) -> int:

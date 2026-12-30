@@ -44,7 +44,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from store_path import MAX_INDEX_BYTES, resolve_store  # noqa: E402
+from store_path import resolve_store
 
 #: The default ceiling, in bytes, for the whole always-loaded surface.
 #: Proposed at 60 KB against a measured 77.4 KB: a budget set above what is
@@ -145,7 +145,7 @@ def _platform_rule_sources(repo: Path) -> dict[str, Path]:
     script = repo / "sync_rules.py"
     if not script.is_file():
         return {}
-    import ast  # noqa: PLC0415
+    import ast
     try:
         tree = ast.parse(script.read_text(encoding="utf-8"))
     except SyntaxError as exc:

@@ -127,7 +127,7 @@ def ancestry_chain(cwd: Path | None = None) -> list[dict]:
     """
     try:
         _marker_on_path()
-        from lane3_marker import ancestry, _stat  # noqa: PLC0415
+        from lane3_marker import ancestry, _stat
 
         out = []
         for pid in ancestry():
@@ -148,7 +148,7 @@ def session_owner(cwd: Path | None = None) -> int | None:
     """
     try:
         _marker_on_path()
-        from lane3_marker import ancestry, is_transparent, _stat  # noqa: PLC0415
+        from lane3_marker import ancestry, is_transparent, _stat
 
         hooks = _hook_names(cwd)
         for pid in ancestry():
@@ -237,7 +237,7 @@ def _archive(lines: list[str], path: Path) -> int:
         telemetry = str(Path(__file__).resolve().parent.parent / "telemetry")
         if telemetry not in sys.path:
             sys.path.insert(0, telemetry)
-        import archive  # noqa: PLC0415
+        import archive
     except Exception:
         return 0
     records = []
@@ -299,7 +299,7 @@ def _force_trim(total: int, bound: int, source: str, dropped: int) -> bool:
         telemetry = str(Path(__file__).resolve().parent.parent / "telemetry")
         if telemetry not in sys.path:
             sys.path.insert(0, telemetry)
-        import archive  # noqa: PLC0415
+        import archive
     except Exception:
         if total <= bound * 10:
             return False

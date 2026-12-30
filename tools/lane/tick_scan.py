@@ -33,13 +33,13 @@ from pathlib import Path
 
 _TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_TOOLS / "hooks"))
-import tasklist_owed as owed  # noqa: E402
+import tasklist_owed as owed
 
 for _sub in ("models", "telemetry"):
     if str(_TOOLS / _sub) not in sys.path:
         sys.path.insert(0, str(_TOOLS / _sub))
-import emit as telemetry_emit  # noqa: E402
-import resolve_model  # noqa: E402
+import emit as telemetry_emit
+import resolve_model
 
 OPEN = ("pending", "in_progress")
 #: The owners `tools/hooks/tasklist_hold.py` enforces as `metadata.owner`.
@@ -147,7 +147,7 @@ def raise_catalog_failures() -> list[str]:
     rather than hiding it. Never raises."""
     try:
         owed = catalog_lines(catalog_events())
-    except Exception as exc:  # noqa: BLE001 -- a tick never crashes
+    except Exception as exc:  # a tick never crashes
         return [f"tick-scan: model-catalog events unreadable: {exc}"]
     if not owed:
         return []

@@ -41,13 +41,13 @@ import tomllib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from check_rule_drift import excepters, extract_spans  # noqa: E402
+from check_rule_drift import excepters, extract_spans
 
 _HERE = Path(__file__).resolve().parent
 _DEFAULT_REGISTRY = _HERE / "registry.toml"
 
-import registry_sources  # noqa: E402
-from check_cross_registry import NO_SIBLING, find_siblings  # noqa: E402
+import registry_sources
+from check_cross_registry import NO_SIBLING, find_siblings
 
 #: Phrasings observed live across the corpus naming the close/merge-authority
 #: absolute. Not a semantic parser -- a documented, extendable allowlist of

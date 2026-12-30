@@ -9,7 +9,6 @@ seekable or that pending input is discarded; every other test stubs the terminal
 """
 from __future__ import annotations
 
-import json
 import os
 import pty
 import select
@@ -26,8 +25,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "gh"))
 
-import hrse_gate_ae as ae  # noqa: E402
-import hrse_gate_broker as b  # noqa: E402
+import hrse_gate_ae as ae
+import hrse_gate_broker as b
 
 REAL_CONFIRM = ae.confirm
 REAL_GITHUB = ae.github
@@ -301,7 +300,7 @@ class RealTerminal(unittest.TestCase):
                     os.write(1, self.FLUSHED)
                 ae.termios.tcflush = flush_then_report  # this forked copy only
                 code = 0 if REAL_CONFIRM(self.DESCRIPTION) else 1
-            except BaseException as exc:  # noqa: BLE001 -- reported through the pty
+            except BaseException as exc:  # reported through the pty
                 code = 2
                 os.write(1, f"RAISED {exc}\n".encode())
             finally:

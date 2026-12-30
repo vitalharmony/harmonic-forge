@@ -28,7 +28,7 @@ from pathlib import Path
 
 _HERE = Path(__file__).resolve()
 sys.path.insert(0, str(_HERE.parents[1] / "onboard"))
-import manifest  # noqa: E402
+import manifest
 
 FORGE_REPO = "vitalharmony/harmonic-forge"
 REPAIR = "mise run hooks-install"
@@ -280,7 +280,7 @@ def fence_refusals(needs: dict[str, list[tuple[str, str]]]) -> list[str]:
     hooks = str(_HERE.parents[1] / "hooks")
     if hooks not in sys.path:
         sys.path.insert(0, hooks)
-    import block_lane1_status_claims as fence  # noqa: E402
+    import block_lane1_status_claims as fence
     out = []
     for case, tokens in needs.items():
         for kind, path in tokens:

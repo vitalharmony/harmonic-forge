@@ -45,8 +45,8 @@ from typing import Any, Iterable, Optional
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import attrib  # noqa: E402
-import emit  # noqa: E402
+import attrib
+import emit
 
 STATE_ENV = "HARMONIC_FORGE_LLM_USAGE_STATE"
 CODEX_ROOT = Path.home() / ".codex" / "sessions"
@@ -513,7 +513,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         # Reforge pass 1: one harvester's failure never stops the others.
         try:
             result[name] = job()
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             result[name] = {"error": type(exc).__name__}
     print(json.dumps(result, sort_keys=True))
     return 0

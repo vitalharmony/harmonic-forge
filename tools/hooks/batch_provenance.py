@@ -151,7 +151,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import session_model  # noqa: E402
+import session_model
 
 #: Envelopes the harness itself wraps around text that did not come from the
 #: operator's keyboard. Each is a literal the *harness* writes, not something

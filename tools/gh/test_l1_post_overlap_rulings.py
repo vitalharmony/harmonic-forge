@@ -18,7 +18,7 @@ from unittest import mock
 _HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(_HERE))
 
-import l1_post  # noqa: E402
+import l1_post
 
 REPO = "o/r"
 ISSUE = 7

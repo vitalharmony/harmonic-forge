@@ -9,9 +9,9 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import ae_by_name as G  # noqa: E402
-import l1_post as L  # noqa: E402
-import post_lane_discussion as P  # noqa: E402
+import ae_by_name as G
+import l1_post as L
+import post_lane_discussion as P
 
 #: Every spec line passes 1 and 2 found, plus the plain good forms. Each maps
 #: to the flagged set, or None for "refused".
@@ -55,7 +55,7 @@ def _ae_time_verdict(body: str):
 # harmonic-forge#1920: a real lane-comment post now needs a precheck receipt
 # (`_preflight.require`, the tool-side backstop). These tests exercise what runs
 # after it, so it is stubbed here; test_post_lane_discussion_dry_run.py tests it.
-import _preflight  # noqa: E402
+import _preflight
 _BACKSTOP = mock.patch.object(_preflight, "require", return_value=None)
 
 

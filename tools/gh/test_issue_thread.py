@@ -11,10 +11,10 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import issue_thread  # noqa: E402
-import _etag_cache  # noqa: E402
-import gh_read  # noqa: E402
-import manifest_identity  # noqa: E402  (on sys.path via issue_thread)
+import issue_thread
+import _etag_cache
+import gh_read
+import manifest_identity  # (on sys.path via issue_thread)
 
 REPO = "o/r"
 URL = f"https://github.com/{REPO}/issues/7"

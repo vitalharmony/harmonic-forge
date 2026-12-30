@@ -10,9 +10,9 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-import _standing_grant as grant  # noqa: E402
-import check_lane3_ready as clr  # noqa: E402
-import l1_post  # noqa: E402
+import _standing_grant as grant
+import check_lane3_ready as clr
+import l1_post
 
 REPO, ISSUE = "vitalharmony/hrse", 42
 GATED = "a" * 40

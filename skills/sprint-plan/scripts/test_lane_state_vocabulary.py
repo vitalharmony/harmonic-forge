@@ -15,8 +15,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parents[2] / "tools" / "gh"))
 
-import lane_state  # noqa: E402
-import watch_lane_posts as wlp  # noqa: E402
+import lane_state
+import watch_lane_posts as wlp
 
 OWNERS = {"l1", "l2", "l3", "CI", "operator", None}
 LANES = {"l1", "l2", "l3", None}

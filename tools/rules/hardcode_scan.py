@@ -93,7 +93,7 @@ def manifest_rules(manifest: Path | None) -> list[tuple[str, str]]:
     """Org, account, project-name, forge-root and projects-root rules, from
     `projects.toml` (harmonic-forge#1524 AC5)."""
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "onboard"))
-    import manifest as onboard_manifest  # noqa: PLC0415
+    import manifest as onboard_manifest
     projects = onboard_manifest.load(manifest)
     orgs: set[str] = set()
     accounts: set[str] = set()

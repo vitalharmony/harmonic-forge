@@ -18,8 +18,8 @@ FORGE = HERE.parents[1]
 SCRIPT = HERE / "record_precheck_outcome.py"
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(FORGE / "tools" / "precheck"))
-import decision_row  # noqa: E402
-import record_precheck_outcome as rec  # noqa: E402
+import decision_row
+import record_precheck_outcome as rec
 
 SESSION = "sess-1448"
 TUID = "toolu_01ABC"

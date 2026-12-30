@@ -26,11 +26,11 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
-import builders  # noqa: E402
-import cleanup  # noqa: E402
-import drive  # noqa: E402
-import screen  # noqa: E402
-import table  # noqa: E402
+import builders
+import cleanup
+import drive
+import screen
+import table
 
 HOOKS = HERE.parents[1] / "hooks"
 SPEC = table.load_spec()

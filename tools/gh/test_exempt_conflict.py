@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import preclose_passes as pp  # noqa: E402
+import preclose_passes as pp
 
 
 def sh(cwd, *args):

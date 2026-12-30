@@ -106,11 +106,11 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from shell_parse import command_segments  # noqa: E402  (harmonic-forge#167)
+from shell_parse import command_segments  # (harmonic-forge#167)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gh"))
-import check_lane3_ready  # noqa: E402
-import gate_ci  # noqa: E402
+import check_lane3_ready
+import gate_ci
 
 
 def find_repo_flag(args: list[str]) -> str | None:
@@ -287,7 +287,7 @@ def round_approval(repo: str, issue: int | None, body: str) -> tuple[bool, str]:
         return False, "[GATE] REFUSED: a PASS must state the head SHA it gated -- cannot check round approval"
     try:
         comments = check_lane3_ready.fetch_comments(repo, issue)
-    except (SystemExit, Exception):  # noqa: BLE001 -- e.g. no `gh` on the hook's PATH
+    except (SystemExit, Exception):  # e.g. no `gh` on the hook's PATH
         return False, f"[GATE] REFUSED: cannot fetch {repo}#{issue}'s comments -- cannot check round approval"
     authority, message = check_lane3_ready.resolve_gate_authority(comments, sha)
     if authority is None:

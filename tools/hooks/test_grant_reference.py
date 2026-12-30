@@ -14,8 +14,8 @@ from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import expand_lane_shorthand as els  # noqa: E402
-import grant_reference as gr  # noqa: E402
+import expand_lane_shorthand as els
+import grant_reference as gr
 
 ROOT = HERE.parents[1]
 SHORTHAND = ROOT / "rules" / "lane-shorthand.md"
@@ -269,7 +269,7 @@ class DeliveredExactlyWhenGranted(unittest.TestCase):
         stubbed, would record a waiver. Checks the dry run against the real
         path, not against itself."""
         imc = els._imc_module()
-        labeled = lambda repo, number: ([els._IMC_LABEL], "")  # noqa: E731
+        labeled = lambda repo, number: ([els._IMC_LABEL], "")
         for prompt in (*self.PROMPTS, "BATCH F1775 IMC K12", "BATCH F1775 IMC K12, F892"):
             for sid, lane in self.CONTEXTS:
                 with self.subTest(prompt=prompt, sid=sid, lane=lane), \
@@ -380,7 +380,7 @@ class MissingReferenceFailsSoft(unittest.TestCase):
     def test_the_grant_is_still_written(self):
         """Survivor 3: both hooks' `main()` on one prompt, the reference file
         absent for both; the grant is written and the marker is returned."""
-        import batch_auth as ba  # noqa: PLC0415
+        import batch_auth as ba
         prompt = json.dumps({"prompt": "BATCH F1775", "session_id": SID})
         state = Path(tempfile.mkdtemp()) / "state.json"
         els_out, gr_out = io.StringIO(), io.StringIO()
@@ -480,7 +480,7 @@ class _StdinRaw:
         return raw
 
 
-def _Stdin(payload: dict) -> _StdinRaw:  # noqa: N802
+def _Stdin(payload: dict) -> _StdinRaw:
     return _StdinRaw(json.dumps(payload))
 
 

@@ -15,7 +15,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import worktree_gc as gc  # noqa: E402
+import worktree_gc as gc
 
 
 def git(cwd: Path, *args: str) -> None:
@@ -158,7 +158,7 @@ class RegisteredTests(Fixture):
         """Kill check 10 (AC2): an unexpected error in one candidate (a git
         failure inside `issue_for_worktree`, say) never ends the sweep."""
         first = self.worktree(name="widgets-12-impl", branch="fix/12-a")
-        second = self.worktree(name="widgets-13-impl", branch="fix/13-b")
+        self.worktree(name="widgets-13-impl", branch="fix/13-b")
         real = gc.resolve
 
         def resolve(path):

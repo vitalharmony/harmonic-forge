@@ -45,7 +45,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from shell_parse import command_segments  # noqa: E402
+from shell_parse import command_segments
 
 # Interpreters whose next non-flag argument is the script being run.
 INTERPRETERS = ("python", "python3", "bash", "sh")

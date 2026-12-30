@@ -14,8 +14,8 @@ from pathlib import Path
 from typing import Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import route_store  # noqa: E402
-from gates import Route  # noqa: E402
+import route_store
+from gates import Route
 
 
 def cmd_set(key: str, path: int, reason: str) -> int:

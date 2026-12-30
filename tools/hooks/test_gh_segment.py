@@ -15,7 +15,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import gh_segment as S  # noqa: E402
+import gh_segment as S
 
 
 class AllowedShapes(unittest.TestCase):

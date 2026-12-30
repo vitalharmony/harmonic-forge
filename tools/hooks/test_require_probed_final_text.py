@@ -15,7 +15,7 @@ from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import require_probed_operator_commands as hook  # noqa: E402
+import require_probed_operator_commands as hook
 
 DOUBLED = "Grant it with `BATCH F1 IMC F1` when ready."
 FENCE = "````"

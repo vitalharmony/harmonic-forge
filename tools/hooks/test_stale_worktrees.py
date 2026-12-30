@@ -18,8 +18,8 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import batch_consume  # noqa: E402
-import stale_worktrees as sw  # noqa: E402
+import batch_consume
+import stale_worktrees as sw
 
 REPO = "vitalharmony/hrse"
 

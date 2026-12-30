@@ -197,8 +197,8 @@ def load_manifest(root: Path, expect: str) -> dict:
 
 def candidates(receipts: Path, forge: Path) -> tuple[list[dict], list[str]]:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gh"))
-    import preclose_check  # noqa: PLC0415
-    import preclose_passes  # noqa: PLC0415
+    import preclose_check
+    import preclose_passes
 
     picked, skips = [], []
     for path in sorted(receipts.glob("vitalharmony_harmonic-forge_*.json")):
@@ -521,7 +521,7 @@ def _toolchain_reads() -> list[str]:
         if value:
             paths.add(value)
     try:
-        import pytest  # noqa: PLC0415
+        import pytest
         paths.add(str(Path(pytest.__file__).resolve().parents[1]))
     except ImportError:
         pass

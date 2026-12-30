@@ -18,7 +18,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from belt_mechanics import (  # noqa: E402
+from belt_mechanics import (
     CallCounter,
     IdentityMismatch,
     SeenSet,
@@ -318,7 +318,7 @@ class TestAgainstTheLiveAccounts(unittest.TestCase):
     def test_live_mismatch_is_refused(self):
         try:
             accounts = list_accounts()
-        except Exception as exc:  # noqa: BLE001 - environment-dependent
+        except Exception as exc:  # environment-dependent
             self.skipTest(f"gh-as unavailable: {exc}")
         broken = [a for a, who in accounts.items()
                   if who != a and who != "(not authenticated)"]

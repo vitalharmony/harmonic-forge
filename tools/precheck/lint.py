@@ -70,13 +70,13 @@ for _extra in (HERE, FORGE_ROOT / "tools" / "hooks", FORGE_ROOT / "tools" / "reg
     if str(_extra) not in sys.path:
         sys.path.insert(0, str(_extra))
 
-import block_lane1_status_claims as guard  # noqa: E402
-import decision_row  # noqa: E402
-import deny_advisory_subagent_gh_writes as gh_hook  # noqa: E402
-import effects  # noqa: E402
-import gate  # noqa: E402
-import gate_receipt as receipts  # noqa: E402
-import shell_parse  # noqa: E402
+import block_lane1_status_claims as guard
+import decision_row
+import deny_advisory_subagent_gh_writes as gh_hook
+import effects
+import gate
+import gate_receipt as receipts
+import shell_parse
 
 PREFIX = "precheck lint (harmonic-forge#1292) rule {n}: "
 RULES = {1: "rule1-write-target", 2: "rule2-unbounded-poll", 3: "rule3-publish-substitution",
@@ -814,7 +814,7 @@ def evaluate(command: str, cwd: str | None, env_names) -> Verdict:
     except ParseFailure as exc:
         steps, level = None, 0
         skipped += list(exc.args)
-    except Exception as exc:  # noqa: BLE001 - logged, never raised past rules 1 and 2
+    except Exception as exc:  # logged, never raised past rules 1 and 2
         steps, level = None, 0
         skipped += [3, 4, 5, 6, 7]
         # The class names the fault; a registry error's message describes
@@ -827,7 +827,7 @@ def evaluate(command: str, cwd: str | None, env_names) -> Verdict:
         except ParseFailure:
             hit = None
             skipped.append(3)
-        except Exception as exc:  # noqa: BLE001 - rule 3's classify, as above
+        except Exception as exc:  # rule 3's classify, as above
             hit = None
             skipped.append(3)
             error = type(exc).__name__

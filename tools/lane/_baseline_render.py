@@ -51,11 +51,11 @@ def config(lr, repo_dir: str) -> dict[str, str] | None:
     declares none, or the manifest is unreadable: today's behavior)."""
     sys.path.insert(0, str(lr._HERE.parent / "onboard"))
     try:
-        import manifest  # noqa: PLC0415 -- lazy, as lane1_rebase.regenerate_config
-        from manifest_protocol import normalize_repo  # noqa: PLC0415
+        import manifest  # lazy, as lane1_rebase.regenerate_config
+        from manifest_protocol import normalize_repo
         url = lr.git(repo_dir, "remote", "get-url", "origin").stdout.strip()
         project = manifest.by_repo().get(normalize_repo(url))
-    except Exception:  # noqa: BLE001 -- an unreadable manifest declares nothing
+    except Exception:  # an unreadable manifest declares nothing
         return None
     protocol = getattr(project, "protocol", None)
     decl = getattr(protocol, "rebase_visual_baselines", None) if protocol else None
@@ -212,7 +212,7 @@ def render(lr, repo_dir: str, issue: int, branch: str, prep: Path,
             raise
         state["pushed"] = pushed
         return _forward(lr, repo_dir, issue, branch, prep, cfg, rendered, passed, state)
-    except BaseException as exc:  # noqa: BLE001 -- every failure after push 1 is exit 6
+    except BaseException as exc:  # every failure after push 1 is exit 6
         if exc is refused:
             raise
         detail = (f"exit {exc.code}: {exc.message}" if isinstance(exc, lr.Exit)
@@ -220,7 +220,7 @@ def render(lr, repo_dir: str, issue: int, branch: str, prep: Path,
         for step in (("reset", "-q", "--hard"), ("clean", "-fdq")):
             try:  # a cleanup failure is reported, never raised past here
                 lr.git(prep, *step, check=False, timeout=CALL_TIMEOUT)
-            except BaseException as cleanup:  # noqa: BLE001
+            except BaseException as cleanup:
                 detail += f"\n(cleanup git {step[0]} failed: {type(cleanup).__name__}: {cleanup})"
         raise lr.Exit(6, f"pushed, visual baselines pending; {detail}\n"
                          + recovery(branch, state["pushed"] or pushed, rendered,

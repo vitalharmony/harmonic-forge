@@ -29,9 +29,7 @@ import json
 import os
 import re
 import shlex
-import subprocess
 import sys
-import time
 from pathlib import Path
 
 # harmonic-forge#504's check is PLATFORM work — every repo's Lane 3 posts
@@ -51,9 +49,9 @@ import check_lane3_ready
 
 # harmonic-forge#947: auto-AE reads the spec's tier with this parser, so the
 # poster checks with the same one and the two cannot drift.
-from _auto_ae import _FENCE as _SPEC_FENCE, _P_TOKEN, declared_tier, p_vetoed
-import _caller_path  # noqa: E402
-import _preflight  # noqa: E402  (harmonic-forge#1920)
+from _auto_ae import _P_TOKEN, declared_tier, p_vetoed
+import _caller_path
+import _preflight  # (harmonic-forge#1920)
 
 # harmonic-forge#1342 (final reforge, operator ruling "2 yes", 2026-11-13): a
 # Lane 3 spec carries exactly one fenced `lane3-spec` JSON block, parsed
@@ -75,7 +73,7 @@ def _testplan_root() -> Path | None:
     settings = str(_FORGE_ROOT / "tools" / "settings")
     if settings not in sys.path:
         sys.path.insert(0, settings)
-    import roots  # noqa: PLC0415
+    import roots
     return roots.under_projects("testplan", resolved=True)
 
 
@@ -182,7 +180,7 @@ def spec_structure_problems(body: str) -> list[str]:
     if unknown:
         problems.append(f"the ```lane3-spec block has unknown keys: {', '.join(unknown)}")
     cases = spec.get("cases")
-    import ae_by_name  # noqa: PLC0415
+    import ae_by_name
     ids: list[str] = []
     canonical_ids: set[str] = set()
     if not isinstance(cases, list) or not cases:
@@ -254,7 +252,7 @@ def require_spec_structure(body: str) -> None:
 def require_ae_by_name(body: str) -> None:
     """harmonic-forge#1179 AC1: the spec's `**AE by name:**` line parses, with
     the same grammar l1_post re-applies at AE time (`ae_by_name.py`)."""
-    import ae_by_name  # noqa: PLC0415
+    import ae_by_name
     try:
         ae_by_name.parse_spec(body)
     except ae_by_name.ByNameError as exc:
@@ -321,7 +319,7 @@ from l1_post import (
     comment_body, fail, regular_body, reject_reserved_marker, resolve_repo, run,
     apply_project_identity, validate_lead, _afk_toggle, issue_labels,
 )
-import pitch_receipt  # noqa: E402
+import pitch_receipt
 
 #: The kinds this script may stamp. `discussion` is the default and the
 #: pre-harmonic-forge#473 behaviour, so every existing caller — the

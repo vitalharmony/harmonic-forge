@@ -13,16 +13,16 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import doctor_forge_checks as forge  # noqa: E402
-import forge_onboard_install as foi  # noqa: E402
-import manifest  # noqa: E402
-import manifest_git  # noqa: E402
-import manifest_identity  # noqa: E402
-import manifest_overlay  # noqa: E402
-import manifest_slots  # noqa: E402
-from doctor_forge_checks import Context, Rows, instance, q  # noqa: E402
-from manifest_protocol import ManifestError  # noqa: E402
-from manifest_validate import parse_version  # noqa: E402
+import doctor_forge_checks as forge
+import forge_onboard_install as foi
+import manifest
+import manifest_git
+import manifest_identity
+import manifest_overlay
+import manifest_slots
+from doctor_forge_checks import Context, Rows, instance, q
+from manifest_protocol import ManifestError
+from manifest_validate import parse_version
 
 LANES = ("1", "2", "3")
 

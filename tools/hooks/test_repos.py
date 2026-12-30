@@ -27,18 +27,18 @@ HOOKS = Path(__file__).resolve().parent
 sys.path.insert(0, str(HOOKS))
 sys.path.insert(0, str(HOOKS.parent / "lane"))
 
-import batch_auth  # noqa: E402
-import expand_lane_shorthand as shorthand  # noqa: E402
-import operator_queue  # noqa: E402
-import park_grant  # noqa: E402
-import reconcile_tasklist  # noqa: E402
-import record_tasklist_post  # noqa: E402
-import repos  # noqa: E402
-import require_probed_operator_commands as probed  # noqa: E402
-import tasklist_hold as hold  # noqa: E402
-import tasklist_owed as owed  # noqa: E402
-import tick_scan  # noqa: E402
-import tier_model_trigger_check as tier  # noqa: E402
+import batch_auth
+import expand_lane_shorthand as shorthand
+import operator_queue
+import park_grant
+import reconcile_tasklist
+import record_tasklist_post
+import repos
+import require_probed_operator_commands as probed
+import tasklist_hold as hold
+import tasklist_owed as owed
+import tick_scan
+import tier_model_trigger_check as tier
 
 SESSION = "sess-2033"
 TASK_LIST_HOOKS = ("tasklist_hold.py", "tasklist_owed.py", "reconcile_tasklist.py")

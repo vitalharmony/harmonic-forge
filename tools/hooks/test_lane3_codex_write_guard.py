@@ -26,7 +26,7 @@ _XDG: Path | None = None
 _FIXTURE: tempfile.TemporaryDirectory | None = None
 
 
-def setUpModule() -> None:  # noqa: N802 -- unittest's hook name
+def setUpModule() -> None:  # unittest's hook name
     global TESTPLAN, _XDG, _FIXTURE
     _FIXTURE = tempfile.TemporaryDirectory()
     base = Path(_FIXTURE.name).resolve()
@@ -39,7 +39,7 @@ def setUpModule() -> None:  # noqa: N802 -- unittest's hook name
     TESTPLAN.mkdir(parents=True)
 
 
-def tearDownModule() -> None:  # noqa: N802 -- unittest's hook name
+def tearDownModule() -> None:  # unittest's hook name
     if _FIXTURE is not None:
         _FIXTURE.cleanup()
 
@@ -266,7 +266,7 @@ class LaneGateTests(unittest.TestCase):
         marker = 'if os.environ.get("LANE") != "3":'
         self.assertIn(marker, source)
         start = source.index(marker)
-        end = source.index("\n\n", start)
+        source.index("\n\n", start)
         mutated = source[:start] + "if False:" + source[start + len(marker):]
         # Written alongside the real guard (not an arbitrary tempdir) so its
         # `sys.path.insert(..., parent)` + `from block_lane1_status_claims

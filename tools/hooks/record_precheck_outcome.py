@@ -52,7 +52,7 @@ def gate_row(store: Path, session: str, tuid: str) -> dict | None:
     link) wins; a missing or invalid one falls back to `<s>-<t>.json`. Both
     are read through `decision_row.read_call`'s guards (lstat S_ISREG, size cap,
     O_NONBLOCK|O_NOFOLLOW), so a planted FIFO or symlink never blocks."""
-    import decision_row  # noqa: PLC0415
+    import decision_row
     path = decision_row.call_path(store, session, tuid)
     if path is None:
         return None
@@ -66,8 +66,8 @@ def gate_row(store: Path, session: str, tuid: str) -> dict | None:
 def record(payload: dict) -> None:
     here = Path(__file__).resolve().parent
     sys.path.insert(0, str(here.parent / "precheck"))
-    import decision_row  # noqa: PLC0415
-    import gate_receipt  # noqa: PLC0415
+    import decision_row
+    import gate_receipt
     if payload.get("tool_name") != "Bash":
         return
     event = payload.get("hook_event_name")
@@ -98,7 +98,7 @@ def record(payload: dict) -> None:
 def main() -> None:
     try:
         record(json.load(sys.stdin))
-    except Exception:  # noqa: BLE001 -- AC6: a recorder fault never affects the session
+    except Exception:  # AC6: a recorder fault never affects the session
         pass
 
 

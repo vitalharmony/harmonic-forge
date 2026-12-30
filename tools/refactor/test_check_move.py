@@ -20,7 +20,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import check_move  # noqa: E402
+import check_move
 
 
 def _git(repo: Path, *args: str) -> None:

@@ -67,10 +67,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "routing"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gh"))
 
-import block_missing_preclose_inspection as pre  # noqa: E402
-import gates  # noqa: E402
-import hook_watchdog  # noqa: E402
-import route_store  # noqa: E402
+import block_missing_preclose_inspection as pre
+import gates
+import hook_watchdog
+import route_store
 
 DECIDER = "pre-merge-recheck"
 CHECKPOINT = "pre-merge"
@@ -211,7 +211,7 @@ def _newest_pass_at(comments: list[dict], head: str) -> bool:
 
 
 def _carry_forward():
-    import _carry_forward  # noqa: PLC0415 -- the gate-report grammar's one reader
+    import _carry_forward  # the gate-report grammar's one reader
     return _carry_forward
 
 
@@ -249,12 +249,12 @@ def clearers(deadline: Deadline, repo: str, issue: str, pr_repo: str, pr: str, h
 
 def _record_seconds() -> int:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gh"))
-    import preclose_record  # noqa: PLC0415
+    import preclose_record
     return preclose_record.READ_SECONDS
 
 
 def _force_grant():
-    import force_grant  # noqa: PLC0415 -- only a refused merge needs the grant store
+    import force_grant  # only a refused merge needs the grant store
     return force_grant
 
 
@@ -428,9 +428,10 @@ def _main(watchdog: "hook_watchdog.Watchdog") -> None:
             if warning:
                 warnings.append(warning)
     except Refused as exc:
-        watchdog.emit(lambda: pre._deny(str(exc)))
+        refusal = str(exc)
+        watchdog.emit(lambda: pre._deny(refusal))
         return
-    except Exception as exc:  # noqa: BLE001 -- a refusal hook fails closed
+    except Exception as exc:  # a refusal hook fails closed
         message = (f"Blocked: the route recheck failed ({type(exc).__name__}: {exc}), so the "
                    f"merge's route cannot be shown not to have tightened (harmonic-forge#1243).")
         watchdog.emit(lambda: pre._deny(message))

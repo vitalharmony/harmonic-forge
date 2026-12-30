@@ -20,8 +20,8 @@ from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import baseline_capture as bc  # noqa: E402
-import test_lane_launchers as tll  # noqa: E402
+import baseline_capture as bc
+import test_lane_launchers as tll
 
 WORKTREE = HERE.parent.parent
 

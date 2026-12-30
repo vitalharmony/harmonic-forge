@@ -28,15 +28,15 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "gh"), str(HERE.parent / "onboard")]
 
-import batch_auth  # noqa: E402
-import expand_lane_shorthand as els  # noqa: E402
-import force_grant  # noqa: E402
-import l1_post  # noqa: E402
-import manifest_overlay  # noqa: E402
-import report_red_main  # noqa: E402
-import tasklist_owed  # noqa: E402
-import ui_grant  # noqa: E402
-from test_manifest_overlay import (  # noqa: E402
+import batch_auth
+import expand_lane_shorthand as els
+import force_grant
+import l1_post
+import manifest_overlay
+import report_red_main
+import tasklist_owed
+import ui_grant
+from test_manifest_overlay import (
     FILLER, PROTOCOL, make_repo, overlay_only_fixture, overlay_text, probe_from, write_overlay)
 
 ADOPTER = ('[[project]]\nname = "app"\nprefix = "Z"\nrepo = "acme/app"\naccount = "acme"\n'

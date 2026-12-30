@@ -51,7 +51,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import capture_failure  # noqa: E402
+import capture_failure
 
 SCHEMA = HERE / "failure_store.sql"
 DEFAULT_DB = capture_failure.MEMORY_STORE / "failure-store.sqlite"
@@ -350,7 +350,7 @@ def main(argv: list[str] | None = None) -> int:
     except Refused as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 2
-    except Exception as exc:  # noqa: BLE001 - every non-refusal error is exit 3, never 1
+    except Exception as exc:  # every non-refusal error is exit 3, never 1
         print(f"failure-store: error: {type(exc).__name__}: {exc}", file=sys.stderr)
         # The failed write stays in stdout's buffer, and the interpreter flushes
         # it again at shutdown, which turns this exit 3 into 120. Point stdout's

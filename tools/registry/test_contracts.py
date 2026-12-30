@@ -12,7 +12,7 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import contracts as C  # noqa: E402
+import contracts as C
 
 
 def _entries() -> list[dict]:
@@ -231,7 +231,7 @@ class CrossRepo(unittest.TestCase):
                 '[[contract]]\nid = "hrse.date-contract"\nscope = "s"\nowner = "a.py: f"\nmodules = ["a.py"]\n'
                 'authority = "a.py"\nexample_caller = "a.py:1"\nguard = ["a.py"]\nexceptions = "none"\n'
                 'scan_roots = ["."]\nblind_spots = "none"\nstatus = "canonical"\n', encoding="utf-8")
-            resolve = lambda cid: C.resolve(cid, _entries(), checkout=lambda name: Path(tmp))  # noqa: E731
+            resolve = lambda cid: C.resolve(cid, _entries(), checkout=lambda name: Path(tmp))
             self.assertEqual(resolve("hrse.date-contract"), C.RESOLVED)
             self.assertEqual(resolve("hrse.other"), C.UNRESOLVED)
 

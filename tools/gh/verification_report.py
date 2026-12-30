@@ -44,7 +44,7 @@ from pathlib import Path
 from typing import Any, Iterable, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "telemetry"))
-import emit  # noqa: E402
+import emit
 
 #: Every event type a gate comment extracts as, BLOCKED included: a BLOCKED
 #: gate that vanished from the report would read as one fewer gate. "unknown"

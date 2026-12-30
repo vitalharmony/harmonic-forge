@@ -14,9 +14,9 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import operator_queue as oq  # noqa: E402
-import yield_to_operator as hook  # noqa: E402
-from test_operator_queue import LOOP, NOW, SESSION, QueueCase, record  # noqa: E402
+import operator_queue as oq
+import yield_to_operator as hook
+from test_operator_queue import LOOP, NOW, SESSION, QueueCase, record
 
 
 class Yield(QueueCase):

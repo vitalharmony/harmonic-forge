@@ -18,10 +18,10 @@ _HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(_HERE))
 sys.path.insert(0, str(_HERE.parent / "lane"))
 
-import _carry_forward as cf  # noqa: E402
-import gate_ci  # noqa: E402
-import lane1_rebase  # noqa: E402
-import watch_lane_posts as watch  # noqa: E402
+import _carry_forward as cf
+import gate_ci
+import lane1_rebase
+import watch_lane_posts as watch
 
 L1_POST = _HERE / "l1_post.py"
 REPO = "o/r"
@@ -552,7 +552,7 @@ class LaneOneOnlyAndArgsTests(unittest.TestCase):
 
     def test_carry_forward_is_a_kind_with_its_lead_fields(self):
         sys.path.insert(0, str(_HERE))
-        import l1_post  # noqa: PLC0415
+        import l1_post
         self.assertEqual(l1_post.LEAD_FIELDS["carry-forward"], ("Target", "Carried", "Next"))
 
     def test_ack_overlap_with_carry_forward_is_accepted(self):
@@ -589,7 +589,7 @@ class LaneOneOnlyAndArgsTests(unittest.TestCase):
         # The guard's answer for the real store, in a child that imports no `unittest`.
         for name in ("PRECHECK_GATE_DIR", "PREFLIGHT_RECEIPT_DIR"):
             env.pop(name, None)
-        import pwd  # noqa: PLC0415
+        import pwd
         env["HOME"] = pwd.getpwuid(os.getuid()).pw_dir
         probe = ("import sys; sys.path.insert(0, sys.argv[1]); import gate_receipt as g; "
                  "print('unittest' in sys.modules, g.store_dir().resolve() == g.REAL_STORE_DIR.resolve(), "
@@ -610,7 +610,7 @@ class CarryForwardOverlapTests(unittest.TestCase):
             f"**Carried:** PASS {PASS_ID}\n**Next:** merge\n")
 
     def setUp(self):
-        import l1_post  # noqa: PLC0415
+        import l1_post
         self.l1 = l1_post
         # harmonic-forge#1457: a successful post records an overlap ruling;
         # keep it out of ~/.claude/state.
@@ -621,7 +621,7 @@ class CarryForwardOverlapTests(unittest.TestCase):
         self.addCleanup(env.stop)
 
     def args(self, **overrides):
-        import argparse  # noqa: PLC0415
+        import argparse
         values = {"kind": "carry-forward", "from_sha": self.FROM, "pass_comment": PASS_ID,
                   "ack_no_pr_required": None, "ack_overlap": None, "prod_run": None,
                   "mutates_live": False, "spec_comment": None, "cross_repo": False}
@@ -685,7 +685,7 @@ class PostingGuardWiringTests(unittest.TestCase):
     and refuses before `post_kind` when it returns a refusal."""
 
     def test_a_validate_refusal_stops_the_post(self):
-        import l1_post  # noqa: PLC0415
+        import l1_post
         argv = ["l1_post.py", "--kind", "carry-forward", "--issue", "7", "--sha", "b" * 40,
                 "--branch", "feat/7-thing", "--file", "/x", "--from-sha", "a" * 40,
                 "--pass-comment", str(PASS_ID)]
@@ -785,8 +785,8 @@ class SecondRebaseTests(unittest.TestCase):
 # not apply, so the outcome cannot depend on the caller's
 # CLAUDE_CODE_SESSION_ID (set in any Claude session and in kill_check runs).
 # Child processes inherit the stripped environment.
-import os as _os  # noqa: E402
-from unittest import mock as _session_mock  # noqa: E402
+import os as _os
+from unittest import mock as _session_mock
 
 _NO_SESSION_PATCH = _session_mock.patch.dict(_os.environ)
 # harmonic-forge#1291 (operator ruling 2026-11-19): a blank session is the
@@ -795,13 +795,13 @@ _NO_SESSION_PATCH = _session_mock.patch.dict(_os.environ)
 _PREFLIGHT_PATCH = _session_mock.patch("_preflight.require", return_value=None)
 
 
-def setUpModule():  # noqa: N802
+def setUpModule():
     _NO_SESSION_PATCH.start()
     _os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
     _PREFLIGHT_PATCH.start()
 
 
-def tearDownModule():  # noqa: N802
+def tearDownModule():
     _PREFLIGHT_PATCH.stop()
     _NO_SESSION_PATCH.stop()
 

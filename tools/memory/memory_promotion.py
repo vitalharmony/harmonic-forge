@@ -14,7 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from memory_lint import _corpus, _parse_frontmatter, field, memory_files  # noqa: E402
+from memory_lint import _corpus, _parse_frontmatter, field, memory_files
 
 # ---------------------------------------------------------------------------
 # Check 8 — lesson aging and promotion (harmonic-forge#500)

@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import block_unbounded_poll as H  # noqa: E402
+import block_unbounded_poll as H
 
 
 def decision(command: str, tool: str = "Bash") -> str | None:
