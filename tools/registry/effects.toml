@@ -203,7 +203,7 @@ mise_tasks = [{task = "gh-new-issue", prefix = []}]
   match = ["--dry-run"]
   class = "local-write"
   note = "any filing: every pre-create check, one line per defect, files nothing (harmonic-forge#1879); with --handoff-file a clean run writes its preflight receipt (rule step 3) and its origin/main fetch is a cache (step 2) (harmonic-forge#1751)"
-  cite = ["tools/gh/gh_issue.py:2394"]
+  cite = ["tools/gh/gh_issue.py:2402"]
   [[tool.mode]]
   name = "handoff-file"
   match = ["--handoff-file"]
@@ -212,15 +212,15 @@ mise_tasks = [{task = "gh-new-issue", prefix = []}]
   precheck = "--dry-run"
   examples = {match = [["--repo", "o/r", "--title", "t", "--handoff-file", "h.md", "--plan-first", "false"]], precheck = [["--repo", "o/r", "--title", "t", "--handoff-file", "h.md", "--plan-first", "false", "--dry-run"]], not_match = [["--repo", "o/r", "--title", "t"], ["--help"]]}
   binds = ["body_content", "args"]
-  binds_cite = "tools/gh/gh_issue.py:2101"
+  binds_cite = "tools/gh/gh_issue.py:2091"
   precheck_form = {strip = [], add = ["--dry-run"]}
   bind_args = {body_content = ["--body-file", "--handoff-file"]}
   receipt_writer = true
   backstop = "tools/gh/gh_issue.py"
   prefix = true
-  cite = ["tools/gh/gh_issue.py:2101", "tools/gh/gh_issue.py:2399"]
+  cite = ["tools/gh/gh_issue.py:2091", "tools/gh/gh_issue.py:2407"]
   validates = [
-    {class = "receipt", cite = "tools/gh/gh_issue.py:2101"},
+    {class = "receipt", cite = "tools/gh/gh_issue.py:2091"},
   ]
   provenance = {body = ["--handoff-file", "--body-file", "--body", "--title"]}
   [[tool.mode]]

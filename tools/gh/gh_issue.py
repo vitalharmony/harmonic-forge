@@ -1942,6 +1942,7 @@ class _Filing:
     stdin_refused: bool = False
     deferral_given: tuple[bool, ...] = ()
     parked: bool = False
+    handoff_body: str | None = None
 
     def refuse(self, message: str) -> None:
         """Exit at the first problem in a real run; collect it and go on in a dry run."""
@@ -2074,6 +2075,24 @@ def _check_flags(filing: _Filing) -> None:
                          "filed with --handoff-exception (harmonic-forge#1749).")
 
 
+def _read_handoff(filing: _Filing) -> None:
+    """Sets `handoff_body`, and refuses a real run with no clean dry run behind it."""
+    args = filing.args
+    # harmonic-forge#1751: the handoff is read and its placeholder checked before
+    # anything else, and the real run needs this exact call's clean --dry-run.
+    if filing.handoff_mode:
+        filing.handoff_body = _read_handoff_file(filing.refuse, args)
+    if filing.handoff_mode and not args.dry_run:
+        # F1751 sticky-wicket PATCH: under mise the repair is the mise command,
+        # since gate_argv() dropped the wrapper's --repo (post_comment.py's shape).
+        rest = [a for a in gate_argv() if a != "--dry-run"] + ["--dry-run"]
+        repair = (f"mise run {MISE_TASK} -- {shlex.join(rest)}"
+                  if os.environ.get("MISE_TASK_NAME") == MISE_TASK else None)
+        refusal = _preflight.require(TOOL_PATH, gate_argv(), repair, extra=args.repo)
+        if refusal:
+            filing.parser.error(f"{refusal}\nNothing was filed (harmonic-forge#1751).")
+
+
 @_report_unfinished_dry_run
 def main(defects: _Defects) -> int:
     filing = _read_args(build_parser(), defects)
@@ -2089,19 +2108,8 @@ def main(defects: _Defects) -> int:
     _check_flags(filing)
     deferral_given = filing.deferral_given
     parked = filing.parked
-    # harmonic-forge#1751: the handoff is read and its placeholder checked before
-    # anything else, and the real run needs this exact call's clean --dry-run.
-    handoff_body = _read_handoff_file(refuse, args) if handoff_mode else None
-    if handoff_mode and not args.dry_run:
-        # F1751 sticky-wicket PATCH: under mise the repair is the mise command,
-        # since gate_argv() dropped the wrapper's --repo (post_comment.py's shape).
-        rest = [a for a in gate_argv() if a != "--dry-run"] + ["--dry-run"]
-        repair = (f"mise run {MISE_TASK} -- {shlex.join(rest)}"
-                  if os.environ.get("MISE_TASK_NAME") == MISE_TASK else None)
-        refusal = _preflight.require(TOOL_PATH, gate_argv(), repair, extra=args.repo)
-        if refusal:
-            parser.error(f"{refusal}\nNothing was filed (harmonic-forge#1751).")
-
+    _read_handoff(filing)
+    handoff_body = filing.handoff_body
     # harmonic-forge#266: --body-file is the safe path for prose. --body still
     # works for short bodies, but anything with backticks, apostrophes or
     # percent signs should come from a file rather than survive a trip through
