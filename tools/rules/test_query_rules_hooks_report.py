@@ -131,6 +131,39 @@ class HooksReportShapes(unittest.TestCase):
         self.assertIn("hook: tools/gh/gate_ci.py\n", out.getvalue())
         self.assertIn("hook: tools/hooks/y.py  events=['Stop']", out.getvalue())
 
+    def test_a_command_wires_only_the_script_it_runs(self) -> None:
+        """harmonic-forge#1603."""
+        cases = {
+            "echo 'see tools/hooks/x.py'": set(),
+            "echo x.py": set(),
+            "python3 path/x.py --flag y.py": {"x.py"},
+            'f="$HOME/a/x.py"; [ -f "$f" ] && python3 "$f" || true': {"x.py"},
+            'f="$HOME/a/x.py"; python3 "${f}"': {"x.py"},
+            'python3 "$unset"': set(),
+            "python3 -u x.py": {"x.py"},
+            "LANE=1 python3 x.py": {"x.py"},
+            "timeout 5 python3 x.py": {"x.py"},
+            "./x.py": {"x.py"},
+            "bash -c 'python3 x.py'": {"x.py"},
+            "python3 a.py; python3 b.py": {"a.py", "b.py"},
+            "python3 -m foo": set(),
+            "cat x.py | python3 -": set(),
+            "f=x.py": set(),
+            "": set(),
+            "echo 'unclosed x.py": {"x.py"},  # unreadable: every name counts
+        }
+        for command, scripts in cases.items():
+            with self.subTest(command):
+                self.assertEqual(query._scripts_run(command), scripts)
+
+    def test_a_script_a_settings_command_only_echoes_is_unbacked(self) -> None:
+        """harmonic-forge#1603 AC1."""
+        command = {"hooks": [{"command": "echo 'run tools/hooks/z.py first'"}]}
+        (self.root / "settings.json").write_text(json.dumps({"hooks": {"UserPromptSubmit": [command]}}), encoding="utf-8")
+        status, text = self._report([_rule("R-0001", ["z.py"])])
+        self.assertIn("  z.py  claimed by ['R-0001']", text)
+        self.assertEqual(status, 1)
+
 
 if __name__ == "__main__":
     unittest.main()
