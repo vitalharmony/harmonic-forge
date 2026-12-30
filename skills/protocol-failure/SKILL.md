@@ -27,6 +27,8 @@ session id, so the transcript's newest turn is the parent's, not its own.
 `turn` is the turn the capture ran in, not necessarily the slip's: a slip
 caught in a later turn passes `--turn <the slip's promptId>`, or its command is
 found by searching the transcript back from the capture turn.
+`--repo` defaults to the current checkout's own repo: pass it only when the
+failure belongs to another one.
 
 Run it **when you notice**, not at the end. The two required fields are
 answerable in the moment and much harder an hour later, which is the whole

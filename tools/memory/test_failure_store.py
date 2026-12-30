@@ -223,6 +223,15 @@ class Build(Store):
         self.assertNotIn("command", columns)
         self.assertNotIn("command", fs.COLUMNS)
 
+    def test_a_log_mixing_old_and_new_records_builds(self):
+        """harmonic-forge#1783: old records have no `cwd` or `repo_source`."""
+        new = {**rec("2026-11-02T00:00:00Z", "l1_post", "cwd", "new"), "repo": "OWNER/REPO",
+               "repo_source": "flag", "repo_derived": "OTHER/REPO", "cwd": "/w"}
+        self.write(self.memory, [rec("2026-11-01T00:00:00Z", "l1_post", "cwd", "old"), new])
+        self.assertEqual(self.build()["failures"], {"memory": 2, "testplan": 0})
+        self.assertEqual(self.query("SELECT repo FROM failures ORDER BY line"), [(None,), ("OWNER/REPO",)])
+        self.assertEqual(self.latest("l1_post", "cwd")["probe"], "new")
+
     def test_db_over_a_source_refuses(self):
         """Survivor 5: `--db` naming a log or an overlay replaced it with the
         SQLite file."""

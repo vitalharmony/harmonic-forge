@@ -131,6 +131,15 @@ class PurePythonTests(Fixture):
         self.assertEqual(rows[1][6:9], ("unresolved", "vitalharmony", "hrse"))
         self.assertEqual(rows[0][9], "narrative")
 
+    def test_a_filter_drops_a_named_repo_and_keeps_a_derived_one(self) -> None:
+        """harmonic-forge#1783: a derived repo is a guess, so no filter drops it."""
+        named = dict(_miss("R-9001", repo="vitalharmony/hrse"), repo_source="flag")
+        derived = dict(_miss("R-9002", repo="vitalharmony/hrse"), repo_source="derived")
+        for want in ({"org": "OTHER", "repo": None}, {"org": None, "repo": "harmonic-forge"}):
+            with self.subTest(want=want):
+                rows = dr.miss_rows([named, derived], None, **want)
+                self.assertEqual([(r[3], r[8]) for r in rows], [("R-9002", "hrse")])
+
     def test_event_is_session_event_else_log_line_else_row(self) -> None:
         records = [dict(_miss("R-9001"), session="s", turn="t", event="e1"),
                    dict(_miss("R-9001"), session="s", turn="t"), dict(_miss("R-9001"), event="e1"),

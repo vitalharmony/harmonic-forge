@@ -277,6 +277,79 @@ class TestRecordShape(_Written):
         self.assertEqual(record["work_discarded"], "one commit")
 
 
+    def test_a_failed_repo_lookup_never_loses_the_capture(self):
+        with mock.patch.dict(sys.modules, {"model_tier_gate": None}):
+            self.assertEqual(self.run_capture(), 0)
+        record = self.lines()[0]
+        self.assertIsNone(record["repo"])
+        self.assertEqual(record["repo_source"], "unresolved")
+        self.assertEqual(record["cwd"], os.getcwd())
+
+
+class TestWhereItWasCaptured(unittest.TestCase):
+    """harmonic-forge#1783. Each capture runs in its own process, from a
+    temporary checkout or folder, never against the live checkout's values."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name).resolve()
+        self.checkout = self.home / "project"
+        self.sub = self.checkout / "tools"
+        self.sub.mkdir(parents=True)
+        self.env = {"PATH": os.environ["PATH"], "HOME": str(self.home)}
+        subprocess.run(["git", "init", "-q", str(self.checkout)], env=self.env, check=True)
+        (self.checkout / "mise.toml").write_text('[env]\nGH_REPO = "OWNER/REPO"\n', encoding="utf-8")
+
+    def capture(self, cwd: Path, *extra: str, lane: str = "1", via: tuple = ()) -> dict:
+        done = subprocess.run([*via, sys.executable, m.__file__, *MINIMAL, *extra], cwd=cwd, text=True,
+                              env={**self.env, "LANE": lane}, capture_output=True, check=False)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        folder = self.home / ".claude" / "state" / "failures" / ("lane3" if lane == "3" else "")
+        return json.loads((folder / m.LOG_NAME).read_text(encoding="utf-8").splitlines()[-1])
+
+    def test_the_repo_comes_from_the_checkout(self):
+        for cwd in (self.checkout, self.sub):
+            with self.subTest(cwd=cwd.name):
+                record = self.capture(cwd)
+                self.assertEqual((record["repo"], record["repo_source"], record["cwd"]),
+                                 ("OWNER/REPO", "derived", str(cwd)))
+                self.assertNotIn("repo_derived", record)
+
+    def test_no_checkout_or_no_declared_repo_is_unresolved(self):
+        plain = self.home / "plain"
+        plain.mkdir()
+        self.assertEqual(self.capture(plain)["repo_source"], "unresolved")
+        (self.checkout / "mise.toml").write_text("[env]\n", encoding="utf-8")
+        record = self.capture(self.checkout)
+        self.assertEqual((record["repo"], record["repo_source"], record["cwd"]),
+                         (None, "unresolved", str(self.checkout)))
+
+    def test_a_lookup_that_raises_never_loses_the_capture(self):
+        (self.checkout / "mise.toml").write_bytes(b'[env]\nGH_REPO = "OWNER/REPO"\n# \xff\n')
+        record = self.capture(self.checkout)
+        self.assertEqual((record["repo"], record["repo_source"], record["cwd"]),
+                         (None, "unresolved", str(self.checkout)))
+
+    def test_an_explicit_repo_wins_and_a_mismatch_is_kept(self):
+        record = self.capture(self.checkout, "--repo", "OTHER/REPO")
+        self.assertEqual((record["repo"], record["repo_source"], record["repo_derived"]),
+                         ("OTHER/REPO", "flag", "OWNER/REPO"))
+        self.assertNotIn("repo_derived", self.capture(self.checkout, "--repo", "OWNER/REPO"))
+        self.assertEqual(self.capture(self.checkout, "--repo", "")["repo_source"], "derived")
+
+    def test_a_removed_folder_still_captures(self):
+        gone = self.home / "gone"
+        gone.mkdir()
+        record = self.capture(gone, via=("sh", "-c", 'rmdir "$PWD" && exec "$@"', "sh"))
+        self.assertEqual((record["repo"], record["repo_source"], record["cwd"]), (None, "unresolved", None))
+
+    def test_the_log_still_follows_the_lane_not_the_checkout(self):
+        self.assertEqual(self.capture(self.checkout, lane="3")["repo"], "OWNER/REPO")
+        self.assertEqual(m.default_log_path("1"), m.default_log_path(None))
+        self.assertNotEqual(m.default_log_path("3"), m.default_log_path("1"))
+
+
 class TestSkillText(unittest.TestCase):
     """AC6 — the skill states the enforcement finding in its own text, so the
     person invoking it is prompted toward the right remedy at the moment they

@@ -263,7 +263,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Free-text account. The narrative, not the fields.")
     parser.add_argument("--lane", default=os.environ.get("LANE"),
                         help="Defaults to $LANE.")
-    parser.add_argument("--repo", default=None, help="e.g. OWNER/REPO")
+    parser.add_argument("--repo", default=None,
+                        help="OWNER/REPO the failure belongs to. Defaults to the "
+                             "current checkout's own repo (GH_REPO in its mise.toml).")
     parser.add_argument("--issue", default=None, help="Issue number, bare.")
     parser.add_argument("--session", default=os.environ.get("CLAUDE_CODE_SESSION_ID"),
                         help="Session id. Defaults to $CLAUDE_CODE_SESSION_ID; "
@@ -437,6 +439,32 @@ def refusal_for(args: argparse.Namespace, path: Path) -> str | None:
     return None
 
 
+def _checkout_repo(cwd: str) -> str | None:
+    """The repo the checkout at `cwd` declares, or None. Any failure is None:
+    a capture is never lost to this lookup (harmonic-forge#1783)."""
+    try:
+        sys.path.insert(0, str(_HERE.parent / "hooks"))
+        from model_tier_gate import resolve_repo  # noqa: PLC0415
+        return resolve_repo(cwd) or None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _where(flag: str | None) -> dict:
+    """`repo`, how it was found, and the folder the capture ran in. A flag wins;
+    a checkout that disagrees with it is kept as `repo_derived`."""
+    try:
+        cwd = os.getcwd()
+    except OSError:  # the folder was removed under the session
+        cwd = None
+    derived = _checkout_repo(cwd) if cwd else None
+    found = {"repo": flag or derived, "cwd": cwd,
+             "repo_source": "flag" if flag else "derived" if derived else "unresolved"}
+    if flag and derived and derived != flag:
+        found["repo_derived"] = derived
+    return found
+
+
 def build_record(args: argparse.Namespace) -> dict:
     record = {
         "ts": datetime.now(timezone.utc).strftime(_ISO),
@@ -446,7 +474,7 @@ def build_record(args: argparse.Namespace) -> dict:
         "expected": args.expected,
         "happened": args.happened,
         "lane": args.lane,
-        "repo": args.repo,
+        **_where(args.repo),
         "issue": args.issue,
         "session": args.session,
         "turns_lost": args.turns_lost,

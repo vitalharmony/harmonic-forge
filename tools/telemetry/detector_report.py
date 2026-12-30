@@ -178,11 +178,13 @@ def event_of(record: dict, position: int) -> str:
 
 def miss_rows(records: list[dict], account: str | None, org: str | None, repo: str | None) -> list[tuple]:
     """Partition filters keep a matching row and an `unresolved` one: an
-    unresolved row is never dropped by a guess about where it belongs."""
+    unresolved row is never dropped by a guess about where it belongs. A repo
+    the capture derived from its folder is such a guess (harmonic-forge#1783)."""
     rows = []
     for position, record in enumerate(records):
         acct, rec_org, rec_repo = partition(record)
-        if any(want and have not in (want, UNRESOLVED)
+        if record.get("repo_source") != "derived" and any(
+               want and have not in (want, UNRESOLVED)
                for want, have in ((account, acct), (org, rec_org), (repo, rec_repo))):
             continue
         rows.append((record.get("ts"), record.get("caught_by"), record.get("rule_existed"),
@@ -276,8 +278,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--date", type=lambda value: date.fromisoformat(value).isoformat(),
                         default=date.today().isoformat(), help="YYYY-MM-DD")
     parser.add_argument("--account", help="keep rows of this account (and unresolved ones)")
-    parser.add_argument("--org", help="keep rows of this org (and unresolved ones)")
-    parser.add_argument("--repo", help="keep rows of this repo name (and unresolved ones)")
+    parser.add_argument("--org", help="keep rows of this org (and unresolved or derived ones)")
+    parser.add_argument("--repo", help="keep rows of this repo name (and unresolved or derived ones)")
     args = parser.parse_args(argv)
 
     try:
