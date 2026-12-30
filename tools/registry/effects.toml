@@ -1050,7 +1050,7 @@ mise_tasks = [{task = "lane1-rebase", prefix = []}]
   match = ["--check"]
   class = "local-write"
   note = "preflight receipt (rule step 3); ls-remote, no fetch"
-  cite = ["tools/lane/lane1_rebase.py:891", "tools/lane/lane1_rebase.py:836-837"]
+  cite = ["tools/lane/lane1_rebase.py:893", "tools/lane/lane1_rebase.py:838-839"]
   [[tool.mode]]
   name = "run"
   match = []
@@ -1058,7 +1058,7 @@ mise_tasks = [{task = "lane1-rebase", prefix = []}]
   precheck = "--check"
   examples = {match = [["repo", "1", "branch"], ["repo", "1", "branch", "--check"]], precheck = [["--check", "repo", "1", "branch"]], not_match = [["--help"]]}
   binds = ["origin_branch_sha", "origin_main_sha", "args"]
-  binds_cite = "tools/lane/lane1_rebase.py:895-896"
+  binds_cite = "tools/lane/lane1_rebase.py:897-898"
   precheck_form = {strip = [], add = ["--check"], add_at = 0}
   bind_args = {origin_branch_sha = "#2", origin_main_sha = "main", git_dir = "#0"}
   provenance = "no-body"
@@ -1066,12 +1066,12 @@ mise_tasks = [{task = "lane1-rebase", prefix = []}]
   backstop = "tools/lane/lane1_rebase.py"
   prefix = false
   note = "a lease-guarded push; the worktree it removes is its own"
-  cite = ["tools/lane/lane1_rebase.py:561", "tools/lane/lane1_rebase.py:692", "tools/lane/lane1_rebase.py:706"]
+  cite = ["tools/lane/lane1_rebase.py:561", "tools/lane/lane1_rebase.py:694", "tools/lane/lane1_rebase.py:708"]
   validates = [
-    {class = "receipt", cite = "tools/lane/lane1_rebase.py:891"},
-    {class = "receipt", cite = "tools/lane/lane1_rebase.py:897"},
-    {class = "freshness", cite = "tools/lane/lane1_rebase.py:790-796"},
-    {class = "freshness", cite = "tools/lane/lane1_rebase.py:895-896"},
+    {class = "receipt", cite = "tools/lane/lane1_rebase.py:893"},
+    {class = "receipt", cite = "tools/lane/lane1_rebase.py:899"},
+    {class = "freshness", cite = "tools/lane/lane1_rebase.py:792-798"},
+    {class = "freshness", cite = "tools/lane/lane1_rebase.py:897-898"},
   ]
 
 [[tool]]

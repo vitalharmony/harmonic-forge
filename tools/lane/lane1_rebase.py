@@ -638,6 +638,8 @@ def rebase_and_push(repo_dir: str, issue: int, branch: str, old: str,
     prep = prep_path(repo_dir, issue, root)
     prune_stale_prep(repo_dir, prep)
     prep.parent.mkdir(parents=True, exist_ok=True)
+    # A branch that shares no history with main stops here (exit 1), before any work.
+    git(repo_dir, "merge-base", "refs/remotes/origin/main", old)
     declared, provision = regenerate_config(repo_dir)
     baselines = baseline_render.config(sys.modules[__name__], repo_dir)
     glob = baselines["glob"] if baselines else None

@@ -1308,6 +1308,18 @@ class VersionConflictTests(_ConflictFixture):
         with mock.patch.object(lane1_rebase, "git", side_effect=failing_rebase):
             self.assert_stops_on("(none reported)")
 
+    def test_a_branch_with_no_shared_history_stops(self):
+        sh(self.impl, "checkout", "-q", "--orphan", "unrelated")
+        sha = self.write(self.impl, {"alone.txt": "a\n"}, "unrelated history")
+        sh(self.impl, "checkout", "-q", "-B", BRANCH, sha)
+        sh(self.impl, "push", "-q", "-f", "origin", f"HEAD:{BRANCH}")
+        code, _out, err = self.run_captured()
+        self.assertEqual(code, 1, err)
+        self.assertIn("merge-base", err)
+        self.assertEqual(self.origin_branch(), sha)
+        self.assertEqual(self.local_branch(), sha)
+        self.assertFalse(self.prep_left())
+
 
 def _generate(prep):
     """The stub regeneration: gen.txt lists every src*.txt, so the right answer
