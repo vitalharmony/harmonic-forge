@@ -22,6 +22,7 @@ import board_fields
 import gh_issue
 import item_list_cache
 import repo_hygiene
+from test_gh_call_guard import setUpModule  # noqa: F401
 
 PROJECTS = "projtok-routing"
 LANE_TOKEN = "lanetok"
@@ -87,7 +88,7 @@ class GhIssueCallers(_Lane):
 
     def test_item_add(self):
         self.answer = json.dumps({"id": "IT_1"})
-        with self.patch_subprocess(), mock.patch.object(gh_issue, "_fetch_project_context",
+        with self.patch_subprocess(), mock.patch("gh_issue_board_write._fetch_project_context",
                                                         return_value=None), \
                 mock.patch("sys.stdout"), mock.patch("sys.stderr"):
             gh_issue.add_to_board("https://github.com/vitalharmony/hrse/issues/1", "vitalharmony", "1",
@@ -108,7 +109,7 @@ class GhIssueCallers(_Lane):
 
     def test_set_tier_wrapper_carries_the_board_owner(self):
         with self.patch_subprocess(), mock.patch("sys.stdout"), mock.patch("sys.stderr"), \
-                mock.patch.object(gh_issue, "_fetch_project_context",
+                mock.patch("gh_issue_board_write._fetch_project_context",
                                   return_value={"project_id": "PVT_1", "fields": self.TIER_FIELDS}):
             self.assertTrue(gh_issue.set_tier("IT_1", "LeasePAL-ML", "1", "fast"))
         self.assertEqual(set(self.tokens()), {LANE_TOKEN})

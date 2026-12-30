@@ -17,6 +17,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).parent))
 import gh_issue
+import test_gh_call_guard
 
 #: harmonic-forge#1032: every main()-level test predating the prior-owner
 #: search stubs it to "no candidates"; the tests for it use the original.
@@ -25,9 +26,9 @@ _ORIGINAL_FIND_PRIOR_OWNERS = gh_issue.find_prior_owners
 #: so a filing fixture returns a numbered URL, and its obligation record and
 #: route checkpoint are stubbed by default (a test's own patch still wins).
 NUMBERED_URL = "https://github.com/o/r/issues/1"
-#: gh_issue's own functions, read before `setUpModule` swaps any for a mock.
+#: The functions of gh_issue and the files split out of it, read before `setUpModule` swaps any for a mock.
 _GH_ISSUE_FUNCTIONS = frozenset(k for k, v in vars(gh_issue).items() if inspect.isfunction(v)
-                                and v.__module__ == gh_issue.__name__)
+                                and v.__module__.startswith("gh_issue"))
 #: harmonic-forge#1680: the real-store test uses the unstubbed `record`.
 _REAL_RECORD = gh_issue.handoff_owed.record
 #: harmonic-forge#1748: the pre-create board-field check is stubbed to "no
@@ -40,6 +41,7 @@ _PATCHERS = (patch("gh_issue.find_prior_owners", return_value=[]),
 
 
 def setUpModule():
+    test_gh_call_guard.setUpModule()
     for patcher in _PATCHERS:
         patcher.start()
 
@@ -82,7 +84,7 @@ VIEW_JSON = json.dumps({"id": "PVT_project"})
 
 class TestCreateIssueUsesRestNotGraphQL(unittest.TestCase):
     def test_create_issue_calls_gh_api_not_gh_issue_create(self):
-        with patch("gh_issue._run", return_value=_completed("https://github.com/o/r/issues/1")) as m:
+        with patch("gh_issue_common._run", return_value=_completed("https://github.com/o/r/issues/1")) as m:
             url = gh_issue.create_issue("o/r", "title", "body", ["bug"])
         self.assertEqual(url, "https://github.com/o/r/issues/1")
         cmd = m.call_args[0][0]
@@ -92,7 +94,7 @@ class TestCreateIssueUsesRestNotGraphQL(unittest.TestCase):
         self.assertIn("POST", cmd)
 
     def test_create_issue_passes_each_label_as_separate_field(self):
-        with patch("gh_issue._run", return_value=_completed("url")) as m:
+        with patch("gh_issue_common._run", return_value=_completed("url")) as m:
             gh_issue.create_issue("o/r", "t", "b", ["bug", "urgent"])
         cmd = m.call_args[0][0]
         self.assertIn("labels[]=bug", cmd)
@@ -127,7 +129,7 @@ class TestBoardContextFetchedOnce(unittest.TestCase):
                 fieldlist_calls.append(cmd)
             return fake_run(cmd, check)
 
-        with patch("gh_issue._run", side_effect=counting_run):
+        with patch("gh_issue_common._run", side_effect=counting_run):
             ok = gh_issue.add_to_board("https://github.com/o/r/issues/1", "owner", "3", tier="standard")
 
         self.assertTrue(ok)
@@ -149,7 +151,7 @@ class TestStandaloneSetTier(unittest.TestCase):
                 return _completed("")
             raise AssertionError(cmd)
 
-        with patch("gh_issue._run", side_effect=fake_run):
+        with patch("gh_issue_common._run", side_effect=fake_run):
             ok = gh_issue.set_tier("ITEM1", "owner", "3", "deep")
         self.assertTrue(ok)
         edit_cmd = next(c for c in calls if c[:3] == ["gh", "project", "item-edit"])
@@ -181,13 +183,13 @@ class TestFindExistingItemMatchesOwner(unittest.TestCase):
         theirs = {"id": "PVTI_theirs", "project": {"number": 1, "owner": {"login": "other"}}}
         for nodes in ((theirs, ours), (ours, theirs)):
             with self.subTest(first=nodes[0]["id"]), \
-                    patch.object(gh_issue, "_run", return_value=_completed(self._nodes(*nodes))):
+                    patch("gh_issue_common._run", return_value=_completed(self._nodes(*nodes))):
                 self.assertEqual(gh_issue._find_existing_item(
                     "https://github.com/o/r/issues/42", "owner", "1"), "PVTI_ours")
 
     def test_only_another_owners_item_is_none(self):
         theirs = {"id": "PVTI_theirs", "project": {"number": 1, "owner": {"login": "other"}}}
-        with patch.object(gh_issue, "_run", return_value=_completed(self._nodes(theirs))):
+        with patch("gh_issue_common._run", return_value=_completed(self._nodes(theirs))):
             self.assertIsNone(gh_issue._find_existing_item(
                 "https://github.com/o/r/issues/42", "owner", "1"))
 
@@ -199,7 +201,7 @@ class TestMissingTierFieldFailsLoudly(unittest.TestCase):
     def test_no_tier_field_returns_false(self):
         fields = [{"name": "Status", "id": "F_status",
                    "options": [{"name": "Todo", "id": "O_todo"}]}]
-        with patch("gh_issue._run") as run:
+        with patch("gh_issue_common._run") as run:
             self.assertFalse(gh_issue._set_tier("IT_1", "PVT_1", fields, "fast", owner="vitalharmony"))
         run.assert_not_called()
 
@@ -228,7 +230,7 @@ class TestAlreadyOnBoardRecovery(unittest.TestCase):
         ]
 
     def test_tier_is_still_set_when_the_item_already_exists(self):
-        with patch("gh_issue._run", side_effect=self._responses()) as m:
+        with patch("gh_issue_common._run", side_effect=self._responses()) as m:
             ok = gh_issue.add_to_board(self.URL, "o", "1", "fast")
         self.assertTrue(ok, "add_to_board must succeed via the recovery path")
         edits = [" ".join(c[0][0]) for c in m.call_args_list
@@ -239,7 +241,7 @@ class TestAlreadyOnBoardRecovery(unittest.TestCase):
         )
 
     def test_recovered_item_id_is_the_matching_one(self):
-        with patch("gh_issue._run", side_effect=self._responses()) as m:
+        with patch("gh_issue_common._run", side_effect=self._responses()) as m:
             gh_issue.add_to_board(self.URL, "o", "1", "fast")
         joined = " ".join(" ".join(c[0][0]) for c in m.call_args_list)
         self.assertIn("PVTI_target", joined)
@@ -251,7 +253,7 @@ class TestAlreadyOnBoardRecovery(unittest.TestCase):
             _completed("", returncode=1),  # item-add
             _completed(json.dumps({"data": {"repository": {"issue": None}}})),  # nothing to recover
         ]
-        with patch("gh_issue._run", side_effect=responses):
+        with patch("gh_issue_common._run", side_effect=responses):
             self.assertFalse(gh_issue.add_to_board(self.URL, "o", "1", "fast"))
 
     def test_recovery_never_scans_the_board(self):
@@ -264,7 +266,7 @@ class TestAlreadyOnBoardRecovery(unittest.TestCase):
         GraphQL point against hundreds. A regression here is a full-board scan
         on a routine filing path.
         """
-        with patch("gh_issue._run", side_effect=self._responses()) as m:
+        with patch("gh_issue_common._run", side_effect=self._responses()) as m:
             gh_issue.add_to_board(self.URL, "o", "1", "fast")
         for call in m.call_args_list:
             self.assertNotIn(
@@ -275,7 +277,7 @@ class TestAlreadyOnBoardRecovery(unittest.TestCase):
     def test_recovery_asks_the_issue_directly(self):
         """The positive half — it must actually do the targeted lookup, not
         merely avoid the scan."""
-        with patch("gh_issue._run", side_effect=self._responses()) as m:
+        with patch("gh_issue_common._run", side_effect=self._responses()) as m:
             gh_issue.add_to_board(self.URL, "o", "1", "fast")
         lookup = m.call_args_list[1][0][0]
         self.assertEqual(lookup[:3], ["gh", "api", "graphql"])
@@ -290,7 +292,7 @@ class TestAlreadyOnBoardRecovery(unittest.TestCase):
             _completed(VIEW_JSON), _completed(FIELDS_JSON),
             _completed("{}"), _completed("{}"),
         ]
-        with patch("gh_issue._run", side_effect=responses) as m:
+        with patch("gh_issue_common._run", side_effect=responses) as m:
             gh_issue.add_to_board(self.URL, "o", "1", "fast")
         self.assertFalse(
             any("item-list" in c[0][0] for c in m.call_args_list),
@@ -303,39 +305,39 @@ class TestMilestoneRequirement(unittest.TestCase):
     unset one reads identically to a deliberate "in no release"."""
 
     def test_fetch_milestones_parses_title_to_number(self):
-        with patch("gh_issue._run", return_value=_completed("2.7\t1\nLater\t5\n")):
+        with patch("gh_issue_common._run", return_value=_completed("2.7\t1\nLater\t5\n")):
             self.assertEqual(gh_issue.fetch_milestones("o/r"), {"2.7": 1, "Later": 5})
 
     def test_fetch_milestones_empty_for_a_repo_that_uses_none(self):
-        with patch("gh_issue._run", return_value=_completed("")):
+        with patch("gh_issue_common._run", return_value=_completed("")):
             self.assertEqual(gh_issue.fetch_milestones("o/r"), {})
 
     def test_fetch_milestones_fails_loud_on_query_error(self):
         """NC1: an auth/network failure must not be indistinguishable from
         "this repo genuinely has none" — that would silently make --milestone
         optional exactly when the check matters (harmonic-forge#263's class)."""
-        with patch("gh_issue._run", return_value=_completed("", returncode=1)):
+        with patch("gh_issue_common._run", return_value=_completed("", returncode=1)):
             with self.assertRaises(SystemExit) as caught:
                 gh_issue.fetch_milestones("o/r")
         self.assertIn("cannot read milestones", str(caught.exception))
 
     def test_create_issue_passes_milestone_number_not_title(self):
         """NC3: REST's issue-create takes the milestone NUMBER."""
-        with patch("gh_issue._run", return_value=_completed("url")) as m:
+        with patch("gh_issue_common._run", return_value=_completed("url")) as m:
             gh_issue.create_issue("o/r", "t", "b", ["bug"], 7)
         cmd = m.call_args[0][0]
         self.assertIn("milestone=7", cmd)
         self.assertNotIn("milestone=2.7", cmd)
 
     def test_create_issue_omits_milestone_when_none(self):
-        with patch("gh_issue._run", return_value=_completed("url")) as m:
+        with patch("gh_issue_common._run", return_value=_completed("url")) as m:
             gh_issue.create_issue("o/r", "t", "b", ["bug"], None)
         self.assertFalse([a for a in m.call_args[0][0] if a.startswith("milestone=")])
 
     def test_existing_positional_calls_still_work(self):
         """The new parameter is last and defaulted, so callers that predate
         it are unaffected — verified rather than assumed."""
-        with patch("gh_issue._run", return_value=_completed("url")):
+        with patch("gh_issue_common._run", return_value=_completed("url")):
             self.assertEqual(gh_issue.create_issue("o/r", "t", "b", ["bug"]), "url")
 
 
@@ -420,10 +422,10 @@ class TestDeferExisting(unittest.TestCase):
                               returncode=read_rc)
         argv = ["gh_issue.py", "--repo", FORGE, "--defer-existing", "42"] + DEFER
         with patch.object(sys, "argv", argv), \
-             patch("gh_issue.fetch_milestones", return_value=FORGE_MILESTONES), \
+             patch("gh_issue_deferral.fetch_milestones", return_value=FORGE_MILESTONES), \
              patch("gh_issue.apply_project_identity"), \
              patch("gh_issue.create_issue") as created, \
-             patch("gh_issue._run", side_effect=run), \
+             patch("gh_issue_common._run", side_effect=run), \
              patch("gh_issue.handoff_owed.discharge", return_value=1) as discharge, \
              contextlib.redirect_stdout(io.StringIO()), \
              contextlib.redirect_stderr(io.StringIO()):
@@ -534,10 +536,10 @@ class TestAwaitingUiGrant(unittest.TestCase):
         record_patch = (patch.object(gh_issue.handoff_owed, "record", _REAL_RECORD)
                         if store is not None else contextlib.nullcontext())
         with patch.object(sys, "argv", argv), store_patch, record_patch, \
-             patch("gh_issue.fetch_milestones", return_value=HRSE_MILESTONES), \
+             patch("gh_issue_deferral.fetch_milestones", return_value=HRSE_MILESTONES), \
              patch("gh_issue.apply_project_identity"), \
              patch("gh_issue.create_issue") as created, \
-             patch("gh_issue._run", side_effect=run), \
+             patch("gh_issue_common._run", side_effect=run), \
              patch.object(ui_grant, "issue_comments", side_effect=comments), \
              patch("gh_issue.handoff_owed.discharge",
                    **({"side_effect": real} if store is not None else {"return_value": 1})) as discharge, \
@@ -646,7 +648,7 @@ class TestAwaitingUiGrant(unittest.TestCase):
                                   defer_existing=None)
         unfinished: list[str] = []
         with patch.object(ui_grant, "issue_comments", return_value=[_plan_record()]), \
-             patch("gh_issue._run") as run, \
+             patch("gh_issue_common._run") as run, \
              patch("gh_issue.handoff_owed.discharge", return_value=1) as discharge, \
              contextlib.redirect_stderr(io.StringIO()) as err:
             ok = gh_issue._discharge_exception(
@@ -784,7 +786,7 @@ class TestParkingMilestoneDeferral(unittest.TestCase):
                    return_value="https://github.com/o/r/issues/42") as created, \
              patch("gh_issue._route_at_filing", return_value=None), \
              patch("gh_issue.resolve_board_for_repo", return_value=(None, None)), \
-             patch("gh_issue._run", side_effect=run), \
+             patch("gh_issue_common._run", side_effect=run), \
              patch("gh_issue.handoff_owed.record") as record, \
              patch("gh_issue.handoff_owed.discharge", return_value=1) as discharge, \
              contextlib.redirect_stdout(io.StringIO()), \
@@ -934,7 +936,7 @@ class TestLaterIsAnIntakeTray(unittest.TestCase):
                    return_value="https://github.com/o/r/issues/42") as created, \
              patch("gh_issue._route_at_filing", return_value=None), \
              patch("gh_issue.resolve_board_for_repo", return_value=(None, None)), \
-             patch("gh_issue._run", side_effect=run), \
+             patch("gh_issue_common._run", side_effect=run), \
              patch("gh_issue.handoff_owed.record"), \
              patch("gh_issue.handoff_owed.discharge", return_value=1), \
              contextlib.redirect_stdout(io.StringIO()), \
@@ -1020,7 +1022,7 @@ class TestLaterIsAnIntakeTray(unittest.TestCase):
         def run(cmd, check=False):
             return subprocess.run(["jq", "-r", cmd[-1]], input=answer, text=True, capture_output=True, check=True)
 
-        with patch("gh_issue._run", side_effect=run):
+        with patch("gh_issue_common._run", side_effect=run):
             self.assertEqual(gh_issue.release_lines(FORGE, self.MILESTONES),
                              "0.3: gates\n0.9: a\u2028b\x85c\n0.10")
 
@@ -1104,7 +1106,7 @@ class TestPostCreateFailureTable(unittest.TestCase):
              patch("gh_issue.create_issue", return_value="https://github.com/o/r/issues/42"), \
              patch("gh_issue._route_at_filing", return_value=None) as route, \
              patch("gh_issue.resolve_board_for_repo", **resolve), \
-             patch("gh_issue._run", side_effect=run), \
+             patch("gh_issue_common._run", side_effect=run), \
              patch("gh_issue.handoff_owed.record", return_value=fail != "record") as record, \
              patch("gh_issue.handoff_owed.discharge", return_value=1) as discharge, \
              patch("gh_issue.add_to_board", return_value=fail != "board") as board, \
@@ -1155,11 +1157,12 @@ class TestPostCreateFailureTable(unittest.TestCase):
         self.assertIn("R-0352 deferral", err)
 
     def test_every_post_create_step_has_a_row(self):
-        """The enumeration: each gh_issue/handoff_owed call `main()` makes after
+        """The enumeration: each gh_issue/handoff_owed call made after
         `create_issue` is a row or a named non-failure step, and every row runs
         only as `_contained`'s callable argument (harmonic-forge#1578)."""
         import ast
         import inspect
+        steps = (gh_issue._after_create, gh_issue._board_then_exit)
         tree = ast.parse(inspect.getsource(gh_issue.main))
         create_line = next(n.lineno for n in ast.walk(tree) if isinstance(n, ast.Call)
                            and isinstance(n.func, ast.Name) and n.func.id == "create_issue")
@@ -1167,10 +1170,14 @@ class TestPostCreateFailureTable(unittest.TestCase):
         def name(f):
             if isinstance(f, ast.Name) and f.id in _GH_ISSUE_FUNCTIONS:
                 return f.id
+            if isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id == "gh_issue_common":
+                return f.attr
             if isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id == "handoff_owed":
                 return f"handoff_owed.{f.attr}"
         calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and n.lineno > create_line]
-        found = {name(n.func) for n in calls} - {None}
+        for step in steps:
+            calls += [n for n in ast.walk(ast.parse(inspect.getsource(step))) if isinstance(n, ast.Call)]
+        found = {name(n.func) for n in calls} - {None} - {step.__name__ for step in steps}
         contained = {name(n.args[3]) for n in calls if name(n.func) == "_contained"}
         rows = {call for call, *_ in self.ROWS.values()}
         self.assertEqual((rows & found, rows - contained), (set(), set()), "a row step runs bare")
@@ -1191,25 +1198,25 @@ class TestTierWriteFailureIsLoud(unittest.TestCase):
 
     def test_failed_tier_write_makes_add_to_board_fail(self):
         """AC1, at the level main() branches on."""
-        with patch("gh_issue._run", return_value=_completed('{"id":"IT_1"}')), \
-             patch("gh_issue._fetch_project_context", return_value=self._ctx()), \
-             patch("gh_issue._set_single_select", return_value=True), \
-             patch("gh_issue._set_tier", return_value=False):
+        with patch("gh_issue_common._run", return_value=_completed('{"id":"IT_1"}')), \
+             patch("gh_issue_board_write._fetch_project_context", return_value=self._ctx()), \
+             patch("gh_issue_board_write._set_single_select", return_value=True), \
+             patch("gh_issue_board_write._set_tier", return_value=False):
             self.assertFalse(gh_issue.add_to_board("https://x/1", "o", "1", "fast"))
 
     def test_successful_tier_write_still_succeeds(self):
-        with patch("gh_issue._run", return_value=_completed('{"id":"IT_1"}')), \
-             patch("gh_issue._fetch_project_context", return_value=self._ctx()), \
-             patch("gh_issue._set_single_select", return_value=True), \
-             patch("gh_issue._set_tier", return_value=True):
+        with patch("gh_issue_common._run", return_value=_completed('{"id":"IT_1"}')), \
+             patch("gh_issue_board_write._fetch_project_context", return_value=self._ctx()), \
+             patch("gh_issue_board_write._set_single_select", return_value=True), \
+             patch("gh_issue_board_write._set_tier", return_value=True):
             self.assertTrue(gh_issue.add_to_board("https://x/1", "o", "1", "fast"))
 
     def test_no_tier_requested_is_unaffected(self):
         """AC4: omitting --tier must still exit 0."""
-        with patch("gh_issue._run", return_value=_completed('{"id":"IT_1"}')), \
-             patch("gh_issue._fetch_project_context", return_value=self._ctx()), \
-             patch("gh_issue._set_single_select", return_value=True), \
-             patch("gh_issue._set_tier", return_value=False) as tier:
+        with patch("gh_issue_common._run", return_value=_completed('{"id":"IT_1"}')), \
+             patch("gh_issue_board_write._fetch_project_context", return_value=self._ctx()), \
+             patch("gh_issue_board_write._set_single_select", return_value=True), \
+             patch("gh_issue_board_write._set_tier", return_value=False) as tier:
             self.assertTrue(gh_issue.add_to_board("https://x/1", "o", "1", None))
         tier.assert_not_called()
 
@@ -1217,7 +1224,7 @@ class TestTierWriteFailureIsLoud(unittest.TestCase):
         """AC3. Every id is resolved by the time the write fails, so the
         failing invocation is itself the fix."""
         fields = json.loads(FIELDS_JSON)["fields"]
-        with patch("gh_issue._run", return_value=_completed("", returncode=1)), \
+        with patch("gh_issue_common._run", return_value=_completed("", returncode=1)), \
              patch("sys.stderr") as err:
             ok = gh_issue._set_tier("IT_1", "PVT_project", fields, "fast", owner="vitalharmony")
         self.assertFalse(ok)
@@ -1450,7 +1457,7 @@ class TestSetSingleSelectSharedHelper(unittest.TestCase):
 
     def test_set_tier_delegates_to_set_single_select(self):
         fields = json.loads(FIELDS_JSON)["fields"]
-        with patch("gh_issue._set_single_select", return_value=True) as shared:
+        with patch("gh_issue_board_write._set_single_select", return_value=True) as shared:
             ok = gh_issue._set_tier("IT_1", "PVT_1", fields, "fast", owner="vitalharmony")
         self.assertTrue(ok)
         shared.assert_called_once_with("IT_1", "PVT_1", fields, "Tier", "fast", owner="vitalharmony",
@@ -1458,7 +1465,7 @@ class TestSetSingleSelectSharedHelper(unittest.TestCase):
 
     def test_case_insensitive_match_still_works_through_the_shared_path(self):
         fields = json.loads(FIELDS_JSON)["fields"]
-        with patch("gh_issue._run", return_value=_completed("")) as m:
+        with patch("gh_issue_common._run", return_value=_completed("")) as m:
             ok = gh_issue._set_tier("IT_1", "PVT_1", fields, "FAST", owner="vitalharmony")
         self.assertTrue(ok)
         self.assertIn("OPT_fast", m.call_args[0][0])
@@ -1468,7 +1475,7 @@ class TestSetSingleSelectSharedHelper(unittest.TestCase):
         unmatched value must print the real options read from the board,
         not just fail silently."""
         fields = json.loads(FIELDS_JSON)["fields"]
-        with patch("gh_issue._run") as run, patch("sys.stderr") as err:
+        with patch("gh_issue_common._run") as run, patch("sys.stderr") as err:
             ok = gh_issue._set_single_select("IT_1", "PVT_1", fields, "Theme", "Nonexistent", owner="vitalharmony")
         self.assertFalse(ok)
         run.assert_not_called()
@@ -1479,17 +1486,17 @@ class TestSetSingleSelectSharedHelper(unittest.TestCase):
 
     def test_missing_field_returns_false_without_calling_run(self):
         fields = [{"name": "Status", "id": "F_status", "options": []}]
-        with patch("gh_issue._run") as run:
+        with patch("gh_issue_common._run") as run:
             ok = gh_issue._set_single_select("IT_1", "PVT_1", fields, "Theme", "Career", owner="vitalharmony")
         self.assertFalse(ok)
         run.assert_not_called()
 
     def test_theme_and_venture_both_write_correctly(self):
         fields = json.loads(FIELDS_JSON)["fields"]
-        with patch("gh_issue._run", return_value=_completed("")) as m:
+        with patch("gh_issue_common._run", return_value=_completed("")) as m:
             self.assertTrue(gh_issue._set_single_select("IT_1", "PVT_1", fields, "Theme", "Cy", owner="vitalharmony"))
         self.assertIn("OPT_cy", m.call_args[0][0])
-        with patch("gh_issue._run", return_value=_completed("")) as m:
+        with patch("gh_issue_common._run", return_value=_completed("")) as m:
             self.assertTrue(gh_issue._set_single_select("IT_1", "PVT_1", fields, "Venture", "Platform", owner="vitalharmony"))
         self.assertIn("OPT_platform", m.call_args[0][0])
 
@@ -1513,28 +1520,28 @@ class TestThemeVentureWriteFailureIsLoud(unittest.TestCase):
         return effect
 
     def test_failed_theme_write_makes_add_to_board_fail(self):
-        with patch("gh_issue._run", return_value=_completed('{"id":"IT_1"}')), \
-             patch("gh_issue._fetch_project_context", return_value=self._ctx()), \
-             patch("gh_issue._set_single_select", side_effect=self._status_ok(fail_fields=("Theme",))):
+        with patch("gh_issue_common._run", return_value=_completed('{"id":"IT_1"}')), \
+             patch("gh_issue_board_write._fetch_project_context", return_value=self._ctx()), \
+             patch("gh_issue_board_write._set_single_select", side_effect=self._status_ok(fail_fields=("Theme",))):
             self.assertFalse(gh_issue.add_to_board("https://x/1", "o", "1", None, theme="Career"))
 
     def test_failed_venture_write_makes_add_to_board_fail(self):
-        with patch("gh_issue._run", return_value=_completed('{"id":"IT_1"}')), \
-             patch("gh_issue._fetch_project_context", return_value=self._ctx()), \
-             patch("gh_issue._set_single_select", side_effect=self._status_ok(fail_fields=("Venture",))):
+        with patch("gh_issue_common._run", return_value=_completed('{"id":"IT_1"}')), \
+             patch("gh_issue_board_write._fetch_project_context", return_value=self._ctx()), \
+             patch("gh_issue_board_write._set_single_select", side_effect=self._status_ok(fail_fields=("Venture",))):
             self.assertFalse(gh_issue.add_to_board("https://x/1", "o", "1", None, venture="CymaGraph"))
 
     def test_successful_theme_and_venture_write_succeeds(self):
-        with patch("gh_issue._run", return_value=_completed('{"id":"IT_1"}')), \
-             patch("gh_issue._fetch_project_context", return_value=self._ctx()), \
-             patch("gh_issue._set_single_select", return_value=True):
+        with patch("gh_issue_common._run", return_value=_completed('{"id":"IT_1"}')), \
+             patch("gh_issue_board_write._fetch_project_context", return_value=self._ctx()), \
+             patch("gh_issue_board_write._set_single_select", return_value=True):
             self.assertTrue(gh_issue.add_to_board(
                 "https://x/1", "o", "1", None, theme="Career", venture="CymaGraph"))
 
     def test_no_theme_or_venture_requested_is_unaffected(self):
-        with patch("gh_issue._run", return_value=_completed('{"id":"IT_1"}')), \
-             patch("gh_issue._fetch_project_context", return_value=self._ctx()), \
-             patch("gh_issue._set_single_select", side_effect=self._status_ok()) as shared:
+        with patch("gh_issue_common._run", return_value=_completed('{"id":"IT_1"}')), \
+             patch("gh_issue_board_write._fetch_project_context", return_value=self._ctx()), \
+             patch("gh_issue_board_write._set_single_select", side_effect=self._status_ok()) as shared:
             self.assertTrue(gh_issue.add_to_board("https://x/1", "o", "1", None))
         called_fields = [c.args[3] for c in shared.call_args_list]
         self.assertEqual(called_fields, ["Status"])
@@ -2088,7 +2095,7 @@ class TestPriorOwnerSearch(unittest.TestCase):
         err = io.StringIO()
         with patch.object(sys, "argv", argv), \
              patch("gh_issue.find_prior_owners", _ORIGINAL_FIND_PRIOR_OWNERS), \
-             patch("gh_issue._run", side_effect=fake_run), \
+             patch("gh_issue_common._run", side_effect=fake_run), \
              patch("gh_issue.fetch_milestones", return_value={}), \
              patch("gh_issue.apply_project_identity"), \
              patch("gh_issue.create_issue", return_value=None) as created, \
@@ -2290,7 +2297,7 @@ class TestFollowupDuplicate(unittest.TestCase):
         err = io.StringIO()
         with patch.object(sys, "argv", argv), \
              patch("gh_issue.find_prior_owners", _ORIGINAL_FIND_PRIOR_OWNERS), \
-             patch("gh_issue._run", side_effect=self._fake_run(search, timeline)), \
+             patch("gh_issue_common._run", side_effect=self._fake_run(search, timeline)), \
              patch("gh_issue.fetch_milestones", return_value={}), \
              patch("gh_issue.apply_project_identity"), \
              patch("gh_issue.create_issue", return_value=None) as created, \
@@ -2311,14 +2318,14 @@ class TestFollowupDuplicate(unittest.TestCase):
                    else {"return_value": post or _completed("{}")})
         with patch.object(sys, "argv", argv), \
              patch("gh_issue.find_prior_owners", _ORIGINAL_FIND_PRIOR_OWNERS), \
-             patch("gh_issue._run", side_effect=self._fake_run("", timeline)), \
+             patch("gh_issue_common._run", side_effect=self._fake_run("", timeline)), \
              patch("gh_issue.fetch_milestones", return_value={}), \
              patch("gh_issue.apply_project_identity"), \
              patch("gh_issue.create_issue", return_value=url or self.URL) as created, \
              patch("gh_issue.handoff_owed.record"), \
              patch("gh_issue._route_at_filing", return_value=None), \
              patch("gh_issue._discharge_exception", return_value=True), \
-             patch("gh_issue._post_comment", **post_kw) as posted, \
+             patch("gh_issue_common._post_comment", **post_kw) as posted, \
              patch("gh_issue.resolve_board_for_repo", return_value=("o", "1")), \
              patch("gh_issue.add_to_board", return_value=True) as added, \
              contextlib.redirect_stderr(err):
@@ -2530,7 +2537,7 @@ class TestFollowupDuplicate(unittest.TestCase):
         """Guard sweep: a mixed-case --repo still reads a lower-case suffix's parent."""
         for title in ("x (follow-up to harmonic-forge#1293)",
                       "x (follow-up to vitalharmony/harmonic-forge#1293)"):
-            with self.subTest(title), patch("gh_issue._run", return_value=_completed("[[]]")) as run:
+            with self.subTest(title), patch("gh_issue_common._run", return_value=_completed("[[]]")) as run:
                 self.assertEqual(
                     gh_issue.find_open_followups("VitalHarmony/Harmonic-Forge", title), [])
                 run.assert_called_once()
@@ -2681,11 +2688,11 @@ class TestFollowupDuplicate(unittest.TestCase):
 
     # T9
     def test_find_open_followups_never_returns_none(self):
-        with patch("gh_issue._run", return_value=_completed("[[]]")):
+        with patch("gh_issue_common._run", return_value=_completed("[[]]")):
             self.assertEqual(gh_issue.find_open_followups(self.REPO, self.T1817), [])
         for stdout in ("", "[]"):
             with self.subTest(stdout=stdout), \
-                 patch("gh_issue._run", return_value=_completed(stdout)):
+                 patch("gh_issue_common._run", return_value=_completed(stdout)):
                 with self.assertRaises(SystemExit) as caught:
                     gh_issue.find_open_followups(self.REPO, self.T1817)
                 self.assertIn("follow-up read failed", str(caught.exception.code))
@@ -2731,7 +2738,7 @@ class ExceptionRecordsDeferralTests(unittest.TestCase):
         self.base = Path(tmp.name)
         for target in (patch.object(deferral_store, "DEFAULT_CANDIDATES_DIR", self.base),
                        patch.object(gh_issue.handoff_owed, "discharge", return_value=1),
-                       patch.object(gh_issue, "_link_blocker", return_value=True)):
+                       patch("gh_issue_exceptions._link_blocker", return_value=True)):
             target.start()
             self.addCleanup(target.stop)
 
@@ -2746,7 +2753,7 @@ class ExceptionRecordsDeferralTests(unittest.TestCase):
     def _file(self, exception, returncode=0, stdout=None):
         stdout = self.POSTED if stdout is None else stdout
         err = io.StringIO()
-        with patch.object(gh_issue, "_run",
+        with patch("gh_issue_common._run",
                           return_value=_completed(stdout=stdout, returncode=returncode)) as run, \
              contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
             ok = gh_issue._discharge_exception(self._args(exception), 2757, "https://x/2757")
@@ -2845,7 +2852,7 @@ class TestFilingBoardFields(unittest.TestCase):
              patch("gh_issue.fetch_milestones", return_value=FORGE_MILESTONES), \
              patch("gh_issue.apply_project_identity"), \
              patch("gh_issue.resolve_board_for_repo", return_value=board) as resolve, \
-             patch("gh_issue._run_board", side_effect=run_board), \
+             patch("gh_issue_common._run_board", side_effect=run_board), \
              patch("gh_issue.create_issue", return_value=None) as created, \
              contextlib.redirect_stdout(io.StringIO()), \
              contextlib.redirect_stderr(io.StringIO()) as err:
@@ -2905,7 +2912,7 @@ class TestFilingBoardFields(unittest.TestCase):
         self.assertIn("defines no 'Theme' field", err)
 
     def test_post_create_field_read_uses_the_same_limit(self):
-        with patch("gh_issue._run_board",
+        with patch("gh_issue_common._run_board",
                    side_effect=[_completed('{"id": "P"}'), _completed('{"fields": []}')]) as run_board, \
              contextlib.redirect_stderr(io.StringIO()):
             gh_issue._fetch_project_context("o", "3", ["Tier"])
@@ -2914,7 +2921,7 @@ class TestFilingBoardFields(unittest.TestCase):
 
     def test_c_an_unresolved_board_is_not_gated(self):
         with patch("gh_issue.resolve_board_for_repo", side_effect=SystemExit("unmapped")), \
-             patch("gh_issue._run_board") as run_board, \
+             patch("gh_issue_common._run_board") as run_board, \
              patch.object(sys, "argv", ["gh_issue.py", "--repo", FORGE, "--title", "t",
                                         "--milestone", "0.3"]), \
              patch("gh_issue.filing_board_field_errors", _ORIGINAL_FILING_BOARD_FIELD_ERRORS), \
@@ -2995,7 +3002,7 @@ class TestParkedWithHandoff(unittest.TestCase):
                    return_value="https://github.com/o/r/issues/42") as created, \
              patch("gh_issue._route_at_filing", return_value=None), \
              patch("gh_issue.resolve_board_for_repo", return_value=(None, None)), \
-             patch("gh_issue._run", side_effect=run), \
+             patch("gh_issue_common._run", side_effect=run), \
              patch("gh_issue.handoff_owed.record") as record, \
              patch("gh_issue.handoff_owed.discharge", return_value=1) as discharge, \
              contextlib.redirect_stdout(io.StringIO()) as out, \

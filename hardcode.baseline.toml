@@ -592,19 +592,19 @@ count = 1
 
 [[finding]]
 rule = "import"
-path = "tools/gh/gh_issue.py"
+path = "tools/gh/gh_issue_common.py"
 text = "tools/gh/projects_token.py"
 count = 2
 
 [[finding]]
 rule = "import"
-path = "tools/gh/gh_issue.py"
+path = "tools/gh/gh_issue_route.py"
 text = "tools/telemetry/archive.py"
 count = 1
 
 [[finding]]
 rule = "import"
-path = "tools/gh/gh_issue.py"
+path = "tools/gh/gh_issue_route.py"
 text = "tools/telemetry/emit.py"
 count = 1
 
@@ -1073,13 +1073,13 @@ count = 1
 [[finding]]
 rule = "project-name"
 path = "tools/gh/gh_issue.py"
-text = "f\"[GH] Add it to projects.toml in harmonic-forge (NOT to gh_issue.py -- REPO_BOARDS is computed from that manifest since harmonic-forge#498), or pass \""
+text = "parser.add_argument(\"--repo\", required=True, help=\"Target repo, e.g. vitalharmony/hrse (no default — must be explicit)\")"
 count = 1
 
 [[finding]]
 rule = "project-name"
-path = "tools/gh/gh_issue.py"
-text = "parser.add_argument(\"--repo\", required=True, help=\"Target repo, e.g. vitalharmony/hrse (no default — must be explicit)\")"
+path = "tools/gh/gh_issue_board.py"
+text = "f\"[GH] Add it to projects.toml in harmonic-forge (NOT to gh_issue.py -- REPO_BOARDS is computed from that manifest since harmonic-forge#498), or pass \""
 count = 1
 
 [[finding]]

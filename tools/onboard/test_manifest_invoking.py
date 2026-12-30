@@ -385,6 +385,8 @@ class D13NoBoardNoCI(InvokingCase):
         gh = str(HERE.parent / "gh")
         if gh not in sys.path:
             sys.path.insert(0, gh)
+        import test_gh_call_guard
+        self.enterContext(test_gh_call_guard.guard())
         self.app = make_repo(
             self.tmp / "boarded", "https://github.com/acme/app.git",
             overlay_text(name="app", repo="acme/app", account="acme", prefix="Q",
@@ -497,7 +499,7 @@ class HooksArePinnedOut(unittest.TestCase):
 
     def test_only_the_named_files_name_the_module(self) -> None:
         found = [f for f in self.grep("-l", "manifest_invoking", "--", "*.py", ":!**/test_*") if f]
-        self.assertEqual(sorted(found), ["tools/gh/gate_ci.py", "tools/gh/gh_issue.py",
+        self.assertEqual(sorted(found), ["tools/gh/gate_ci.py", "tools/gh/gh_issue_board.py",
                                          "tools/gh/l1_post.py", "tools/gh/preclose_check.py",
                                          "tools/onboard/manifest_identity.py",
                                          "tools/onboard/manifest_invoking.py",

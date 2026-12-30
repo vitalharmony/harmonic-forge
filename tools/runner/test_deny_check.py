@@ -100,6 +100,23 @@ class ManifestCoverage(unittest.TestCase):
             self.assertTrue(deny_check.denied(path), path)
             self.assertTrue(self.glob_hit(path), f"{path} has no glob")
 
+    def test_every_gh_issue_file_is_on_all_three_protection_lists(self):
+        """harmonic-forge#2287: gh_issue.py records each new issue's filing route, and a
+        file split out of it needs the same protection. Read from the folder, not from
+        git, so a file nobody has added yet is seen too."""
+        manifest = json.loads((deny_check.HERE / "deny_manifest.json").read_text())
+        globs = {g for group in manifest["groups"] for g in group["globs"]}
+        denied = json.loads(deny_check.SETTINGS.read_text())["permissions"]["deny"]
+        files = sorted(p.name for p in (FORGE / "tools/gh").glob("gh_issue*.py"))
+        self.assertIn("gh_issue.py", files)
+        for name in files:
+            path = f"tools/gh/{name}"
+            with self.subTest(path):
+                self.assertIn(f"./**/{path}", globs, "deny_manifest.json")
+                self.assertIn(f"Edit(./**/{path})", denied, "te-runner.settings.json")
+                self.assertTrue(any(p.search(path) for p, _why in deny_check.HIGH_BLAST_PATTERNS),
+                                "preclose_check.HIGH_BLAST_PATTERNS")
+
     def test_the_approval_proof_is_denied(self):
         """harmonic-forge#2132: the mod that says whether a person sent a prompt."""
         path = "tools/approval/mod/hooks/register.ts"

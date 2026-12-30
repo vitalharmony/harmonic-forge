@@ -28,6 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gh"))
 
 import enforce_handoff_owed as hook
 import handoff_owed
+from test_gh_call_guard import setUpModule  # noqa: F401
 
 REPO = "vitalharmony/harmonic-forge"
 GH_ISSUE = Path(__file__).resolve().parent.parent / "gh" / "gh_issue.py"
@@ -85,13 +86,17 @@ class AC4BoardWriteFailure(_TempStore):
         while reintroducing hrse#1919 exactly.
         """
         source = GH_ISSUE.read_text(encoding="utf-8")
-        record_at = source.index("handoff_owed.record,")  # via _contained (harmonic-forge#1578)
         # harmonic-forge#1748: the pre-create board gate resolves the board
         # too; the ordering that matters is against the post-create resolution.
-        board_at = source.index("resolve_board_for_repo(args.repo)",
-                                source.index("issue_url = create_issue("))
+        main = source[source.index("def main(defects"):]
+        after_create = main[main.index("issue_url = create_issue("):]
+        steps = source[source.index("def _after_create("):source.index("def _board_then_exit(")]
+        self.assertIn("handoff_owed.record,", steps)  # via _contained (harmonic-forge#1578)
+        self.assertNotIn("resolve_board_for_repo(", steps)
+        board = source[source.index("def _board_then_exit("):source.index("def main(defects")]
+        self.assertIn("resolve_board_for_repo(args.repo)", board)
         self.assertLess(
-            record_at, board_at,
+            after_create.index("_after_create("), after_create.index("_board_then_exit("),
             "the obligation must be recorded before board resolution — "
             "hrse#1919 created the issue and then exited non-zero")
 
@@ -432,7 +437,7 @@ class AC3ExceptionPostsItsReason(_TempStore):
         """AC2: the link is confirmed by re-read (a 422 duplicate still counts
         when the blocker is listed), and only then the comment and discharge."""
         run, calls = self._blocked("42\n")
-        with mock.patch.object(self.gh_issue, "_run", side_effect=run):
+        with mock.patch("gh_issue_common._run", side_effect=run):
             self.assertTrue(self.gh_issue._discharge_exception(self.args, 700, "https://x/700"))
         posts = [i for i, c in enumerate(calls) if "-X" in c and "POST" in c]
         link = next(i for i in posts if "blocked_by" in " ".join(calls[i]))
@@ -444,14 +449,14 @@ class AC3ExceptionPostsItsReason(_TempStore):
     def test_an_unlisted_link_leaves_the_obligation_standing(self):
         """AC2: a write the re-read does not show posts no discharge."""
         run, calls = self._blocked("7\n")
-        with mock.patch.object(self.gh_issue, "_run", side_effect=run):
+        with mock.patch("gh_issue_common._run", side_effect=run):
             self.assertFalse(self.gh_issue._discharge_exception(self.args, 700, "https://x/700"))
         self.assertFalse(any("comments" in " ".join(c) for c in calls))
         self.assertEqual(len(handoff_owed.outstanding("s1")), 1)
 
     def test_an_unreadable_blocker_leaves_the_obligation_standing(self):
         run, calls = self._blocked("42\n", lookup_rc=1)
-        with mock.patch.object(self.gh_issue, "_run", side_effect=run):
+        with mock.patch("gh_issue_common._run", side_effect=run):
             self.assertFalse(self.gh_issue._discharge_exception(self.args, 700, "https://x/700"))
         self.assertEqual(len(handoff_owed.outstanding("s1")), 1)
 
@@ -459,13 +464,13 @@ class AC3ExceptionPostsItsReason(_TempStore):
         """AC6: the other exceptions behave exactly as before."""
         for exception in ("parent-epic", "deferred-design-record"):
             self.args.handoff_exception = exception
-            with mock.patch.object(self.gh_issue, "_run",
+            with mock.patch("gh_issue_common._run",
                                    return_value=mock.Mock(returncode=0, stderr="")) as run:
                 self.assertTrue(self.gh_issue._discharge_exception(self.args, 700, "https://x/700"))
             self.assertFalse(any("blocked_by" in " ".join(c[0][0]) for c in run.call_args_list))
 
     def test_the_reason_is_posted_to_the_issue_then_the_record_clears(self):
-        with mock.patch.object(self.gh_issue, "_run",
+        with mock.patch("gh_issue_common._run",
                                return_value=mock.Mock(returncode=0, stderr="")) as run:
             self.assertTrue(
                 self.gh_issue._discharge_exception(self.args, 700, "https://x/700"))
@@ -477,7 +482,7 @@ class AC3ExceptionPostsItsReason(_TempStore):
     def test_a_failed_comment_leaves_the_obligation_standing(self):
         """AC3 says the reason goes to the ISSUE, never to local state
         alone. So if the comment does not post, the claim did not happen."""
-        with mock.patch.object(self.gh_issue, "_run",
+        with mock.patch("gh_issue_common._run",
                                return_value=mock.Mock(returncode=1, stderr="boom")):
             self.assertFalse(
                 self.gh_issue._discharge_exception(self.args, 700, "https://x/700"))
@@ -485,7 +490,7 @@ class AC3ExceptionPostsItsReason(_TempStore):
 
     def test_no_exception_claimed_is_a_no_op(self):
         self.args.handoff_exception = None
-        with mock.patch.object(self.gh_issue, "_run") as run:
+        with mock.patch("gh_issue_common._run") as run:
             self.assertTrue(
                 self.gh_issue._discharge_exception(self.args, 700, "https://x/700"))
         run.assert_not_called()

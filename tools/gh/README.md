@@ -38,6 +38,21 @@ target before acting.
   skipped, not treated as an error, when neither is set** — not every
   project has a
   project board yet, and this tool shouldn't force one into existing.
+  `gh_issue.py` runs the filing's steps in order; the work is in the files beside it:
+
+  | File | What it does |
+  |---|---|
+  | `gh_issue_common.py` | runs `gh`, posts a comment, reports an unfinished step |
+  | `gh_issue_text_rules.py` | checks an issue's text and labels |
+  | `gh_issue_owners.py` | finds an existing issue that may own the title |
+  | `gh_issue_milestones.py` | reads the open milestones |
+  | `gh_issue_exceptions.py` | records an exception to the handoff obligation |
+  | `gh_issue_deferral.py` | posts a deferral |
+  | `gh_issue_board.py` | finds a repo's board and reads its fields |
+  | `gh_issue_board_write.py` | adds the issue to its board and writes its fields |
+  | `gh_issue_route.py` | evaluates and records the issue's route |
+  | `gh_issue_handoff.py` | checks and posts the `--handoff-file` handoff |
+
   ```bash
   GH_PROJECT_OWNER=vitalharmony GH_PROJECT_NUMBER=3 \
     python3 gh_issue.py --repo vitalharmony/harmonic-forge --title "..." --labels "tech-debt"

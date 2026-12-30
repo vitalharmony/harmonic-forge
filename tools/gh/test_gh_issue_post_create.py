@@ -18,6 +18,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gh_issue
 import test_gh_issue as base
+import test_gh_call_guard
 
 #: The table's attributes, never its class: a TestCase bound here would run twice.
 ROWS, BOARD_ARGS = base.TestPostCreateFailureTable.ROWS, base.TestPostCreateFailureTable.BOARD_ARGS
@@ -39,11 +40,18 @@ _BOARD_FIELDS_PATCHER = patch("gh_issue.filing_board_field_errors", return_value
 
 
 def setUpModule():
+    test_gh_call_guard.setUpModule()
     _BOARD_FIELDS_PATCHER.start()
 
 
 def tearDownModule():
     _BOARD_FIELDS_PATCHER.stop()
+
+
+#: The file that looks a replaced name up, for each name gh_issue.py does not use itself.
+LOOKED_UP_IN = {"_run": "gh_issue_common", "_run_board": "gh_issue_common", "_post_comment": "gh_issue_common",
+                **dict.fromkeys(("_find_existing_item", "_fetch_project_context", "_set_single_select",
+                                 "_set_tier"), "gh_issue_board_write")}
 
 
 def _drive(argv, post_stdout="", **over):
@@ -56,13 +64,13 @@ def _drive(argv, post_stdout="", **over):
         "gh_issue.create_issue": {"return_value": URL},
         "gh_issue._route_at_filing": {"return_value": None},
         "gh_issue.resolve_board_for_repo": {"return_value": ("o", "1")},
-        "gh_issue._run": {"return_value": base._completed(post_stdout)},
+        "gh_issue_common._run": {"return_value": base._completed(post_stdout)},
         "gh_issue.handoff_owed.record": {"return_value": True},
         "gh_issue.handoff_owed.discharge": {"return_value": 1},
         "gh_issue.add_to_board": {"return_value": True},
     }
     for key, value in over.items():
-        targets[f"gh_issue.{key}"] = value
+        targets[f"{LOOKED_UP_IN.get(key, 'gh_issue')}.{key}"] = value
     mocks = {}
     with contextlib.ExitStack() as stack:
         stack.enter_context(patch.object(sys, "argv", ["gh_issue.py", "--title", "t"]
@@ -118,8 +126,8 @@ class AC1FailedDischargeExitsOne(unittest.TestCase):
             return base._completed(f"https://github.com/{FORGE}/issues/42\tLater\n")
         with patch.object(sys, "argv", ["gh_issue.py", "--repo", FORGE, "--defer-existing", "42"]
                           + base.DEFER), \
-             patch("gh_issue.fetch_milestones", return_value=base.FORGE_MILESTONES), \
-             patch("gh_issue.apply_project_identity"), patch("gh_issue._run", side_effect=run), \
+             patch("gh_issue_deferral.fetch_milestones", return_value=base.FORGE_MILESTONES), \
+             patch("gh_issue.apply_project_identity"), patch("gh_issue_common._run", side_effect=run), \
              patch("gh_issue.handoff_owed.discharge", return_value=-1), \
              contextlib.redirect_stdout(io.StringIO()), \
              contextlib.redirect_stderr(io.StringIO()) as err:
@@ -129,7 +137,7 @@ class AC1FailedDischargeExitsOne(unittest.TestCase):
 
     def test_an_unwritten_deferral_watch_entry_exits_one(self):
         """Operator ruling 2026-11-25: F1564's `record_deferral` returning False."""
-        with patch("gh_issue.deferral_store.record_deferral", return_value=False):
+        with patch("deferral_store.record_deferral", return_value=False):
             code, err, mocks = _drive(RECORDED, post_stdout=POSTED)
         self.assertEqual(code, 1, err)
         self.assertIn("deferral watch record: the watch entry was not written, so the belt does "
@@ -138,7 +146,7 @@ class AC1FailedDischargeExitsOne(unittest.TestCase):
         mocks["add_to_board"].assert_called_once()
 
     def test_an_unreadable_login_exits_one(self):
-        with patch("gh_issue.deferral_store.record_deferral", return_value=True):
+        with patch("deferral_store.record_deferral", return_value=True):
             code, err, mocks = _drive(RECORDED, post_stdout="")
         self.assertEqual(code, 1, err)
         self.assertIn("deferral watch record: the comment's login could not be read, so the belt "
@@ -150,10 +158,10 @@ class AC1FailedDischargeExitsOne(unittest.TestCase):
 
 class AC2EveryFieldIsAttempted(unittest.TestCase):
     def _board(self, select):
-        with patch("gh_issue._run_board", return_value=base._completed('{"id": "IT_1"}')), \
-             patch("gh_issue._fetch_project_context", return_value=CTX), \
-             patch("gh_issue._set_single_select", side_effect=select) as sel, \
-             patch("gh_issue._set_tier", return_value=True) as tier:
+        with patch("gh_issue_common._run_board", return_value=base._completed('{"id": "IT_1"}')), \
+             patch("gh_issue_board_write._fetch_project_context", return_value=CTX), \
+             patch("gh_issue_board_write._set_single_select", side_effect=select) as sel, \
+             patch("gh_issue_board_write._set_tier", return_value=True) as tier:
             code, err, _ = _drive(PARKING, add_to_board=None)
         return code, err, [c.args[3:5] for c in sel.call_args_list], tier
 
@@ -216,8 +224,8 @@ class AC4SummaryMatchesWhatRan(unittest.TestCase):
         mocks["add_to_board"].assert_not_called()
 
     def test_a_failed_board_add_names_the_skipped_fields(self):
-        with patch("gh_issue._run_board", return_value=base._completed("", returncode=1)), \
-             patch("gh_issue._find_existing_item", return_value=None):
+        with patch("gh_issue_common._run_board", return_value=base._completed("", returncode=1)), \
+             patch("gh_issue_board_write._find_existing_item", return_value=None):
             code, err, _ = _drive(PARKING, add_to_board=None)
         self.assertEqual(code, 1, err)
         self.assertIn("- board add: not added, so Status/Tier/Theme/Venture not attempted; add "
@@ -233,9 +241,9 @@ class Round1Survivors(unittest.TestCase):
 
     def _board(self, select=lambda *a, **k: True, ctx=None, fields=()):
         ctx = ctx or {"return_value": {"project_id": "PVT_1", "fields": list(fields)}}
-        with patch("gh_issue._run_board", return_value=base._completed('{"id": "IT_1"}')), \
-             patch("gh_issue._fetch_project_context", **ctx), \
-             patch("gh_issue._set_single_select", side_effect=select) as sel:
+        with patch("gh_issue_common._run_board", return_value=base._completed('{"id": "IT_1"}')), \
+             patch("gh_issue_board_write._fetch_project_context", **ctx), \
+             patch("gh_issue_board_write._set_single_select", side_effect=select) as sel:
             code, err, _ = _drive(PARKING, add_to_board=None, _route_at_filing={"return_value": "2"})
         return code, err, [c.args[3] for c in sel.call_args_list]
 
@@ -257,8 +265,8 @@ class Round1Survivors(unittest.TestCase):
                   {"name": "Tier", "id": "F2", "options": [{"name": "fast", "id": "O2"}]},
                   {"name": "Path", "id": "F3", "options": [{"name": "2", "id": "O3"}]},
                   {"name": "Theme", "id": "F4", "options": [{"name": "Other", "id": "O4"}]}]
-        with patch("gh_issue._run_board", return_value=base._completed('{"id": "IT_1"}')), \
-             patch("gh_issue._fetch_project_context", return_value={"project_id": "P", "fields": fields}):
+        with patch("gh_issue_common._run_board", return_value=base._completed('{"id": "IT_1"}')), \
+             patch("gh_issue_board_write._fetch_project_context", return_value={"project_id": "P", "fields": fields}):
             code, err, _ = _drive(PARKING, add_to_board=None)
         self.assertEqual(code, 1, err)
         self.assertIn("- Theme=Tooling: not written; the Theme field has no 'Tooling' option", err)
@@ -320,7 +328,7 @@ class Round1Survivors(unittest.TestCase):
         mocks["discharge"].assert_not_called()
 
     def test_6_a_raising_deferral_watch_is_its_own_step(self):
-        with patch("gh_issue.deferral_store.record_deferral", side_effect=OSError("disk")):
+        with patch("deferral_store.record_deferral", side_effect=OSError("disk")):
             code, err, mocks = _drive(RECORDED, post_stdout=POSTED)
         self.assertEqual(code, 1, err)
         self.assertIn("deferral watch record raised OSError", err)
@@ -437,7 +445,7 @@ class P2RepairsAreAClosedSet(unittest.TestCase):
         })
         for name, (argv, over, post) in scenarios.items():
             with self.subTest(scenario=name), \
-                    patch("gh_issue.deferral_store.record_deferral", return_value=True):
+                    patch("deferral_store.record_deferral", return_value=True):
                 code, err, _ = _drive(argv, post_stdout=post, **over)
                 entries = _entries(err)
                 self.assertEqual(code, 1, err)
@@ -477,8 +485,8 @@ class P3NotAttemptedListsComeFromOneHelper(unittest.TestCase):
         self.assertIn("so the board add and Path/Status/Tier/Theme/Venture not attempted", err)
 
     def test_a_board_early_return_with_a_route_names_path(self):
-        with patch("gh_issue._run_board", return_value=base._completed("", returncode=1)), \
-             patch("gh_issue._find_existing_item", return_value=None):
+        with patch("gh_issue_common._run_board", return_value=base._completed("", returncode=1)), \
+             patch("gh_issue_board_write._find_existing_item", return_value=None):
             code, err, _ = _drive(PARKING, add_to_board=None, _route_at_filing={"return_value": "2"})
         self.assertEqual(code, 1, err)
         self.assertIn("- board add: not added, so Path/Status/Tier/Theme/Venture not attempted", err)
