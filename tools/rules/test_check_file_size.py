@@ -80,6 +80,10 @@ class AsksForAnalysis(Scratch):
         self.write("tools/new.py", lines(301))
         self.assert_asks("tools/new.py is 301 lines")
 
+    def test_the_message_names_the_code_standard(self):
+        self.write("tools/new.py", lines(301))
+        self.assertIn("The standard: rules/code-standard.md in the forge checkout.", self.run_check()[1])
+
     def test_a_new_file_at_the_threshold_passes(self):
         self.write("tools/new.py", lines(300))
         self.assert_silent()

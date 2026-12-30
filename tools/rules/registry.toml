@@ -1478,8 +1478,8 @@ hooks = []
 id = "R-0172"
 file = "3-lane-protocol.md"
 anchor = "Lane 3 — Control Gate"
-statement = "Lane 3 is blocked from committing until 100% of tests pass at the required coverage threshold."
-text_sha = "188e5d55d4fec2f4"
+statement = "Lane 3 is blocked from committing until 100% of tests pass."
+text_sha = "6e1dec9aeaffb7ba"
 hooks = []
 
 [[rule]]
@@ -3357,4 +3357,20 @@ file = "rules/universal-lane1.md"
 anchor = "post-merge-deploy"
 statement = "A session running sprint-plan makes every correction the run finds, in HRSE2 and harmonic-forge alike, whichever lane or repo it is; it never narrows the run to its own repo. It runs forge's canonical sprint-plan drift_check through HRSE2's .claude/skills link, never the vendored .agents copy, fixes the drift on a docs branch, and publishes the board as the skill's final step directs (R-0402), unless the operator asked for --no-summary."
 text_sha = "8c17013e609758c3"
+hooks = []
+
+[[rule]]
+id = "R-0487"
+file = "rules/code-standard.md"
+anchor = "Reading GitHub"
+statement = "New forge code that needs a read tools/gh/gh_read.py offers uses it; gates and grant checks still read live."
+text_sha = "10696702c19ba8c7"
+hooks = []
+
+[[rule]]
+id = "R-0488"
+file = "rules/code-standard.md"
+anchor = "Who may change this"
+statement = "A reviewer may accept a written reason on one piece of code; only the operator changes a code-standard goal, threshold, check strength or covered repo, and records each change."
+text_sha = "11ef3f5e78bf0e27"
 hooks = []
