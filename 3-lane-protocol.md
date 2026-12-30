@@ -1422,8 +1422,9 @@ post it), the ruling in step 5 and the close in step 6.
      step 4): Lane 1 records it with
      `l1-post --kind retest --gate-result <id>` (harmonic-forge#1694), naming
      the newest Lane 3 gate report (FAIL or BLOCKED). The record queues
-     nothing. When the test spec itself must change, Lane 1 then posts a new
-     `ready-for-l3` naming the correction, which is Lane 3's `owes=spec`. A
+     nothing. When the test spec itself must change, Lane 1 then posts the
+     correction: in a new `ready-for-l3` (Lane 3's `owes=spec`), or once the
+     branch is merged, in a `lane-comment`, and HITL types `Spec H<N>`. A
      fresh AE and sweep are owed before Lane 3 runs again. The record admits a
      `lane1-rebase` and grants no gate authority.
 <!-- /R-0222 -->

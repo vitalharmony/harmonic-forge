@@ -1896,8 +1896,8 @@ hooks = []
 id = "R-0222"
 file = "3-lane-protocol.md"
 anchor = "HITL Gate Language"
-statement = "A problem in the gate routes back to Lane 2 as a rework for an implementation bug, or to Lane 3 for a re-test of a gate/spec issue; Lane 1 recommends and HITL decides which. Lane 1 records a re-test with l1-post --kind retest --gate-result <id> naming the newest Lane 3 gate report (FAIL or BLOCKED), posts a new ready-for-l3 when the test spec must change, and then owes a fresh AE and sweep; the record admits lane1-rebase and grants no gate authority (harmonic-forge#1694)."
-text_sha = "f900c41bc3d2d40b"
+statement = "A problem in the gate routes back to Lane 2 as a rework for an implementation bug, or to Lane 3 for a re-test of a gate/spec issue; Lane 1 recommends and HITL decides which. Lane 1 records a re-test with l1-post --kind retest --gate-result <id> naming the newest Lane 3 gate report (FAIL or BLOCKED), posts the correction for Lane 3 when the test spec must change, and then owes a fresh AE and sweep; the record admits lane1-rebase and grants no gate authority (harmonic-forge#1694)."
+text_sha = "96681c993c1c8632"
 hooks = []
 
 [[rule]]
