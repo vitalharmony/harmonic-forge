@@ -46,12 +46,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from store_path import resolve_store
 
-#: The default ceiling, in bytes, for the whole always-loaded surface.
-#: Proposed at 60 KB against a measured 77.4 KB: a budget set above what is
-#: already spent authorises the status quo and can never be exceeded, which is
-#: the failure mode of most limits added after the fact. This one is meant to
-#: be red on arrival and to come down.
-DEFAULT_BUDGET_BYTES = 60_000
+#: The most bytes of always-loaded text a repo may own. Measured:
+#: harmonic-forge#497 put a compacted session at ~12k surviving tokens; at 4
+#: bytes/token that is ~48,000 bytes of room. This script only prints it:
+#: `context_budget_ratchet.py` gives the verdict (harmonic-forge#1779).
+CEILING_BYTES = 48_000
 
 #: Bytes per token. See the module docstring — an estimate, never a count.
 BYTES_PER_TOKEN = 4
@@ -216,7 +215,7 @@ def surface(repo: Path) -> list[tuple[str, Path, int]]:
     return rows
 
 
-def report(repo: Path, budget: int) -> tuple[str, int]:
+def report(repo: Path) -> tuple[str, int]:
     """`(text, total_bytes)`."""
     rows = surface(repo)
     total = sum(size for _c, _p, size in rows)
@@ -231,35 +230,22 @@ def report(repo: Path, budget: int) -> tuple[str, int]:
                      f"{size // BYTES_PER_TOKEN:>8}  {category}")
     lines += ["", f"  {'TOTAL':<{min(width, 70)}}  {total:>8}  "
                   f"{total // BYTES_PER_TOKEN:>8}  "
-                  f"({len(rows)} files, budget {budget})"]
-    if total > budget:
-        over = total - budget
-        lines.append("")
-        lines.append(f"OVER BUDGET by {over} bytes (~{over // BYTES_PER_TOKEN} tokens).")
-        lines.append("Largest contributors:")
-        for category, path, size in sorted(rows, key=lambda r: -r[2])[:3]:
-            lines.append(f"  {size:>8}  {path.name}  ({category})")
+                  f"({len(rows)} files; ceiling {CEILING_BYTES} for the repo's own files)"]
     return "\n".join(lines), total
 
 
-def summary_line(repo: Path, budget: int = DEFAULT_BUDGET_BYTES) -> str:
+def summary_line(repo: Path) -> str:
     """One line, for the SessionStart summary and `mise run hygiene`."""
     rows = surface(repo)
     total = sum(size for _c, _p, size in rows)
-    state = "OVER" if total > budget else "ok"
-    return (f"context: {total // 1000}KB / {budget // 1000}KB "
-            f"(~{total // BYTES_PER_TOKEN} tokens, {len(rows)} files) {state}")
+    return (f"context: {total // 1000}KB in total (~{total // BYTES_PER_TOKEN} tokens, "
+            f"{len(rows)} files; ceiling {CEILING_BYTES // 1000}KB for the repo's own files)")
 
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--repo", type=Path, default=Path.cwd(),
                    help="Measure this repo's surface (default: cwd).")
-    p.add_argument("--budget", type=int, default=DEFAULT_BUDGET_BYTES,
-                   help=f"Byte ceiling (default {DEFAULT_BUDGET_BYTES}).")
-    p.add_argument("--gate", action="store_true",
-                   help="Exit 1 when over budget. Without it the run is "
-                        "report-only and exits 0.")
     p.add_argument("--summary", action="store_true",
                    help="One line instead of the table.")
     p.add_argument("--json", action="store_true", help="Machine-readable rows.")
@@ -269,18 +255,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.json:
         rows = surface(repo)
         print(json.dumps({
-            "repo": str(repo), "budget": args.budget,
+            "repo": str(repo), "budget": CEILING_BYTES,
             "total_bytes": sum(s for _c, _p, s in rows),
             "files": [{"category": c, "path": str(pth), "bytes": s}
                       for c, pth, s in rows]}, indent=2))
-        total = sum(s for _c, _p, s in rows)
     elif args.summary:
-        print(summary_line(repo, args.budget))
-        total = sum(s for _c, _p, s in surface(repo))
+        print(summary_line(repo))
     else:
-        text, total = report(repo, args.budget)
-        print(text)
-    return 1 if (args.gate and total > args.budget) else 0
+        print(report(repo)[0])
+    return 0
 
 
 if __name__ == "__main__":

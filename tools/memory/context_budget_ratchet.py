@@ -10,10 +10,10 @@ the same review as the change that grew it.
 A ceiling alone permits unlimited growth right up to it, and the growth arrives
 one plausible paragraph at a time — each defensible, none reviewed against the
 total. The budget check had exactly that failure in a stronger form: **it never
-gated at all.** `context_budget.py` exits non-zero only with `--gate`, and
-HRSE2's `hygiene` invocation never passed it, so the check printed `OVER` and
-exited 0 through the entire drift. There was no unheeded gate; there was no
-gate.
+gated at all.** `context_budget.py` exited non-zero only with a `--gate` flag,
+and HRSE2's `hygiene` invocation never passed it, so the check printed `OVER`
+and exited 0 through the entire drift. There was no unheeded gate; there was no
+gate. This is now the only command that gives a verdict (harmonic-forge#1779).
 
 ## The two numbers, and why there are two
 
@@ -42,8 +42,11 @@ Compliance when this shipped (2026-09-09, after hrse#1730's partial trim):
 
 ## What the ratchet actually enforces
 
-- **A decrease never requires acknowledgement.** It passes silently, and
-  `--update` locks the new lower figure into the baseline. Making someone
+- **The ceiling is hard, on the repo's own bytes.** Over it the check fails,
+  whatever the `[[increase]]` entries say. Files outside the repo count in the
+  printed total and never against the ceiling.
+- **A decrease never requires acknowledgement.** It passes silently, unless the
+  repo is still over the ceiling, and `--update` locks the new lower figure into the baseline. Making someone
   justify an improvement is how a ratchet becomes theatre.
 - **An increase requires an `[[increase]]` entry** in the baseline naming the
   date, the files, the byte delta and why.
@@ -60,6 +63,10 @@ Same discipline as harmonic-forge#519: absence is a finding, and a report that
 silently skips what it could not measure reads as a green zero.
 
 No network calls anywhere in this path.
+
+Size analysis: over the size threshold because one check reads one baseline;
+splitting the messages from the comparison would leave two files that change
+together.
 """
 from __future__ import annotations
 
@@ -74,11 +81,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "onboard"))
 
-from context_budget import BYTES_PER_TOKEN, _platform_rule_sources, surface
-
-#: Measured: harmonic-forge#497 put a compacted session at ~12k surviving
-#: tokens; at 4 bytes/token that is ~48,000 bytes of room.
-CEILING_BYTES = 48_000
+from context_budget import (
+    BYTES_PER_TOKEN, CEILING_BYTES, _platform_rule_sources, surface)
 
 #: A judgment call, not a derivation — half the ceiling, so a compacted session
 #: has room to work rather than only to hold its instructions.
@@ -347,7 +351,7 @@ def failure_message(repo: Path, total: int, grew: dict[str, int], net: int,
     lines = [
         f"context budget ratchet FAILED for {repo}",
         "",
-        f"  surface grew by {net} bytes to {total} "
+        f"  this repo's own surface grew by {net} bytes to {total} "
         f"(~{total // BYTES_PER_TOKEN} tokens)",
         f"  target {TARGET_BYTES}, ceiling {CEILING_BYTES}",
         "",
@@ -396,9 +400,7 @@ def check(repo: Path) -> tuple[int, str]:
         return 1, (f"context budget: {repo} is UNMEASURED — no {BASELINE_NAME}. "
                    f"Create it with `--update`. Reported rather than skipped: a "
                    f"repo nobody measured is not a repo that is under budget.")
-    grew, shrank, net = compare(baseline, current)
-    headline = (f"context budget: {total} bytes (~{total // BYTES_PER_TOKEN} "
-                f"tokens), target {TARGET_BYTES}, ceiling {CEILING_BYTES}")
+    grew, shrank, _net = compare(baseline, current)
 
     # harmonic-forge#538: the GATE narrows to files the repo controls; the
     # REPORT does not. 29% of HRSE2's baselined surface is `~/.claude/CLAUDE.md`
@@ -412,19 +414,27 @@ def check(repo: Path) -> tuple[int, str]:
     # growth even when the link itself points at another checkout.
     platform_keys = {f".claude/rules/{n}" for n in _platform_rule_sources(repo)}
 
-    gated_grew = {key: delta for key, delta in grew.items()
-                  if key in platform_keys or in_repo(key, repo=repo)}
-    # harmonic-forge#1414 sticky-wicket PATCH: growth is gated by where a key is
-    # now; shrinkage by where the baseline recorded it, so a rule replaced by a
-    # link to a smaller outside file still credits the bytes it took away.
-    # Shrinkage credit follows only the baseline's record, platform rule links
-    # included: a key the baseline listed in outside_files is never credited
-    # (post-verdict check 3).
-    gated_shrank = {key: delta for key, delta in shrank.items()
-                    if _was_in_repo(baseline, key)}
+    # harmonic-forge#1779: each file counts at its in-repo size, before and now:
+    # its bytes when they are this repo's, else 0. So a link swapped for a local
+    # file is growth by the whole file, and a local file swapped for a link is
+    # shrinkage by the whole file. Before is the baseline's own record
+    # (`outside_files`), never inferred from where the key is now
+    # (harmonic-forge#1414 sticky-wicket PATCH).
+    now = {key: size if key in platform_keys or in_repo(key, repo=repo) else 0
+           for key, size in current.items()}
+    own = sum(now.values())
     legacy = not isinstance(baseline.get("outside_files"), list)
-    uncredited = sorted(key for key in shrank if legacy and key not in gated_shrank)
-    gated_net = sum(gated_grew.values()) + sum(gated_shrank.values())
+    if legacy:
+        # Nothing recorded where the bytes were: raw growth, no credit for shrinkage.
+        gated_grew = {key: delta for key, delta in grew.items() if now[key]}
+        gated_net = sum(gated_grew.values())
+    else:
+        was = {key: size if _was_in_repo(baseline, key) else 0
+               for key, size in baseline.get("files", {}).items()}
+        gated_grew, _shrank, gated_net = compare({"files": was}, now)
+    uncredited = sorted(shrank) if legacy else []
+    headline = (f"context budget: {own} bytes in this repo, {total} in total "
+                f"(~{total // BYTES_PER_TOKEN} tokens), target {TARGET_BYTES}, ceiling {CEILING_BYTES}")
     outside_grew = {key: delta for key, delta in grew.items()
                     if not (key in platform_keys or in_repo(key, repo=repo))}
     outside_note = ""
@@ -441,15 +451,21 @@ def check(repo: Path) -> tuple[int, str]:
             f"under a pre-#1414 baseline), NOT credited as shrinkage: "
             f"{', '.join(uncredited)}.")
 
+    if own > CEILING_BYTES:
+        largest = sorted(now, key=lambda k: -now[k])[:3]
+        return 1, (headline + f"\n  FAILED: this repo's own files are {own - CEILING_BYTES} bytes over the "
+                   "ceiling. No [[increase]] entry covers that: move text out or path-scope it."
+                   "\n  largest: " + ", ".join(
+                       f"{_toml_key(key)} {now[key]}" for key in largest if now[key]) + outside_note)
     if gated_net <= 0:
         note = ""
-        if gated_shrank:
+        if gated_net < 0:
             note = (f"\n  in-repo surface shrank by {-gated_net} bytes — no "
                     f"acknowledgement needed. Run `--update` to lock it in.")
         return 0, headline + note + outside_note
     failures = validate_increase(baseline, gated_grew, gated_net)
     if failures:
-        return 1, (failure_message(repo, total, gated_grew, gated_net, failures)
+        return 1, (failure_message(repo, own, gated_grew, gated_net, failures)
                    + outside_note)
     latest = (baseline.get("increase") or [])[-1]
     return 0, (headline + f"\n  grew by {gated_net} bytes, acknowledged "
