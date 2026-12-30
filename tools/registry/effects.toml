@@ -1298,6 +1298,8 @@ path = "tools/gh/_consumers_field.py"
 [[library]]
 path = "tools/gh/_dry_run_failures.py"
 [[library]]
+path = "tools/gh/post_result.py"
+[[library]]
 path = "tools/gh/_etag_cache.py"
 [[library]]
 path = "tools/gh/_exempt_conflict.py"

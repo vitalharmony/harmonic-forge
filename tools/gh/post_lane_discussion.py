@@ -320,6 +320,7 @@ from l1_post import (
     apply_project_identity, validate_lead, _afk_toggle, issue_labels,
 )
 import pitch_receipt
+import post_result  # (harmonic-forge#2183: the JSON line per outcome)
 
 #: The kinds this script may stamp. `discussion` is the default and the
 #: pre-harmonic-forge#473 behaviour, so every existing caller — the
@@ -885,6 +886,7 @@ def main() -> None:
         help="harmonic-forge#1920: run every refusal the real post runs before it posts, post "
              "nothing, and record the precheck receipt the real post needs.")
     args = parser.parse_args()
+    post_result.bind("lane-comment", args.repo, args.issue, args.kind)
     _caller_path.resolve_args(args, 'file', 'tc_classes', 'tc_results')  # harmonic-forge#1117 AC2
     if args.ack_no_pr_required is not None and not args.ack_no_pr_required.strip():
         fail("--ack-no-pr-required requires a non-empty reason")
@@ -898,6 +900,7 @@ def main() -> None:
         fail("--ack-no-pr-required reason may not contain '-->', '<!--' or a "
              "newline: it is recorded inside the comment's HTML footer")
     args.repo = resolve_repo(args.repo)
+    post_result.bind("lane-comment", args.repo, args.issue, args.kind)
     apply_project_identity(args.repo)  # harmonic-forge#804
     # harmonic-forge#266: a relative --file resolves against the CALLER's cwd,
     # which is not stable — mise resets it, and an agent's shell is reset
@@ -968,17 +971,19 @@ def main() -> None:
     if args.dry_run:
         print("[post-comment] dry run: every refusal passed; nothing posted")
         _preflight.record(TOOL_PATH, sys.argv[1:], extra=extra)
+        post_result.dry_run_clean()
         return
     refusal = _preflight.require(TOOL_PATH, sys.argv[1:], dry_run_command(sys.argv[1:]), extra=extra)
     if refusal:
         fail(f"[post-comment] REFUSED: {refusal}")
-    url, _ = comment_body(args.repo, args.issue, final)
+    url, comment_id = comment_body(args.repo, args.issue, final)
     if consume_pitch:
         pitch_receipt.consume(args.repo, args.issue, url)
     if _afk_toggle is not None:
         # harmonic-forge#1398: before the print, which can fail on a closed stdout pipe
         _afk_toggle.record_lane_action(lane)  # the lane the footer above names
     print(f"[post-comment] posted and refetched {url}")
+    post_result.posted(comment_id, url)
     #: harmonic-forge#691 (AC1'). `posted_by` here is derived from the SAME
     #: `LANE` env var the footer above already used -- `"l1"`/`"l2"`/`"l3"`
     #: is the belt's own convention (matching `QUEUE_POSTERS`'
@@ -991,4 +996,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    post_result.run("lane-comment", main)

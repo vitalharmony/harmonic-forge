@@ -117,6 +117,7 @@ import _scenario_trace
 import _consumers_field  # (harmonic-forge#1502)
 import _external_field  # (harmonic-forge#1693)
 import _scratch, _dry_run_failures  # (harmonic-forge#949, harmonic-forge#1544)
+import post_result  # (harmonic-forge#2183: the JSON line per outcome)
 import _manifest_compare  # (harmonic-forge#1539)
 import _carry_forward  # (harmonic-forge#1036)
 import _retest  # (harmonic-forge#1694)
@@ -3535,6 +3536,7 @@ def comment_body(repo: str, issue: int, body: str) -> tuple[str, int]:
         handle.write(body)
         filename = handle.name
     try:
+        post_result.sending(body)
         posted = run("gh", "api", f"repos/{repo}/issues/{issue}/comments",
                      "-F", f"body=@{filename}", "--jq", gh_copy.COMMENT_JQ)
     finally:
@@ -4435,6 +4437,7 @@ def _dry_run_clean(kind: str, repo: str, issue: int, sha: str) -> None:
     # call (argv, --sha resolved, every body file by content), the one the
     # PreToolUse gate and the require() below both read.
     _preflight.record("tools/gh/l1_post.py", sys.argv[1:])
+    post_result.dry_run_clean()
 
 
 # --- harmonic-forge#1751: the handoff step table and its pre-issue forms -----
@@ -4897,6 +4900,7 @@ def main() -> None:
     # --dry-run is one: the call it was meant to be never ran.
     if args.dry_run or not _usage_error(args, leftover):
         _dry_run_failures.bind(args)
+        post_result.bind("l1-post", args.repo, args.issue, args.kind)
     _caller_path.resolve_args(args, 'file', 'ae_file', 'sweep_file')  # harmonic-forge#1117 AC2
     refuse_arguments(args, leftover)  # harmonic-forge#1773
     prod_run = None if args.prod_run is None else _prod_run.parse_spec(args.prod_run)
@@ -4907,6 +4911,7 @@ def main() -> None:
     # repository-sensitive work.
     args.repo = resolve_repo(args.repo)
     repo = args.repo
+    post_result.bind("l1-post", repo, args.issue, args.kind)
     # harmonic-forge#804: act as the repo's own registered account, before the
     # first `gh` call, so a client account's repo is reachable and a wrong
     # login refuses before anything is written.
@@ -4975,14 +4980,17 @@ def main() -> None:
             _dry_run_clean(args.kind, repo, args.issue, sha)
             return
 
-        ae_url, _ = post_kind(repo, args.issue, "ae", ae_body, sha, args.branch,
-                              ack_overlap=args.ack_overlap, ack_no_pr_required=args.ack_no_pr_required,
-                              grant_on_main=grant_on_main(ae_body, sha),
-                              merged_readonly=merged_readonly_once(), prod_run=prod_run)
+        post_result.bind("l1-post", repo, args.issue, "ae")
+        ae_url, ae_id = post_kind(repo, args.issue, "ae", ae_body, sha, args.branch,
+                                  ack_overlap=args.ack_overlap, ack_no_pr_required=args.ack_no_pr_required,
+                                  grant_on_main=grant_on_main(ae_body, sha),
+                                  merged_readonly=merged_readonly_once(), prod_run=prod_run)
         print(f"[l1-post] AE posted {ae_url}")
+        post_result.posted(ae_id, ae_url)
+        post_result.bind("l1-post", repo, args.issue, "sweep")
         record_queue_candidate(repo, args.issue, "ae")
         try:
-            sweep_url, _ = post_kind(repo, args.issue, "sweep", sweep_body, sha, args.branch, ack_overlap=args.ack_overlap)
+            sweep_url, sweep_id = post_kind(repo, args.issue, "sweep", sweep_body, sha, args.branch, ack_overlap=args.ack_overlap)
         except BaseException:
             # AC2: both bodies already passed validation together, so a
             # failure here is a posting-time fault (network, GitHub API,
@@ -5017,6 +5025,7 @@ def main() -> None:
             )
             raise
         print(f"[l1-post] sweep posted {sweep_url}")
+        post_result.posted(sweep_id, sweep_url)
         #: The candidate this leaves recorded is "sweep" -- the LAST kind
         #: posted in this atomic pair, and the one both QUEUE_KINDS["l3"]
         #: and a human reading the thread would treat as the current state
@@ -5111,7 +5120,7 @@ def main() -> None:
     if args.kind == "handoff":
         settle_ui_plans(repo, args.issue)  # harmonic-forge#1453 change 1
 
-    url, _ = post_kind(
+    url, comment_id = post_kind(
         repo, args.issue, args.kind, body, sha, args.branch,
         ack_overlap=args.ack_overlap, is_handoff_extra_checks=(args.kind == "handoff"),
         plan_first=(args.plan_first == "true"), ack_no_pr_required=args.ack_no_pr_required,
@@ -5124,8 +5133,9 @@ def main() -> None:
         retest_gate=(args.gate_result if args.kind == "retest" else None),
     )
     print(f"[l1-post] posted and refetched {url}")
+    post_result.posted(comment_id, url)
     record_queue_candidate(repo, args.issue, args.kind)
 
 
 if __name__ == "__main__":
-    _dry_run_failures.run(main, resolve_repo)
+    post_result.run("l1-post", lambda: _dry_run_failures.run(main, resolve_repo))
