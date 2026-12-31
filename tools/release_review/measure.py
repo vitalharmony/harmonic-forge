@@ -227,7 +227,11 @@ def state(now: datetime.datetime) -> list[dict]:
                 if not path.is_file():
                     continue
                 length = path.stat().st_size
-                files, size = files + 1, size + length
+            except OSError as exc:  # its folder cannot be entered, or it was removed under us
+                unlisted.append(exc)
+                continue
+            files, size = files + 1, size + length
+            try:
                 # An empty file is a marker (record_provenance.py makes them), and holds no record.
                 if length and path.suffix == ".json" and not entry.name.startswith(CONTENTS_NOT_READ):
                     expired += _expired(json.loads(path.read_text(encoding="utf-8")), now)
@@ -236,7 +240,7 @@ def state(now: datetime.datetime) -> list[dict]:
             except (OSError, ValueError):  # half written, or an expiry that is no time
                 unread += 1
         if shut := [exc for exc in unlisted if not isinstance(exc, FileNotFoundError)]:
-            rows.append(row("state", entry.name, HOST, unavailable(f"cannot list {shut[0]}")))
+            rows.append(row("state", entry.name, HOST, unavailable(f"cannot read {shut[0]}")))
             continue
         rows.append(row("state", entry.name, HOST, {
             "files": files, "bytes": size, "unread": unread,

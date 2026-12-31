@@ -87,21 +87,24 @@ class MeasureTests(Fixture):
         old = '"2026-12-01T00:00:00Z"'
         for name, text in (("marks/a.json", ""), ("marks/b.json", "{}"), ("words.json", '{"expires_at": "soon"}'),
                            ("both.json", f'{{"expires_at": null, "expires": {old}}}'),
-                           ("never.json", '{"expires_at": null}'), ("shut/a.json", "{}"), ("part/in/a.json", "{}")):
+                           ("never.json", '{"expires_at": null}'), ("shut/a.json", "{}"), ("part/in/a.json", "{}"),
+                           ("names/a.json", "{}")):
             self.write(self.state, name, text)
         (self.state / "gone.json").symlink_to(self.top / "nothing")
         self.write(self.state, "locked.json", "{}")
         for shut in (self.state / "shut", self.state / "part/in", self.state / "locked.json"):
             shut.chmod(0)
             self.addCleanup(shut.chmod, 0o700)
+        (self.state / "names").chmod(0o400)  # its files can be listed, not opened
+        self.addCleanup((self.state / "names").chmod, 0o700)
         rows = by_id(measure.state(NOW))
         self.assertEqual({name: rows[f"state:{name}"]["expired"] for name in ("marks", "both.json", "never.json", "gone.json")},
                          {"marks": 0, "both.json": 1, "never.json": 0, "gone.json": 0})
         self.assertEqual((rows["state:marks"]["files"], rows["state:marks"]["unread"]), (2, 0))
         for name in ("words.json", "locked.json"):
             self.assertIn("unavailable", rows[f"state:{name}"]["expired"])
-        for name in ("shut", "part"):
-            self.assertIn("cannot list", rows[f"state:{name}"]["unavailable"])
+        for name in ("shut", "part", "names"):
+            self.assertIn("cannot read", rows[f"state:{name}"]["unavailable"])
         removed = lambda top, onerror: onerror(FileNotFoundError(top)) or []  # it went while the run read it
         with mock.patch.object(measure.os, "walk", removed):
             self.assertEqual(by_id(measure.state(NOW))["state:marks"]["expired"], 0)
