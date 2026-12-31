@@ -887,6 +887,7 @@ def _authorize_batch(prompt: str, state_path: Path | None, session_id: str | Non
 def _grant_record_note(keys: list[str]) -> str:
     """What puts this grant on GitHub, where forge's `merge-record` check reads it
     (harmonic-forge#2242). This hook never waits on GitHub, so it only says so."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gh"))
     from _lane3_env import FORGE_REPO
     from batch_auth import REPO_PREFIXES
 

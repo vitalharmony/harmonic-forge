@@ -5,6 +5,7 @@ import io
 import json
 import os
 import re
+import subprocess
 import sys
 import tomllib
 import unittest
@@ -1082,6 +1083,18 @@ class BatchRearmTests(unittest.TestCase):
                     receipt = m.authorize_batch(line, state_path=tmp)
                 self.assertTrue(receipt.endswith(ends), receipt)
                 self.assertEqual("merge_grant.py" in receipt, ends == command)
+
+    def test_the_receipt_survives_the_live_hooks_own_path(self) -> None:
+        """This module's setUpModule puts tools/gh on the path, which the live hook does
+        not have at that point, so only a fresh process sees a missing one."""
+        state = Path(tempfile.mkdtemp()) / "state.json"
+        code = ("import sys, pathlib, expand_lane_shorthand as m; "
+                "print(m.authorize_batch('BATCH F1', state_path=pathlib.Path(sys.argv[1])))")
+        env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "CLAUDE_CODE_ENTRYPOINT")}
+        done = subprocess.run([sys.executable, "-c", code, str(state)], cwd=Path(m.__file__).parent,
+                              env={**env, "LANE": "1"}, capture_output=True, text=True, timeout=60)
+        self.assertIn("BATCH: authorized F1", done.stdout, done.stderr)
+        self.assertIn("merge_grant.py sync", done.stdout)
 
     def test_k5_a_non_operator_batch_line_never_rearms(self) -> None:
         import batch_auth as ba
