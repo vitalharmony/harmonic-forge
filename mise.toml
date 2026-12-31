@@ -334,6 +334,15 @@ set --
 python3 scripts/git_commit.py "$@"
 """
 
+[tasks.release-review]
+description = "Measure one release: range, preflight, scripts, ledger.json and diff.json under ~/Harmonic_Projects/reports/release-reviews (harmonic-forge#1788). Needs the operator's SCAN line and a fresh open-issues snapshot first."
+usage = '''
+arg "[args]" var=#true help="tools/release_review/review.py arguments verbatim, e.g. --to v0.6.0 --preflight-only"
+'''
+run = """
+eval python3 tools/release_review/review.py $usage_args
+"""
+
 [tasks.transaction-log]
 description = "Print the transaction-log view, rendered from git now (harmonic-forge#883). There is no transaction-log.md."
 usage = '''

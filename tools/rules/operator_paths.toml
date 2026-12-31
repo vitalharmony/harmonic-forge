@@ -27,6 +27,8 @@ globs = [
     "tools/memory/testdata/*",
     # telemetry
     "tools/telemetry/*",
+    # release-close review: its ledgers and reports are the operator's
+    "tools/release_review/*",
     # TE runner
     "tools/runner/*",
     # systemd units
