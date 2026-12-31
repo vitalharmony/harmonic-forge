@@ -40,7 +40,7 @@ with mock.patch.multiple(release_profile, VERSION=re.compile("0.y"), next_versio
 STEP_HEAD = re.compile(r"^\s*(\d+)\.\s+\*\*(.+?)\*\*", re.M)
 
 ORDER = ["Clean and current", "Milestone empty, read by number", "Branch",
-         "Notes source", "Consumer changes", "IDE retest", "Draft", "README and ROADMAP", "Commit",
+         "Notes source", "Consumer changes", "IDE retest", "Infographic", "Draft", "README and ROADMAP", "Commit",
          "Gate", "Consumer check",
          "Push", "CI", "Merge", "Adopter test green", "Tag",
          "Verify installed", "Later is empty", "Next milestone, then close", "Refinement pass",
@@ -133,6 +133,12 @@ REQUIRED = {
                    'A surface with no retest gets the label "Untested" and an empty last cell, and the notes '
                    "say so. One where any of the five failed gets \"Not supported:\" and what failed, with the "
                    "same empty cell and note."],
+    "Infographic": ["Read the log from the Notes source step for changes to the rules and tools",
+                    "Show the operator `before.png` and `after.png` from the scratch folder with the draft notes. "
+                    "This is part of that stop and adds no other.",
+                    "If the page is not ready, for any reason, put the published page back with "
+                    "`git restore --source=origin/main infographic/machine.html` and go on. It keeps its "
+                    "older date, the notes say so in one line, and it never blocks the tag."],
     "Draft": ["release-notes/v0.y.0.md",
               "one issue count for each `state_reason` in the snapshot from the Notes source step (`completed`, "
               "`not_planned`, `duplicate`), which must add up to its items that are not pull "
