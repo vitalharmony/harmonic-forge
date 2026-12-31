@@ -125,6 +125,8 @@ CORPUS: tuple[CorpusFile, ...] = (
     # form.
     CorpusFile("rules/universal-claude.md", Routing.ALWAYS),
     CorpusFile("rules/universal-lane1.md", Routing.BY_LANE, lane="1"),
+    # Three rules bind Lane 1's own posts (R-0405, R-0470, R-0471).
+    CorpusFile("rules/testing-gate.md", Routing.BY_LANE, lane="1"),
     CorpusFile("rules/testing-gate.md", Routing.BY_LANE, lane="3"),
     # Repo-scoped, not lane-scoped: vendor-neutral direction for agents working
     # *inside* the forge repo ("Editing the platform from inside the platform is
@@ -486,13 +488,13 @@ def resolve_lane(env: dict[str, str], cwd: str) -> tuple[str, str]:
     session *"You are LANE=1"*. That session stopped and asked the operator
     whether it was Lane 1 -- twice.
 
-    **The blast radius is asymmetric, and worse for Lane 3 than for Lane 2.**
-    Only two corpus files are `BY_LANE`: `universal-lane1.md` (lane 1) and
-    `testing-gate.md` (lane 3). Lane 2 has none of its own, so a Lane 2
-    session mislabelled as Lane 1 is handed one file it does not need and
-    loses nothing. A **Lane 3** job mislabelled as Lane 1 loses
-    `testing-gate.md` -- the gate's own rules, dropped from the reload list of
-    the lane whose entire job is the gate.
+    **A Lane 3 job mislabelled as Lane 2 loses the gate's own rules.**
+    The `BY_LANE` corpus files are `universal-lane1.md` (lane 1) and
+    `testing-gate.md` (lanes 1 and 3). Lane 2 has none of its own, so a Lane 2
+    session mislabelled as Lane 1 is handed two files it does not need and
+    loses nothing. A Lane 3 job mislabelled as Lane 1 is handed one file it
+    does not need and loses nothing. A Lane 3 job mislabelled as Lane 2 loses
+    `testing-gate.md`.
 
     Three sources, because two would collapse a routine case into a bug
     report:
