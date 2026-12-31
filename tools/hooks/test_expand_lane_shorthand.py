@@ -1372,6 +1372,14 @@ class ResumeMarker(unittest.TestCase):
         os.environ.pop("CLAUDE_CODE_ENTRYPOINT", None)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
+        self.resume_path = Path(tmp.name) / "custom projects" / "testplan" / "lane3-resume.md"
+        self.resume_path.parent.mkdir(parents=True)
+        self.resume_path.write_text("queue", encoding="utf-8")
+        config = Path(tmp.name) / "xdg" / "harmonic-forge"
+        config.mkdir(parents=True)
+        self.instance = config / "instance.toml"
+        self.instance.write_text(f'projects_root = "{self.resume_path.parents[1]}"\n', encoding="utf-8")
+        os.environ["XDG_CONFIG_HOME"] = str(config.parent)
         manifest = Path(tmp.name) / "projects.toml"
         manifest.write_text(self.FIXTURE, encoding="utf-8")
         os.environ["FORGE_PROJECTS_MANIFEST"] = str(manifest)
@@ -1439,10 +1447,49 @@ class ResumeMarker(unittest.TestCase):
         for lane in ("1", "2", "3"):
             with self.subTest(lane=lane):
                 receipt = self.resume("RESUME Z", lane=lane)
-                self.assertIn(f"resume note beta Lane {lane}", receipt)
+                note = str(self.resume_path) if lane == "3" else f"beta Lane {lane}"
+                self.assertIn(f"resume note {note}", receipt)
                 self.assertTrue(receipt.endswith(self.BELT_STEP + " " + self.REMINDER), receipt)
                 self.assertNotIn("--repo", receipt)
                 self.assertNotIn("belt_plan.py", receipt)
+
+    def test_lane3_fixed_resume_path(self) -> None:
+        for prompt in ("RESUME", "RESUME Q", "RESUME Z"):
+            with self.subTest(prompt=prompt):
+                self.assertEqual(self.resume(prompt, "3"),
+                                 f"RESUME: resume note {self.resume_path}; "
+                                 f"{self.BELT_STEP} {self.REMINDER}")
+
+    def test_other_lanes_keep_exact_receipts(self) -> None:
+        belt = f"; {self.BELT_STEP} {self.REMINDER}"
+        for lane, prompt, expected in (
+            ("1", "RESUME", "RESUME REFUSED: Lane 1 sessions are split by repo; "
+             "type RESUME <letter>, one of Q, Z (the letter picks the resume note)."),
+            ("1", "RESUME Q", "RESUME: resume note alpha Lane 1" + belt),
+            ("2", "RESUME", "RESUME: resume note this checkout Lane 2" + belt),
+            ("2", "RESUME Q", "RESUME: resume note alpha Lane 2" + belt),
+            (None, "RESUME", "RESUME: resume note no-lane (the latest no-lane note); "
+             "no belt. " + self.REMINDER),
+            (None, "RESUME Q", "RESUME: resume note no-lane (the latest no-lane note for alpha); "
+             "no belt. " + self.REMINDER),
+        ):
+            with self.subTest(lane=lane, prompt=prompt):
+                self.assertEqual(self.resume(prompt, lane), expected)
+
+    def test_lane3_missing_resume_path(self) -> None:
+        self.resume_path.unlink()
+        receipt = self.resume("RESUME", "3")
+        self.assertIn(f"{self.resume_path} is missing", receipt)
+        self.assertIn("queue could not be rebuilt", receipt)
+        self.assertIn("never report it as empty", receipt)
+        self.assertTrue(receipt.endswith(self.BELT_STEP + " " + self.REMINDER))
+
+    def test_lane3_unset_projects_root(self) -> None:
+        self.instance.write_text("", encoding="utf-8")
+        receipt = self.resume("RESUME Q", "3")
+        self.assertIn("projects_root is not set", receipt)
+        self.assertIn("instance.toml", receipt)
+        self.assertTrue(receipt.endswith(self.BELT_STEP + " " + self.REMINDER))
 
     def test_a_letter_no_manifest_entry_declares_is_refused(self) -> None:
         receipt = self.resume("RESUME X")

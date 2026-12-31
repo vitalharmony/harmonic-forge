@@ -361,6 +361,10 @@ CONSUMERS = (
              "test_row_fence_testplan",
              ((_FENCE, 'TESTPLAN_ROOT = roots.under_projects("testplan", resolved=True)'),
               (_FENCE, "path = roots.under_projects(sub)"))),
+    Consumer("Lane 3 RESUME note", "expand_lane_shorthand.authorize_resume",
+             "test_row_lane3_resume",
+             (("tools/hooks/expand_lane_shorthand.py",
+               'path = roots.under_projects("testplan", "lane3-resume.md")'),)),
     Consumer("fence MEMORY", "block_lane1_status_claims.py hook, LANE=3",
              "test_row_fence_memory",
              ((_FENCE, 'MEMORY_ROOT = roots.under_projects("operator-memory", resolved=True)'),)),
@@ -407,6 +411,7 @@ CONSUMERS = (
 #: pointed at an unrelated test fails instead of passing on the name alone.
 ROW_PROBES = {
     "test_row_fence_testplan": "self.fence(",
+    "test_row_lane3_resume": "authorize_resume",
     "test_row_fence_memory": "self.fence(",
     "test_row_fence_aliased_memory": "self.fence(",
     "test_row_impl_worktree": "is_impl_worktree",
@@ -446,6 +451,19 @@ class TC8ConsumerTable(RootsCase):
             else:
                 self.assertEqual(got, {inside: "deny", legacy: "deny"})
                 self.assertIn("<projects root>/testplan", self.reason(denied))
+
+    def test_row_lane3_resume(self) -> None:
+        path = self.root / "testplan" / "lane3-resume.md"
+        path.write_text("queue", encoding="utf-8")
+        code = ("import os; os.environ.pop('CLAUDE_CODE_ENTRYPOINT', None)\n"
+                "import expand_lane_shorthand as m\n"
+                "print(m.authorize_resume('RESUME', '3'))")
+        for state in self.states():
+            proc = self.py(code)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            expected = str(path) if state == "set" else "projects_root is not set"
+            self.assertIn(expected, proc.stdout)
+            self.assertIn("; belt:", proc.stdout)
 
     def test_row_fence_memory(self) -> None:
         lesson = str(self.root / "operator-memory" / "feedback_x.md")

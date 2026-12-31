@@ -1393,8 +1393,8 @@ def _authorize_park(prompt, session_id, lane, now, dry_run=False):
 
 #: `RESUME [<letter>]` (harmonic-forge#1949): the operator's restart after
 #: `/clear`, FORCE's placement. The letter is a repo's issue prefix (the F in
-#: F1949), resolved through `projects.toml`, and it picks the resume note and
-#: nothing else: the belt's scope is `belt_plan.py`'s own (D15a), so the receipt
+#: F1949), resolved through `projects.toml`, and it picks the resume note
+#: except in Lane 3, which has one shared note. The letter changes nothing else: the belt's scope is `belt_plan.py`'s own (D15a), so the receipt
 #: carries no belt argv (sticky-wicket REFORGE, operator Q8). It writes nothing,
 #: and `grant_reference.py` returns the steps from
 #: `rules/lane-tooling-reference.md` § `RESUME`, their only copy.
@@ -1464,7 +1464,22 @@ def _authorize_resume(prompt, lane, dry_run=False):
         mine = f" for {project.name}" if project else ""
         return (f"RESUME: resume note no-lane (the latest no-lane note{mine}); no belt. "
                 f"{_RESUME_REMINDER}")
-    note = f"{project.name if project else 'this checkout'} Lane {lane}"
+    if lane == "3":
+        settings = str(Path(__file__).resolve().parent.parent / "settings")
+        if settings not in sys.path:
+            sys.path.insert(0, settings)
+        import roots
+        path = roots.under_projects("testplan", "lane3-resume.md")
+        if path is None:
+            note = ("unavailable: projects_root is not set; set it in instance.toml. "
+                    "Say the queue could not be rebuilt; never report it as empty")
+        else:
+            note = str(path)
+            if not path.is_file():
+                note += (" is missing. Say the queue could not be rebuilt; "
+                         "never report it as empty")
+    else:
+        note = f"{project.name if project else 'this checkout'} Lane {lane}"
     return (f"RESUME: resume note {note}; belt: run belt-and-suspenders per its skill. "
             f"{_RESUME_REMINDER}")
 
