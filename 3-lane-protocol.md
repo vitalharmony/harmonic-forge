@@ -155,7 +155,7 @@ See the project's own rules file (e.g. HRSE2's
 triggered and scoped.*
 
 <!-- R-0153 -->
-- Given a short trigger (e.g. "implement #N") rather than pasted content,
+- Given a short trigger (e.g. `Implement H<N>`) rather than pasted content,
   **fetches the issue and Lane 1's handoff comment from GitHub directly**
   (`gh api repos/OWNER/REPO/issues/N/comments --paginate --jq '.[].body'`,
   REST — see harmonic-forge#220) before doing anything else — same
@@ -932,7 +932,7 @@ was unconditionally blocked, an accidental asymmetry, not a design). This
 lets the human
 operator (HITL) drive the loop with short, canonical trigger phrases
 instead of relaying pasted content between tools. Every trigger names the
-issue explicitly (`#N`) — multiple issues can be in flight at once, and an
+issue explicitly (`H<N>`) — multiple issues can be in flight at once, and an
 unnumbered trigger is ambiguous. Some triggers go to Lane 1; others go
 directly to Lane 2 or Lane 3 in their own respective interfaces, and Lane 1
 never sees them or acts on them.
@@ -1292,48 +1292,56 @@ Assumptions live in the handoff comment, and the shorthand hook's truncated
 preview is not the document.
 <!-- /R-0212 -->
 
+Where a step has a typed trigger and a belt event, either one starts it, and
+where the lane's belt is armed the event is enough. `H<N>` is the issue key with
+its repo's letter (`rules/lane-shorthand.md` § Repo prefixes). An event never
+replaces what the operator decides: the AE (unless R-0374 or R-0378 lets Lane 1
+post it), the ruling in step 5 and the close in step 6.
+
 <!-- R-0213 -->
-1. **Lane 1** diagnoses and posts a handoff comment on issue #N (and
+1. **Lane 1** diagnoses and posts a handoff comment on the issue (and
    displays it in chat). No trigger needed — this happens unprompted once
    diagnosis is done.
 <!-- /R-0213 -->
 <!-- R-0214 -->
-2. **HITL says "Implement #N"** (→ Lane 2). Lane 2 fetches the issue and
-   Lane 1's handoff comment from GitHub itself and implements it, posting
-   its own completion report as a comment on #N. **For a plan-first issue
-   (see § Plan-First Implementation), this trigger is never sent first —
-   HITL sends "Plan #N" instead** (step 2a below); "Implement #N" for that
-   issue only follows a PROCEED/PROCEED WITH NAMED CHANGES verdict. Real
-   incident this fixes: on HRSE2 #236, the handoff's own bolded stop
-   instruction was overridden in practice because "Implement #N" — the
-   literal, most recent go-signal — contradicts a "but plan first" caveat
-   living in the same comment. Two distinct trigger words remove the
-   contradiction instead of relying on Lane 2 resolving it correctly every
-   time (see ADR-005).
+2. **`Implement H<N>`, or a belt event with `owes=implement`** (→ Lane 2).
+   Lane 2 fetches the issue and Lane 1's handoff comment from GitHub itself
+   and implements it, posting its own completion report as a comment on the
+   issue. **For a plan-first issue (see § Plan-First Implementation), this
+   trigger is never sent first — `Plan H<N>` is sent instead** (step 2a
+   below); `Implement H<N>` for that issue only follows a PROCEED/PROCEED
+   WITH NAMED CHANGES verdict. Real incident this fixes: on HRSE2 #236, the
+   handoff's own bolded stop instruction was overridden in practice because
+   the literal, most recent go-signal was "implement", which contradicts a
+   "but plan first" caveat living in the same comment. Two distinct trigger
+   words remove the contradiction instead of relying on Lane 2 resolving it
+   correctly every time (see ADR-005).
 <!-- /R-0214 -->
 <!-- R-0215 -->
-   - **2a. HITL says "Plan #N"** (→ Lane 2, plan-first issues only). Lane 2
-     fetches the issue and Lane 1's handoff — which for a plan-first issue
-     carries an Implementation Spec section explicitly marked withheld
-     rather than an absent one (see § Plan-First Implementation; hrse#980
-     corrected this text, which used to say "contains no Implementation
-     Spec section yet" and instructed authors to produce artifacts
-     `l1_post.py` rejects) — and posts its implementation plan as a comment,
-     then stops. There is nothing to implement from yet, so nothing to
-     skip ahead into.
+   - **2a. `Plan H<N>`, or a belt event with `owes=plan`** (→ Lane 2,
+     plan-first issues only). Lane 2 fetches the issue and Lane 1's handoff —
+     which for a plan-first issue carries an Implementation Spec section
+     explicitly marked withheld rather than an absent one (see § Plan-First
+     Implementation; hrse#980 corrected this text, which used to say
+     "contains no Implementation Spec section yet" and instructed authors to
+     produce artifacts `l1_post.py` rejects) — and posts its implementation
+     plan as a comment, then stops. There is nothing to implement from yet,
+     so nothing to skip ahead into.
 <!-- /R-0215 -->
 <!-- R-0216 -->
-   - **2b. HITL relays "Plan up for #N"** (→ Lane 1, plan-first issues
-     only, once Lane 2's plan comment from step 2a exists). Lane 1 invokes
+   - **2b. Lane 2's posted plan (`L2S`), or a belt event with
+     `owes=plan-review`** (→ Lane 1, plan-first issues only). Lane 1 invokes
      `pitch-inspection` in plan-review mode and posts the verdict, then
      (if PROCEED/PROCEED WITH NAMED CHANGES) posts the withheld
      Implementation Spec as a follow-up comment — see § Plan-First
-     Implementation for the full process. Only after that does HITL send
-     "Implement #N".
+     Implementation for the full process. Only after that does Lane 2
+     implement: on `Implement H<N>`, or on seeing the posted Implementation
+     Spec through its comment watch. The verdict comment alone is not a start
+     signal.
 <!-- /R-0216 -->
 <!-- R-0217 -->
-3. **HITL says "Lane 2 done for #N"** (→ Lane 1). Lane 1 checks the **full
-   working-tree diff** (`git status` / `git diff` across the whole repo,
+3. **Lane 2's completion (`L2D`), or a belt event with `owes=review`**
+   (→ Lane 1). Lane 1 checks the **full working-tree diff** (`git status` / `git diff` across the whole repo,
    not just the files the handoff predicted) against the handoff's
    affected-files list and acceptance criteria — flagging scope creep for
    *anything* touched outside what was specified, including new untracked
@@ -1352,29 +1360,31 @@ preview is not the document.
    does that lane's actual job instead of a lightweight check on it. This
    happened for real: Lane 1 ran the full Playwright suite #159 had just
    built (which exists specifically to give Lane 3 real interactive
-   verification) as part of a routine "Lane 2 done" review, diluting the
+   verification) as part of a routine completion review, diluting the
    reason Lane 3's independent, HITL-gated execution exists. Same family
    as the Lane 2/Lane 3 data-execution-authority split above — once a
    capability is designated to one lane, another lane doesn't borrow it
    for convenience, no matter how tempting it is when the tooling is new.
 <!-- /R-0217 -->
 <!-- R-0218 -->
-   - **If a problem is found:** Lane 1 posts a correction comment on #N
-     specifying exactly what Lane 2 needs to fix, and reports this to HITL
-     instead of proceeding. Once addressed, HITL re-triggers with
-     **"Reimplement #N"** (distinct from the first-pass **"Implement #N"**
-     — this word specifically signals a correction loop, not new work),
-     looping back to step 2.
+   - **If a problem is found:** Lane 1 posts a correction with
+     `l1-post --kind rework --rework-kind correction`, specifying exactly
+     what Lane 2 needs to fix, and reports this to HITL instead of
+     proceeding. The belt queues it for Lane 2 (`owes=fix`); where no belt
+     runs, HITL types `Fix H<N>`, a different word from `Implement H<N>`
+     because it signals a correction loop, not new work. Either way it loops
+     back to step 2.
 <!-- /R-0218 -->
 <!-- R-0219 -->
-   - **If confirmed clean:** Lane 1 drafts a second comment addressed to
-     Lane 3 (carrying any caveats the review turned up) and posts it to
-     #N, then tells HITL it's ready.
+   - **If confirmed clean:** Lane 1 posts a `ready-for-l3` comment addressed
+     to Lane 3, carrying any caveats the review turned up, then tells HITL
+     it is ready, because a Codex Lane 3 has no belt to see it.
 <!-- /R-0219 -->
 <!-- R-0220 -->
-4. **HITL says "Spec H<N>"** (→ Lane 3). Lane 3 fetches the issue body,
-   Lane 1's original handoff comment, and Lane 1's Lane-3-addressed
-   comment from step 3 — never Lane 2's comment — via
+4. **`Spec H<N>`, or a belt event with `owes=spec`** (→ Lane 3; equivalent,
+   harmonic-forge#851). Lane 3 fetches the issue body, Lane 1's original
+   handoff comment, and Lane 1's Lane-3-addressed comment from step 3 —
+   never Lane 2's comment — via
    `harmonic-forge/tools/gh/fetch_lane1_context.py` (harmonic-forge#254),
    never a manual `gh` read of the full thread, which exposes Lane 2's
    comment before a session can self-censor it (the repeat-violation
@@ -1382,18 +1392,21 @@ preview is not the document.
    structurally). Lane 3 derives a test spec from that output and submits
    it for HITL approval (`templates/hitl-test-review.md`) before executing
    anything. After approval, Lane 3 executes and posts its gate report as
-   a comment on #N. A `queued-for-l3 kind=ready-for-l3 owes=spec` belt event
-   (harmonic-forge#851) is equivalent to "Spec H<N>".
+   a comment on the issue.
 <!-- /R-0220 -->
 <!-- R-0449 -->
    A test case, precondition or AC that Lane 1 adds in a `kind=rework` comment is restated in that issue's `ready-for-l3`, because `fetch_lane1_context.py` does not give Lane 3 rework comments.
 <!-- /R-0449 -->
 <!-- R-0221 -->
-5. **HITL says "Lane 3 done for #N"** (→ Lane 1). Lane 1 reads #N's Lane 3
+5. **Lane 3's gate result: `L3P`, `L3F` or `L3B`** (→ Lane 1). A FAIL also
+   arrives as a belt event with `owes=fail-review`; a PASS or BLOCKED arrives
+   as a comment-watch line. While a sticky-wicket is owed (R-0236), the event
+   is `owes=sticky-wicket` or `owes=sticky-wicket-xf` instead, for a BLOCKED
+   too, and that step comes first. Lane 1 reads the issue's Lane 3
    gate comment, confirms every claim is backed by live execution (not
    source-code reasoning) **by inspecting each check's attached evidence
    artifact, not by trusting the prose claim** (see `rules/testing-gate.md`
-   rule 3), checks for protocol adherence (Lane 3 avoided
+   rule 4), checks for protocol adherence (Lane 3 avoided
    Lane 2's comment before writing its spec, and did not implement any fix
    itself during its style/refactor pass — see `rules/testing-gate.md`),
    and independently spot-verifies at least one claim live if anything is
@@ -1401,13 +1414,16 @@ preview is not the document.
 <!-- /R-0221 -->
 <!-- R-0222 -->
    - **If a problem is found:** Lane 1 reports the specific issue to HITL
-     with a recommendation on whether it routes back to Lane 2 (an
-     implementation bug — HITL says **"Reimplement #N"**, loop to step 2)
-     or requires Lane 3 to re-test (a gate/spec issue — HITL says
-     **"Retest #N"**, distinct from the first-pass **"Spec H<N>"**, loop to
-     step 4). HITL decides which. Lane 1 records a Retest with
+     with a recommendation on where it routes, and HITL decides which. An
+     implementation bug goes back to Lane 2 as a `rework` (loop to step 2).
+     A gate or spec issue goes back to Lane 3 for a re-test (loop to
+     step 4): Lane 1 records it with
      `l1-post --kind retest --gate-result <id>` (harmonic-forge#1694), naming
-     the newest Lane 3 gate report (FAIL or BLOCKED); the record admits a
+     the newest Lane 3 gate report (FAIL or BLOCKED). The record queues
+     nothing. When the test spec itself must change, Lane 1 then posts the
+     correction: in a new `ready-for-l3` (Lane 3's `owes=spec`), or once the
+     branch is merged, in a `lane-comment`, and HITL types `Spec H<N>`. A
+     fresh AE and sweep are owed before Lane 3 runs again. The record admits a
      `lane1-rebase` and grants no gate authority.
 <!-- /R-0222 -->
 <!-- R-0223 -->
@@ -1957,7 +1973,7 @@ Plan-first is required when any of:
 2. The implementation's own operation mutates git state or live data (same
    condition as `pitch-inspection` trigger 3), whether or not the issue is
    under the Tooling Exception.
-3. HITL explicitly says "Plan-first #N."
+3. HITL explicitly says `Plan-first H<N>`.
 <!-- /R-0244 -->
 
 <!-- R-0379 -->
@@ -1986,8 +2002,8 @@ self-restraint failure — the spec simply isn't there yet.
 
 <!-- R-0246 -->
 **Process — one extra relay, never a full round-trip:**
-- On "Plan #N" (see § HITL Gate Language step 2a) for a plan-first issue,
-  Lane 2 posts its implementation plan as a comment on #N — covering, at
+- On `Plan H<N>` or `owes=plan` (see § HITL Gate Language step 2a), Lane 2
+  posts its implementation plan as a comment on the issue — covering, at
   minimum, its resolution of each delegated judgment call and the
   failure/cleanup paths of any git- or data-mutating mechanics — and
   **stops.** The plan is a natural prefix of work Lane 2 was doing anyway
@@ -1995,18 +2011,20 @@ self-restraint failure — the spec simply isn't there yet.
   marginal cost is one comment.
 <!-- /R-0246 -->
 <!-- R-0247 -->
-- HITL relays "Plan up for #N" (→ Lane 1). Lane 1 invokes `pitch-inspection`
+- Lane 2's posted plan (`L2S`, or `owes=plan-review`) is the trigger for
+  Lane 1 (§ HITL Gate Language step 2b). Lane 1 invokes `pitch-inspection`
   in **plan-review mode** (see `agents/pitch-inspection.md`), passing the
   original handoff plus Lane 2's plan; the review covers only the delta
   Lane 2 introduced, not a re-review of the whole handoff. Lane 1 posts the
-  verdict as a single comment on #N. This is a Claude-side subagent call —
+  verdict as a single comment on the issue. This is a Claude-side subagent call —
   no gate cycle needed.
 <!-- /R-0247 -->
 <!-- R-0248 -->
 - **PROCEED / PROCEED WITH NAMED CHANGES:** Lane 1 posts the withheld
   Implementation Spec as a follow-up comment (incorporating any named
-  changes), then HITL sends **"Implement #N"** — now unambiguous, since it
-  is only ever sent after a verdict exists. Lane 2 implements from the
+  changes). Lane 2 then starts on **`Implement H<N>`**, or on seeing that
+  spec comment through its comment watch, never on the verdict comment, which
+  is posted first. Lane 2 implements from the
   newly-posted spec — no re-submission, no second review pass. **REFORGE:**
   the named flaw goes back to Lane 2 for one revised plan; if the second
   plan still draws REFORGE, that is an escalation to HITL, never a third
