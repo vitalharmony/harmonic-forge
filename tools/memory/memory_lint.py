@@ -16,7 +16,7 @@ reads or writes. The lint ran, reported, and exited 0 against an inert copy.
 EXIT-CODE CONTRACT
 ------------------
 Default invocation is REPORT-ONLY and exits 0. `--gate` is what turns the cap
-check and Checks 1/4/5 into exit-1 conditions.
+check and Checks 1/4/5/11/12 into exit-1 conditions.
 
 That split is the whole design, and the reason is worth stating: the store is
 grown by the harness, not by any branch. A live-pinned exit-1 check is one that
@@ -53,6 +53,15 @@ MAX_INDEX_LINES = 200
 WARN_FRACTION = 0.80
 #: What R-0489 allows a resume note, in characters.
 MAX_RESUME_CHARS = 8000
+#: What each `## ` section of `MEMORY.md` may use, in bytes with its heading. The whole-file
+#: cap alone lets one section take all of it (harmonic-forge#1786). Every section not named
+#: here shares `OTHER_SECTIONS_BUDGET`, so a renamed heading does not escape its budget.
+SECTION_BUDGETS = {
+    "Session-start reminders": 7000,
+    "Feedback — hard stops": 14000,
+    "Other groups (read on demand)": 2500,
+}
+OTHER_SECTIONS_BUDGET = 1000
 
 
 def memory_files(store: Path) -> list[Path]:
@@ -337,6 +346,52 @@ def check_index_cap(store: Path) -> tuple[list[str], list[str]]:
 
 
 # ---------------------------------------------------------------------------
+# Check 11 — each section's share of MEMORY.md
+# ---------------------------------------------------------------------------
+
+def index_sections(text: str) -> dict[str, int]:
+    """The bytes under each `## ` heading, the heading included. One inside a code fence
+    counts too, so no fence can hide a section. What comes before the first heading is the
+    whole-file cap's alone."""
+    sizes: dict[str, int] = {}
+    name = None
+    for line in text.splitlines(keepends=True):
+        if line.startswith("## "):
+            name = line[3:].strip()
+        if name is not None:
+            sizes[name] = sizes.get(name, 0) + len(line.encode("utf-8"))
+    return sizes
+
+
+def check_section_budgets(store: Path) -> list[str]:
+    sizes = index_sections(_index_text(store))
+    others = {name: size for name, size in sizes.items() if name not in SECTION_BUDGETS}
+    findings = [f"MEMORY.md § {name}: {sizes[name]} bytes, over its {budget}-byte budget"
+                for name, budget in SECTION_BUDGETS.items() if sizes.get(name, 0) > budget]
+    if sum(others.values()) > OTHER_SECTIONS_BUDGET:
+        findings.append(f"MEMORY.md § {', '.join(others)}: {sum(others.values())} bytes, over the "
+                        f"{OTHER_SECTIONS_BUDGET} that sections with no budget of their own share")
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 12 — index lines whose lesson is now a rule
+# ---------------------------------------------------------------------------
+
+def check_promoted_lines(store: Path) -> list[str]:
+    """Only `MEMORY.md`, which every session loads. An `INDEX-*.md` line keeps the memory linked."""
+    findings = []
+    for name in dict.fromkeys(_memory_links(_index_text(store))):
+        try:
+            text = (store / name).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue  # check 2 reports a dead link
+        if rule := field(_parse_frontmatter(text), "promoted").strip():
+            findings.append(f"{name}: promoted to {rule}; move its line from MEMORY.md to an INDEX-*.md")
+    return findings
+
+
+# ---------------------------------------------------------------------------
 # Check 10 — the current resume notes (report-only, never exit 1)
 # ---------------------------------------------------------------------------
 
@@ -454,6 +509,8 @@ def run(store: Path, gate: bool, today: date | None = None) -> int:
         ("Check 4 — broken [[slug]] refs", broken),
         ("Check 5 — missing frontmatter", check_missing_frontmatter(store)),
         ("Check 6 — index load cap", cap_findings),
+        ("Check 11 — section budgets", check_section_budgets(store)),
+        ("Check 12 — promoted lines in the index", check_promoted_lines(store)),
     ]
     advisory: list[tuple[str, list[str]]] = [
         ("Check 3 — stale project memories", check_stale_projects(store)),

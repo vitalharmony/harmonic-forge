@@ -471,6 +471,65 @@ class ResumeNotes(unittest.TestCase):
                 self.assertIn("/no/resume.md: called LATEST", done.stdout)
 
 
+class IndexShare(unittest.TestCase):
+    """harmonic-forge#1786: a section keeps to its budget, and a promoted lesson leaves `MEMORY.md`."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.store = Path(tmp.name) / "s"
+        shutil.copytree(CLEAN, self.store)
+
+    def add(self, text: str) -> None:
+        index = self.store / "MEMORY.md"
+        index.write_text(index.read_text(encoding="utf-8") + text, encoding="utf-8")
+
+    def section(self, name: str, size: int) -> str:
+        """A section of exactly `size` bytes, most of them in two-byte characters."""
+        head = f"## {name}\n"
+        room = size - len(head.encode()) - 1
+        return head + "x" * (room % 2) + "é" * (room // 2) + "\n"
+
+    def test_the_budgets_fit_the_load_cap(self) -> None:
+        self.assertLessEqual(sum(lint.SECTION_BUDGETS.values()) + lint.OTHER_SECTIONS_BUDGET, lint.MAX_INDEX_BYTES)
+
+    def test_a_section_over_its_budget_fails_only_under_gate_and_is_named(self) -> None:
+        name = "Other groups (read on demand)"
+        self.add(self.section(name, lint.SECTION_BUDGETS[name] + 1) + "## Later\n")
+        for args, code in (((), 0), (("--gate",), 1)):
+            done = _run("--store", str(self.store), *args)
+            self.assertEqual(done.returncode, code, done.stdout + done.stderr)
+            self.assertIn(f"MEMORY.md § {name}: 2501 bytes, over its 2500-byte budget", done.stdout)
+
+    def test_a_section_at_its_budget_is_fine(self) -> None:
+        for name, budget in lint.SECTION_BUDGETS.items():
+            self.add(self.section(name, budget))
+        self.assertEqual(lint.check_section_budgets(self.store), [])
+
+    def test_a_renamed_section_does_not_escape(self) -> None:
+        self.add(self.section("Hard stops, renamed", 600) + self.section("Another", 401))
+        found = lint.check_section_budgets(self.store)
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("Hard stops, renamed, Another: 1001 bytes", found[0])
+
+    def test_no_code_fence_hides_a_section(self) -> None:
+        for fence in ("```\nx\n```\n", "```\nx\n  ```\n", "```x``` y\n", "```\n"):
+            with self.subTest(fence=fence):
+                self.assertEqual(lint.index_sections(f"## A\n{fence}## B\n"), {"A": 5 + len(fence), "B": 5})
+
+    def test_a_dead_link_does_not_stop_the_promoted_check(self) -> None:
+        self.add("- [Gone](feedback_gone.md)\n- [Alpha rule](feedback_alpha.md)\n")
+        self.assertEqual([line.split(":")[0] for line in lint.check_promoted_lines(self.store)], ["feedback_alpha.md"])
+
+    def test_a_promoted_line_fails_only_under_gate_and_an_overflow_line_is_fine(self) -> None:
+        self.assertEqual(lint.check_promoted_lines(self.store), [])  # INDEX-promoted.md links it
+        self.add("- [Alpha rule](feedback_alpha.md) — back in the index\n")
+        for args, code in (((), 0), (("--gate",), 1)):
+            done = _run("--store", str(self.store), *args)
+            self.assertEqual(done.returncode, code, done.stdout + done.stderr)
+            self.assertIn("feedback_alpha.md: promoted to R-0006", done.stdout)
+
+
 class ExitContract(unittest.TestCase):
     """TC8, plus the half of the contract the handoff states but does not test."""
 
@@ -964,7 +1023,7 @@ class LearningOff(unittest.TestCase):
         for store in (CLEAN, AGING):
             on = self._checks(self._report(store, "operator")[1])
             self.assertEqual(sorted(k.split(" — ")[0] for k in on),
-                             ["Check 1", "Check 10", "Check 2", "Check 3", "Check 4", "Check 4", "Check 5",
+                             ["Check 1", "Check 10", "Check 11", "Check 12", "Check 2", "Check 3", "Check 4", "Check 4", "Check 5",
                               "Check 6", "Check 6", "Check 7", "Check 8", "Check 9"])
             for value in ("learning", "belt", "none"):
                 with self.subTest(store=store.name, value=value):

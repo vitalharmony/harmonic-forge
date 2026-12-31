@@ -88,7 +88,32 @@ is wired, runs, and says nothing while looking healthy.
 | 5 | Missing frontmatter | yes |
 | 6 | `MEMORY.md` load cap (200 lines / 25 KB, warn at 80%) | yes |
 | 7 | Staleness: dead `mise run` tasks, script paths, `R-NNNN`, retired board fields | no — report-only |
+| 11 | A `MEMORY.md` section over its budget (`SECTION_BUDGETS`; sections not named there share 1,000 bytes) | yes |
+| 12 | A `MEMORY.md` line for a memory that carries `promoted:`. Move the line to a linked `INDEX-*.md` | yes |
 | 10 | A resume note that a `MEMORY.md` line calls `LATEST`: over 8,000 characters, more than one `## Current state` section, or not readable from that line (R-0489) | no — report-only |
+
+### Section budgets
+
+The harness loads the first 200 lines or 25,000 bytes of `MEMORY.md`, so the file has one
+hard limit and each section a share of it:
+
+| Section | Bytes |
+|---|---|
+| Session-start reminders | 7,000 |
+| Feedback — hard stops | 14,000 |
+| Other groups (read on demand) | 2,500 |
+| every other section, together | 1,000 |
+
+### The store's commits
+
+Sessions only write files. `forge-memory-commit.timer` runs `commit_store.py` once an hour: it
+commits every change in the store's own git repository, with a generated message. It leaves out a
+file whose text has the shape of a key (`secret_scan.py`'s fixed shapes), or a folder that is a git
+repository of its own, names it, and exits 1. It commits nothing while a file has an unresolved
+conflict. It never pushes. A second run of the script waits for the first, but git's own `index.lock`
+is still a refusal. To see what a run would do, give it a copy of the store with `--store`. The
+copy must be a real folder with its own `.git` folder: a copied symlink or `.git` file still leads to
+the original. A failed run shows in `systemctl --user --failed`, and Lane 1's session start says so.
 
 ### Check 4 and the two naming conventions
 

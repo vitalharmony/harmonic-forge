@@ -12,6 +12,8 @@
 * A given set of triggers is injected at most once per 24 hours. The
   suppression state sits beside fold_due's marker, so a tick loop is not
   nagged.
+* A session start also says when the hourly commit of the memory store failed
+  on its last run (harmonic-forge#1786), whether or not a fold is owed.
 
 It always exits 0: a notice about owed work must never break a prompt.
 """
@@ -35,6 +37,21 @@ FOLD_DUE = _HERE.parent / "memory" / "fold_due.py"
 PROCEDURE = ("Queue it behind your current task (this is not a belt event; R-0375's "
              "queueing applies by this instruction). Mention it once; then run "
              "/memory-triage and its \"Fold run\" section.")
+
+COMMIT_UNIT = "forge-memory-commit.service"
+
+
+def commit_line() -> str:
+    """One sentence when systemd says the store commit's last run failed, else ""."""
+    try:
+        state = subprocess.run(["systemctl", "--user", "is-failed", COMMIT_UNIT],
+                               capture_output=True, text=True, timeout=2, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    if state.stdout.strip() != "failed":
+        return ""
+    return ("The hourly commit of the memory store failed on its last run, so some or all changed "
+            f"memory files are not in its history. Read why: journalctl --user -u {COMMIT_UNIT} -n 20 --no-pager")
 
 
 def _suppress_path() -> Path:
@@ -101,7 +118,7 @@ def mark_sent(key: str, now: float, path: Path) -> bool:
     return True
 
 
-def decide(payload: dict, env: dict, now: float, line_fn=fold_line,
+def decide(payload: dict, env: dict, now: float, line_fn=fold_line, commit_fn=commit_line,
            suppress_path: Path | None = None) -> tuple[dict | None, str | None]:
     """(output, suppression key to record after delivery)."""
     if env.get("LANE") != "1":
@@ -112,15 +129,20 @@ def decide(payload: dict, env: dict, now: float, line_fn=fold_line,
         if not isinstance(prompt, str) or _wrapped(prompt):
             return None, None
     line, kinds = line_fn(payload.get("cwd") or os.getcwd())
+    failed = commit_fn() if event == "SessionStart" else ""
     if not line:
-        return None, None
+        return (_output(event, failed), None) if failed else (None, None)
     path = suppress_path or _suppress_path()
     key = _key(kinds)
     # A session start (new context, /clear, resume, compact) always gets the line.
     if event == "UserPromptSubmit" and is_suppressed(key, now, path):
         return None, None
     text = f"{line}. {PROCEDURE}"
-    return ({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}, key)
+    return _output(event, f"{text}\n{failed}" if failed else text), key
+
+
+def _output(event: str, text: str) -> dict:
+    return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}
 
 
 def _learning_off() -> bool:
@@ -144,10 +166,10 @@ def main() -> int:
         path = _suppress_path()
         result, key = decide(payload if isinstance(payload, dict) else {}, os.environ, now,
                              suppress_path=path)
-        if result and key:
+        if result:
             # Recorded first, so an unwritable state is known before the line
             # goes out and is said only when the write really failed.
-            if not mark_sent(key, now, path):
+            if key and not mark_sent(key, now, path):
                 result["hookSpecificOutput"]["additionalContext"] += (
                     f" (Suppression state at {path} could not be written, so this line "
                     "repeats on every prompt until it can.)")

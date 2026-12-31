@@ -1144,6 +1144,9 @@ class InstallTests(unittest.TestCase):
             enable = [line for line in calls.read_text().splitlines() if "enable --now" in line]
             self.assertEqual(len(enable), 1)
             self.assertIn("forge-tmp-reap.timer", enable[0].split())
+            for name in ("forge-memory-commit.service", "forge-memory-commit.timer"):  # harmonic-forge#1786
+                self.assertEqual((dest / name).read_text(), (_TOOLS / "memory" / "systemd" / name).read_text())
+            self.assertIn("forge-memory-commit.timer", enable[0].split())
             self.assertIn("forge-tmp-reap.timer", result.stdout)
 
 
