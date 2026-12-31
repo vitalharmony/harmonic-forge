@@ -19,11 +19,12 @@ seen only once it is added to git. Source files are known by their extension, so
 a script with none is not counted. No tracked source file is generated today;
 when the first appears, leave it out in `counts`.
 
-`check_imports.py` and `check_bypasses.py` use this file's base, its list of
-changed files and its command line, so all three answer the same way.
+`check_imports.py`, `check_bypasses.py` and `check_copies.py` use this file's base and
+its command line, so all four answer the same way. The first two also use its list of
+changed files.
 
 Size analysis: it has one responsibility, to say what a change made bigger. It is
-better kept together because the two size rules and the other two checks must agree
+better kept together because the two size rules and the other three checks must agree
 on what changed, and the code that reads the change is only useful to them.
 
 Exit codes: 0 nothing is missing, 1 something is asked or refused, 2 there is no

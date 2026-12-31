@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """One log line each time a code check asks or refuses (harmonic-forge#2283).
 
-`check_file_size.py`, `check_imports.py` and `check_bypasses.py` each call
-`record()` at most once a run. A line holds which check, which repo, when, and
-the outcome. It never holds code, and it never enters a repo.
+`check_file_size.py`, `check_imports.py`, `check_bypasses.py` and
+`check_copies.py` each call `record()` at most once a run. A line holds which
+check, which repo, when, and the outcome. It never holds code, and it never
+enters a repo.
 
 - `CODE_CHECK_LOG` names a file: the line is appended there as JSON. CI sets it
   and uploads the file, and `tools/telemetry/check_log_fetch.py` brings the line
@@ -25,7 +26,7 @@ from pathlib import Path
 
 LOG_ENV = "CODE_CHECK_LOG"
 SOURCE = "code-check"
-CHECKS = ("file-size", "imports", "bypasses")
+CHECKS = ("file-size", "imports", "bypasses", "copies")
 OUTCOMES = ("asked", "refused")
 FIELDS = ("check", "repo", "date", "outcome")
 _TOOLS = Path(__file__).resolve().parents[1]
