@@ -55,16 +55,16 @@ wins" composition; one hook now owns each class end to end.
 
 ## One key, several merge targets (harmonic-forge#356 gap 2, harmonic-forge#612)
 
-Each key's entry holds a `targets` list, one dict per authorized merge, sharing
-one `expires_at` and one `authorized_at` from the `_fresh_entry()` call that
-created them. A typed `BATCH` line asks for two, so an issue with two PRs needs
-no second line. No target authorizes a close: `_check_actions()` refuses that
-action, because a batched issue closes by an explicit close command after its
-merge.
+Each key's entry holds a `targets` list, one dict per authorized action, sharing
+one `expires_at` and one `authorized_at`. A fresh grant from a typed `BATCH`
+line holds two merge targets, so an issue with two PRs needs no second line. No
+target authorizes a close: `_check_actions()` refuses that action, because a
+batched issue closes by an explicit close command after its merge (R-0224,
+R-0415).
 
 Each target is consumed on its own -- merging one PR leaves the key's other
-target unused. `link_pr()` attaches repo/pr_number to one target within a key's
-`targets` list, not to the entry as a whole.
+target unused. `link_pr()` attaches repo/pr_number to one merge target, adding
+one when none is free, not to the entry as a whole.
 
 ## Write path -- trust boundary lives in the caller, and is now mechanical
 
@@ -74,9 +74,9 @@ which asks `batch_provenance.refusal_reason()` whether the operator typed it
 module's command line, in the operator's own terminal. Neither function checks
 where a line came from, and no session calls either (R-0118).
 
-The `top-up` command shares `authorize`'s terminal check. `top_up()` extends a
-live key and keeps its targets; `authorize()` replaces the entry. Only the hook
-re-arms a key whose merges are all used up.
+The `top-up` command shares `authorize`'s terminal check. `authorize()` replaces
+a key's entry. `top_up()` extends a live one and keeps its targets, except that
+the hook has it re-arm a live key whose merge targets are all used up.
 
 **That judgement is no longer left to a session's discretion**
 (harmonic-forge#589). It used to be, and the discretion was fictional: the
@@ -566,8 +566,8 @@ def authorize(
 
     A repeat call for an already-authorized key REPLACES its entry outright
     (fresh targets, any prior consumption reset, every `link_pr()` record
-    gone), where `top_up()` extends a live one and keeps its targets as they
-    are.
+    gone). `top_up()`'s own description says what that function does with a
+    live one.
     """
     _check_actions(actions)
     actual_path = STATE_PATH if state_path is None else state_path
