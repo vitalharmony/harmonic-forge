@@ -144,8 +144,9 @@ without it.
 <!-- R-0486 -->
 Typing `/release X.Y` alone in a message, in a forge checkout, also approves one
 merge: the PR from forge's own branch `release/X.Y.0` into `main`, while it changes only
-`release-notes/vX.Y.0.md`, `README.md`, `docs/ROADMAP.md` and `docs/ide.md`. It lasts 12 hours, typing it
-again renews it, it ends when a PR from that branch has merged, and it grants no close and no BATCH
+`release-notes/vX.Y.0.md`, `README.md`, `docs/ROADMAP.md`, `docs/ide.md` and
+`infographic/machine.html`. It lasts 12 hours, typing it again renews it, it ends when a PR from
+that branch has merged, and it grants no close and no BATCH
 lease. CI and the pinned merge form still apply (harmonic-forge#2150). GitHub also needs this
 approval on record: `python3 tools/gh/merge_grant.py sync` posts it on the PR for the head it was
 checked at, and `merge-record` stays pending without it.

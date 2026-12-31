@@ -37,8 +37,10 @@ TTL_HOURS = 12
 #: `release_profile.VERSION`, held here because a hook does not import from `skills/`.
 VERSION = re.compile(r"(?:0\.[1-9]|[1-9]\d*\.\d)")
 LINE = re.compile("/release (" + VERSION.pattern + ")", re.ASCII)
+#: The public infographic page. `merge_record` frees it only under this approval.
+PAGE = "infographic/machine.html"
 #: Fixed here and not read from the release profile, which a PR could edit.
-DOCS = ("README.md", "docs/ROADMAP.md", "docs/ide.md")
+DOCS = ("README.md", "docs/ROADMAP.md", "docs/ide.md", PAGE)
 #: Every merge-report row that covers nothing carries this; the release skill looks for it.
 NOT_COVERED_PHRASE = "nothing covers this merge"
 

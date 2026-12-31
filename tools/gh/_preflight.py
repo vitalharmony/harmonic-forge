@@ -50,7 +50,7 @@ regenerate; tools/registry/test_effects.py fails when the two differ.
 | `l2_post.py` | snapshot | shared-state | gap: writes a snapshot receipt a later post reads |
 | `l2_post.py` | resolve-lock | shared-state | gap: clears the issue's failure lock |
 | `l2_post.py` | post | external-publish | gap: no dry run |
-| `merge_grant.py` | sync | external-publish | guard (operator grant): BATCH or /release line: sync posts only a grant the prompt hook wrote for this repo, or its end (tools/gh/merge_grant.py:239) |
+| `merge_grant.py` | sync | external-publish | guard (operator grant): BATCH or /release line: sync posts only a grant the prompt hook wrote for this repo, or its end (tools/gh/merge_grant.py:248) |
 | `merge_record.py` | judge | external-publish | gap: writes the merge-record commit status with no dry run; a status written by hand never satisfies the check, which is pinned to the GitHub Actions app |
 | `pitch_receipt.py` | record | shared-state | gap: writes the pitch receipt l1_post reads |
 | `post_comment.py` | post | external-publish | precheck: `--dry-run` |

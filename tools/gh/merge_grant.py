@@ -178,6 +178,15 @@ def live_until(comments: list[dict], key: str, head: str, now: datetime) -> str 
     return record["expires_at"] if record else None
 
 
+def release_covers(comments: list[dict], key: str, head: str, now: datetime) -> bool:
+    """Does a live `/release` grant for `key` cover `head`? Reads nothing. `covers` cannot
+    say which grant it accepted, and a live `batch` one hides a release's."""
+    records = [record for comment in comments if (record := _parse(comment, key))]
+    return any(
+        _refusal(max((r for r in records if r["by"] in (by, None)), key=lambda r: r["id"]), head, now) is None
+        for by in {r["by"] for r in records} - {None, BATCH})
+
+
 # ---------------------------------------------------------------- what was posted
 
 def state_dir() -> Path:
