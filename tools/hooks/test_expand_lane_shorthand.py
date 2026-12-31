@@ -4,7 +4,9 @@ import contextlib
 import io
 import json
 import os
+import re
 import sys
+import tomllib
 import unittest
 import unittest.mock
 import tempfile
@@ -1603,6 +1605,72 @@ class DirectiveLineIsLiteralLineOne(unittest.TestCase):
     def test_no_site_keeps_the_old_idiom(self) -> None:
         source = Path(m.__file__).read_text()
         self.assertNotIn("first = next((i for i, text in enumerate(lines) if text.strip()), None)", source)
+
+
+class TheRuleNamesTheTestTheHooksCall(unittest.TestCase):
+    """harmonic-forge#2056: every grant line's rule cites R-0117, so R-0117 names
+    the function that decides. Each case replaces the function the rule names, so
+    naming another one of `batch_provenance`'s functions fails here."""
+
+    ROOT = Path(m.__file__).resolve().parents[2]
+    LINES = {"BATCH": "BATCH F1", "FORCE": f"FORCE F1 route {'a' * 40}: reason", "PARK": "PARK F1: reason"}
+
+    def setUp(self) -> None:
+        sys.path.insert(0, str(self.ROOT / "tools" / "gh"))
+        import force_grant  # noqa: PLC0415
+        import park_grant  # noqa: PLC0415
+
+        store = tempfile.TemporaryDirectory()
+        self.addCleanup(store.cleanup)
+        self.store = Path(store.name)
+        for module, name in ((force_grant, "FORCE_STATE_DIR"), (park_grant, "PARK_STATE_DIR")):
+            patcher = mock.patch.object(module, name, self.store / name)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        env = mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+
+    def named(self) -> str:
+        rule = (self.ROOT / "rules/lane-shorthand.md").read_text(encoding="utf-8")
+        span = rule.split("<!-- R-0117 -->", 1)[1].split("<!-- /R-0117 -->", 1)[0]
+        rows = tomllib.loads((self.ROOT / "tools/rules/registry.toml").read_text(encoding="utf-8"))["rule"]
+        statement = next(row["statement"] for row in rows if row["id"] == "R-0117")
+        names = [re.findall(r"`batch_provenance\.(\w+)`", text) for text in (span, statement)]
+        self.assertEqual(names[0], names[1])
+        self.assertEqual(len(names[0]), 1)
+        return names[0][0]
+
+    def type_line(self, directive: str, prompt: str) -> tuple[str, bool]:
+        """The receipt for one typed line, and whether it wrote a grant."""
+        receipt = {"BATCH": lambda: m.authorize_batch(prompt, state_path=self.store / "batch.json", session_id="s"),
+                   "FORCE": lambda: m.authorize_force(prompt, "s", "1"),
+                   "PARK": lambda: m.authorize_park(prompt, "s", "1")}[directive]()
+        return str(receipt), any(path.suffix == ".json" for path in self.store.rglob("*"))
+
+    def test_when_the_named_function_passes_a_line_it_is_granted(self) -> None:
+        """Three of the refusals would stop these prompts, so a pass shows that
+        the named function is the only test there is."""
+        os.environ["CLAUDE_CODE_ENTRYPOINT"] = "sdk-cli"
+        for directive, line in self.LINES.items():
+            with self.subTest(directive=directive), \
+                    mock.patch(f"batch_provenance.{self.named()}", lambda *_a: None):
+                receipt, wrote = self.type_line(directive, f"{line}\n<task-notification>")
+                self.assertTrue(wrote, receipt)
+            self.empty_store()
+
+    def test_when_the_named_function_refuses_a_line_nothing_is_written(self) -> None:
+        os.environ.pop("CLAUDE_CODE_ENTRYPOINT", None)
+        for directive, line in self.LINES.items():
+            with self.subTest(directive=directive), \
+                    mock.patch(f"batch_provenance.{self.named()}", lambda *_a: "the-named-test-refused"):
+                receipt, wrote = self.type_line(directive, line)
+                self.assertIn("the-named-test-refused", receipt)
+                self.assertFalse(wrote, receipt)
+
+    def empty_store(self) -> None:
+        for path in list(self.store.rglob("*.json")):
+            path.unlink()
 
 
 class GrantDirectiveCompleteness(unittest.TestCase):

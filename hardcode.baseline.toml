@@ -569,12 +569,6 @@ count = 1
 [[finding]]
 rule = "gh-slot"
 path = "tools/rules/registry.toml"
-text = "{ script = \"batch_gate.py\", events = [\"PreToolUse\"], wired_in = [\"HRSE2\", \"HRSE2-lane2\", \"HRSE2-lane3\", \"forge\", \"forge-lane3\", \"user-global\", \"tools/lane/lane_hooks.json\"] },"
-count = 2
-
-[[finding]]
-rule = "gh-slot"
-path = "tools/rules/registry.toml"
 text = "{ script = \"block_lane1_status_claims.py\", events = [\"PreToolUse\"], wired_in = [\"HRSE2/.claude/settings.json\", \"HRSE2-lane2/.claude/settings.json\", \"HRSE2-lane3/.claude/settings.json\", \"tools/lane/lane_hooks.json\"] },"
 count = 3
 
@@ -1746,7 +1740,7 @@ count = 1
 rule = "project-name"
 path = "tools/rules/registry.toml"
 text = "{ script = \"expand_lane_shorthand.py\", events = [\"UserPromptSubmit\"], wired_in = [\"harmonic-forge/.claude/settings.json\", \"HRSE2/.claude/settings.json\", \"tools/lane/lane_hooks.json\"] },"
-count = 2
+count = 3
 
 [[finding]]
 rule = "project-name"

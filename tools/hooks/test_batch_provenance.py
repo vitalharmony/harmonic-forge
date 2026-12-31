@@ -170,9 +170,21 @@ class OtherInjectedSources(unittest.TestCase):
 
     def test_a_pasted_proposal_is_refused_even_with_no_envelope(self) -> None:
         """The variant the envelope test cannot see: the operator pastes a
-        tool's output into chat, so `promptSource` really is `typed`. The
-        emitter's own disclaimer is what carries the refusal here."""
+        tool's output into chat, so `promptSource` really is `typed`. Here
+        the code fence refuses it too; the next test has only the note."""
         self.assertEqual(m.batch_keys("Here's the audit:\n\n" + _PROPOSAL_BLOCK), [])
+
+    def test_a_disclaimer_ABOVE_the_line_is_enough_to_refuse(self) -> None:
+        """harmonic-forge#2056: no fence, no envelope and no entrypoint, so
+        only the note can refuse a line the parser does find."""
+        prompt = "PROPOSAL, not an authorization:\n\nBATCH F74"
+        with mock.patch.dict(os.environ):
+            os.environ.pop("CLAUDE_CODE_ENTRYPOINT", None)
+            scan = m._scan_batch(prompt)
+            assert scan is not None
+            self.assertEqual(scan[1], ["F74"])
+            self.assertEqual(m.batch_keys("BATCH F74"), ["F74"])
+            self.assertEqual(m.batch_keys(prompt), [])
 
     def test_a_disclaimer_BELOW_the_line_does_not_refuse(self) -> None:
         """Bounded deliberately: a message that authorizes and then discusses

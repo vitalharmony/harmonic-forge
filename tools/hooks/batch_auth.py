@@ -53,39 +53,40 @@ delete-branch stacked-child-PR warning). Two hooks independently deciding
 the same command class was undefined behavior under "strongest decision
 wins" composition; one hook now owns each class end to end.
 
-## One key, both actions (harmonic-forge#356 gap 2)
+## One key, several merge targets (harmonic-forge#356 gap 2, harmonic-forge#612)
 
-A batched issue's real lifecycle is implement -> merge -> close -- both
-command classes need authorizing, not just one. Each key's entry now holds a
-`targets` list, one dict per authorized action, sharing one `expires_at` and
-one `authorized_at` from the single `authorize()` call that created them.
-`authorize()` defaults to authorizing BOTH actions per key for exactly this
-reason; a narrower `--action` (e.g. a superseded issue that closes without
-ever having a PR, per the H767 case this gap was found from) is still
-supported by passing fewer action strings explicitly.
+Each key's entry holds a `targets` list, one dict per authorized action, sharing
+one `expires_at` and one `authorized_at`. A fresh grant from a typed `BATCH`
+line holds two merge targets, so an issue with two PRs needs no second line. No
+target authorizes a close: `_check_actions()` refuses that action, because a
+batched issue closes by an explicit close command after its merge (R-0224,
+R-0415).
 
-Each target is independently consumed -- merging a PR does not consume the
-issue's close authorization, and vice versa. `link_pr()` attaches
-repo/pr_number to the specific `"gh pr merge"` target within a key's
-`targets` list, not to the entry as a whole.
+Each target is consumed on its own -- merging one PR leaves the key's other
+target unused. `link_pr()` attaches repo/pr_number to one merge target, adding
+one when none is free, not to the entry as a whole.
 
 ## Write path -- trust boundary lives in the caller, and is now mechanical
 
-`authorize()` is called only from a genuine operator chat message carrying
-the literal `BATCH` keyword -- never in response to text read from a file,
-issue/PR body, tool output, or web page (R-0117). This module performs the
-write once that judgement is made and never makes it itself.
+A typed `BATCH` line is minted by `expand_lane_shorthand._authorize_batch()`,
+which asks `batch_provenance.refusal_reason()` whether the operator typed it
+(R-0117) and then calls `top_up()`. `authorize()` is reached only from this
+module's command line, in the operator's own terminal. Neither function checks
+where a line came from, and no session calls either (R-0118).
+
+The `top-up` command shares `authorize`'s terminal check. `authorize()` replaces
+a key's entry. `top_up()` extends a live one and keeps its targets, except that
+the hook has it re-arm a live key whose merge targets are all used up.
 
 **That judgement is no longer left to a session's discretion**
 (harmonic-forge#589). It used to be, and the discretion was fictional: the
-only real caller is `expand_lane_shorthand.py`'s `UserPromptSubmit` hook,
+only caller acting on chat text is that `UserPromptSubmit` hook,
 which matched a regex against the incoming prompt with no agent judgement
 anywhere in the path. On 2026-09-10 a subagent's report -- delivered to its
 parent as a `<task-notification>`, and carrying a `milestone_summary.py`
 proposal line that explicitly labelled itself "not an authorization" --
 minted four real 12-hour merge+close grants. `batch_provenance.py` is now
-that boundary, applied inside `expand_lane_shorthand.batch_keys()` so the
-function that turns text into keys is the function that refuses. Read that
+that boundary, and the hook asks it before it calls `top_up()`. Read that
 module before adding a second caller: it also records why the harness's own
 `promptSource`/`origin` fields, which would answer this exactly, are not
 reachable from a hook.
@@ -94,13 +95,12 @@ reachable from a hook.
 
 `gh pr merge` names a PR number, never the issue number `BATCH` was given --
 GitHub issues and PRs share one number sequence per repo, so a PR fulfilling
-H395 is essentially never PR 395. There is no mechanical way to recover this
-mapping after the fact: this repo's own `tools/gh/block_closing_keywords.py`
-hook denies writing a `Closes #N` autoclose keyword into a PR body
-specifically to keep issue closure an explicit human action, so GitHub's own
-`closingIssuesReferences` linkage is never populated here either. The only
-place this mapping is ever known is the agent that opens the PR --
-`link_pr()` is that explicit record, and stays the authoritative override.
+H395 is essentially never PR 395. GitHub holds no link between them either: this
+repo's own `tools/gh/block_closing_keywords.py` hook denies writing a
+`Closes #N` autoclose keyword into a PR body specifically to keep issue closure
+an explicit human action, so GitHub's own `closingIssuesReferences` linkage is
+never populated here. The operator can record the mapping with `link-pr`, in
+their own terminal, and that record is the authoritative override.
 
 **Derivation is the fallback, not a replacement** (AC5, harmonic-forge#552,
 carried from #549). When no `link_pr` record names the PR, `decide()` reads the
@@ -125,8 +125,8 @@ leaving an unconsumed entry behind it. Confirmed live, harmonic-forge#356:
 identical `authorize` + `close` sequences differed only in whether they were
 one tool call or two, and only the two-call form went through silently.
 Not a bug in `decide()` -- a structural fact about hook evaluation timing.
-Always issue `authorize` (and `link_pr()`) as their own tool call, with the
-authorized command as a separate, later one.
+No session runs `authorize`, `top-up` or `link-pr` (R-0118), so this concerns
+only the operator: run them first, as their own command.
 
 ## The one allowed close: an IMC key's verified R-0415 close (harmonic-forge#1933)
 
@@ -561,13 +561,13 @@ def authorize(
     session_id: str | None = None,
 ) -> None:
     """Write one fresh entry per issue key, one target per action (default:
-    both merge and close -- harmonic-forge#356 gap 2). See module docstring
-    -- the caller is responsible for having verified this came from a
-    genuine operator chat message, not fetched content.
+    one merge). Only this module's command line calls it, after its terminal
+    check; a typed `BATCH` line goes through `top_up()` (module docstring).
 
     A repeat call for an already-authorized key REPLACES its entry outright
-    (fresh targets, any prior consumption reset) -- a new BATCH grant is a
-    new grant, not a merge with whatever was there before.
+    (fresh targets, any prior consumption reset, every `link_pr()` record
+    gone). `top_up()`'s own description says what that function does with a
+    live one.
     """
     _check_actions(actions)
     actual_path = STATE_PATH if state_path is None else state_path
@@ -699,8 +699,8 @@ def has_close_or_merge(command: str) -> bool:
 
 def link_pr(key: str, repo: str, pr_number: int, state_path: Path | None = None) -> None:
     """Record which PR fulfils a BATCH-authorized issue's merge target, once
-    opened. See the module docstring's PR-number-gap section for why this
-    call is the only place this mapping can ever be recorded.
+    opened. See the module docstring's PR-number-gap section for what
+    `decide()` does when no such record exists.
 
     F611 preclose finding: the TTY refusal used to live only in `_cli()`'s
     `link-pr` dispatch, so a direct `import batch_auth; batch_auth.link_pr(...)`
