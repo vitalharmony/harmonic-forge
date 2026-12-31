@@ -5,6 +5,7 @@ import contextlib
 import datetime
 import io
 import json
+import os
 import subprocess
 import sys
 import unittest
@@ -19,6 +20,11 @@ sys.path.insert(0, str(review.measure.FORGE / "tools" / "transaction-log"))
 import transaction_log
 
 VERSIONS = ("claude --version", "codex --version")
+
+
+def lines_of(count: int) -> str:
+    """Python lines that all differ, so none is a copy."""
+    return "".join(f"x_{number} = 1\n" for number in range(count))
 
 
 class Case(Fixture):
@@ -109,6 +115,7 @@ class RangeTests(Case):
 class CommandTests(Case):
     def setUp(self) -> None:
         super().setUp()
+        os.environ["XDG_STATE_HOME"] = str(self.top / "state-home")  # Fixture's patch puts the environment back
         self.fresh_telemetry()
         self.write(self.forge, "tools/lane/cross_family_call.sh", "").chmod(0o755)
         patch = mock.patch.object(review.measure, "FORGE", self.forge)  # whose CLI list is read
@@ -341,6 +348,76 @@ class CommandTests(Case):
         self.assertEqual(self.run_review("--to", "v0.6.0")[0], 0)
         rows = {row["id"]: row["measurements"] for row in self.read("forge-v0.6.0")["rows"]}
         self.assertEqual(rows[f"review:{FORGE}"]["reviewed"], 2)
+
+    def drift(self, folder: str, repo: str = FORGE) -> tuple[int, list[tuple[str, int]]]:
+        """`biggest_file`'s rises in a row, and what `rose` lists."""
+        rows = {row["id"]: row["measurements"] for row in self.read(folder)["rows"]}
+        rose = self.read(folder, "diff.json")[repo].get("rose", [])
+        return rows[f"code:{repo}:biggest_file"]["rises_in_a_row"], [
+            (one["id"].rpartition(":")[2], one["change"]) for one in rose]
+
+    def test_a_rise_is_listed_until_a_release_without_one(self):
+        self.guard_programs(*VERSIONS)
+        self.assertEqual(self.run_review("--to", "v0.4.0")[0], 0)
+        self.assertEqual(self.drift("forge-v0.4.0"), (0, []))
+        self.assertNotIn("rose", self.read("forge-v0.4.0", "diff.json")[FORGE])
+        seen = []
+        for number, lines in ((5, 20), (6, 25), (7, 25)):
+            self.write(self.forge, "tools/grows.py", lines_of(lines))
+            self.commit(self.forge, f"v0.{number}.0")
+            self.assertEqual(self.run_review("--to", f"v0.{number}.0")[0], 0)
+            seen.append(self.drift(f"forge-v0.{number}.0"))
+        self.assertEqual(seen, [(1, [("biggest_file", 17)]), (2, [("biggest_file", 5)]), (0, [])])
+
+    def test_the_same_commit_reviewed_again_and_a_ledger_without_code_rows_show_no_rise(self):
+        self.guard_programs(*VERSIONS)
+        self.assertEqual(self.run_review("--to", "v0.4.0")[0], 0)
+        first = self.read("forge-v0.4.0")
+        first["rows"] = [row for row in first["rows"] if row["kind"] not in ("code", "work", "check")]
+        self.write(self.root, "forge-v0.4.0/ledger.json", json.dumps(first))
+        self.write(self.forge, "tools/grows.py", lines_of(20))
+        self.commit(self.forge, "v0.5.0")
+        self.assertEqual(self.run_review("--to", "v0.5.0")[0], 0)
+        self.assertEqual(self.drift("forge-v0.5.0"), (0, []))
+        self.write(self.forge, "tools/grows.py", lines_of(25))
+        self.commit(self.forge, "v0.6.0")
+        git(self.forge, "tag", "v0.7.0", "v0.6.0")
+        self.assertEqual(self.run_review("--to", "v0.6.0")[0], 0)
+        self.assertEqual(self.drift("forge-v0.6.0"), (1, [("biggest_file", 5)]))
+        self.assertEqual(self.run_review("--to", "v0.7.0", "--from", "v0.5.0")[0], 0)
+        self.assertEqual(self.drift("forge-v0.7.0"), (1, []))
+
+    def test_only_a_higher_release_of_the_first_repo_makes_a_check_quieter(self):
+        self.guard_programs(*VERSIONS)
+        other = self.checkout("hrse", HRSE)
+        self.commit(other, "v3.0.0")
+        self.commit(other, "v3.1.0")
+        self.write(self.forge, "mise.toml", '[tools]\npython = "3"\n[tasks.check]\nrun = "check_imports.py"\n')
+        self.commit(self.forge, "v0.5.0")
+        path = review.release_signals.thread_extract_job.watermark_path(FORGE)
+        self.write(path.parent, path.name, "2099-01-01T00:00:00Z")
+        name, seen = f"check:{FORGE}:imports", []
+
+        def run(folder: str, *args: str, repos: tuple[Path, ...] = ()) -> None:
+            code, shown = self.run_review(*args, repos=repos)
+            self.assertEqual(code, 0, shown)
+            rows = {row["id"]: row["measurements"] for row in self.read(folder)["rows"]}
+            seen.append((rows[name]["caught"], rows[name]["quiet_releases"],
+                         name in self.read(folder, "diff.json")[FORGE].get("quiet", [])))
+
+        run("forge-v0.5.0", "--to", "v0.5.0")
+        self.commit(self.forge, "v0.6.0")
+        run("forge-v0.6.0", "--to", "v0.6.0")
+        run("hrse-v3.1.0", "--to", "v3.1.0", repos=(other, self.forge))  # forge as a further repo
+        run("forge-v0.4.0", "--to", "v0.4.0")  # late
+        self.commit(self.forge, "v0.10.0")
+        run("forge-v0.10.0", "--to", "v0.10.0")
+        self.assertEqual(seen, [(0, 1, False), (0, 2, False), (0, 2, False), (0, 2, False), (0, 3, True)])
+
+    def test_a_further_repo_names_no_release_even_with_no_machine_ledger(self):
+        for tag, new in ((None, False), ("v0.4.0", True)):
+            one = review.Range(FORGE, self.forge, tag, "a", "b", "tag", 1)
+            self.assertIs(review._new_release(one, [review.ledger.Past("by-hand", [{"repo": FORGE}], None)]), new)
 
     def test_a_missing_thresholds_file_is_refused(self):
         code, shown = self.run_review("--to", "v0.4.0", "--thresholds", str(self.top / "none.toml"))

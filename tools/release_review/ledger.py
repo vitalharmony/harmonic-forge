@@ -18,7 +18,9 @@ LEDGER, DIFF = "ledger.json", "diff.json"
 HOST = "host"
 #: The one measurement of a row this run did not find, kept for its decision.
 KEPT = "not in this run"
-KINDS = ("issue", "area", "rule", "dependency", "state", "script", "review")
+KINDS = ("issue", "area", "rule", "dependency", "state", "script", "review", "code", "work", "check")
+#: A check that caught nothing in this many releases goes to the operator.
+QUIET_RELEASES = 3
 
 _TYPES = {"object": dict, "array": list, "string": str, "null": type(None),
           "integer": int, "number": (int, float)}
@@ -172,8 +174,22 @@ def _crossed(old: dict[str, dict], new: dict[str, dict], limits: dict[str, float
     return found
 
 
+def _rose(rows: list[dict]) -> list[dict]:
+    """The code numbers above the last review's, with the files behind each."""
+    return [{"id": row["id"], **{key: row["measurements"].get(key) for key in
+                                 ("count", "change", "rises_in_a_row", "files")}}
+            for row in rows if row["kind"] == "code" and _is(change := row["measurements"].get("change"), "number")
+            and change > 0]
+
+
+def _quiet(rows: list[dict]) -> list[str]:
+    """The checks that caught nothing in `QUIET_RELEASES`. One this run could not count is left out."""
+    return sorted(row["id"] for row in rows if row["kind"] == "check" and _is(row["measurements"].get("caught"), "number")
+                  and row["measurements"]["quiet_releases"] >= QUIET_RELEASES)
+
+
 def diff_rows(rows: list[dict], previous: list[dict] | None, limits: dict[str, float]) -> dict:
-    """The four lists for one repo, or the baseline marker when it has no
+    """The six lists for one repo, or the baseline marker when it has no
     earlier machine ledger."""
     if previous is None:
         return {"baseline": True, "reason": "no earlier machine ledger covers it"}
@@ -182,4 +198,5 @@ def diff_rows(rows: list[dict], previous: list[dict] | None, limits: dict[str, f
                  and row["measurements"].get("unavailable") != KEPT} for side in (rows, previous))
     open_ids = {row["id"] for row in rows if (row["last_decision"] or {}).get("status") == "open"}
     return {"new": sorted(new.keys() - old.keys()), "removed": sorted(old.keys() - new.keys()),
-            "crossed": _crossed(old, new, limits), "open": sorted(open_ids)}
+            "crossed": _crossed(old, new, limits), "open": sorted(open_ids),
+            "rose": _rose(rows), "quiet": _quiet(rows)}

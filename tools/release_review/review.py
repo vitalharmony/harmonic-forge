@@ -31,8 +31,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import code_numbers
 import ledger
 import measure
+import release_signals
 import review_preflight
 
 DEFAULT_ROOT = Path.home() / "Harmonic_Projects" / "reports" / "release-reviews"
@@ -130,13 +132,34 @@ def _committed(path: Path, sha: str) -> datetime.datetime:
     return datetime.datetime.fromisoformat(_git(path, "show", "-s", "--format=%cI", sha))
 
 
-def measurements(ranges: list[Range], heads: dict[str, str], work: Path,
-                 now: datetime.datetime) -> list[dict]:
+def _new_release(one: Range, past: list[ledger.Past]) -> bool:
+    """Is this the repo's highest release that any machine ledger records?"""
+    def number(tag: str | None) -> tuple[int, ...]:
+        return tuple(map(int, found.groups())) if (found := _TAG.match(tag or "")) else ()
+
+    return bool(one.tag) and all(number(entry["tag"]) < number(one.tag) for review in past if review.rows is not None
+                                 for entry in review.repos if entry["repo"] == one.repo)
+
+
+def _code_and_checks(one: Range, head: str, hit: tuple[ledger.Past, dict] | None, past: list[ledger.Past],
+                     start: datetime.datetime, end: datetime.datetime) -> list[dict]:
+    """The rows that build on the repo's last machine ledger, `hit`."""
+    earlier = {row["id"]: row for row in ledger.rows_of(hit[0] if hit else None, one.repo) or []}
+    span = release_signals.Range(one.repo, start, end)
+    return (code_numbers.rows(one.repo, one.path, head, hit[1]["measured_sha"] if hit else None, earlier)
+            + release_signals.work(span)
+            + release_signals.checks(span, one.path, head, earlier, _new_release(one, past)))
+
+
+def measurements(ranges: list[Range], heads: dict[str, str], baselines: dict[str, tuple[ledger.Past, dict] | None],
+                 past: list[ledger.Past], work: Path, now: datetime.datetime) -> list[dict]:
     rows = measure.state(now) + measure.clis(measure.FORGE)  # one machine, whichever repos are given
     for one in ranges:
+        start, end = _committed(one.path, one.start), _committed(one.path, one.end)
         snapshot = review_preflight.bounded_scan.snapshot_path(one.repo, review_preflight.SCOPE)
         rows += (measure.issues(one.repo, snapshot, now) + measure.areas(one.repo, one.path, heads[one.repo])
-                 + measure.reviews(one.repo, _committed(one.path, one.start), _committed(one.path, one.end)))
+                 + measure.reviews(one.repo, start, end)
+                 + _code_and_checks(one, heads[one.repo], baselines[one.repo], past, start, end))
         if one.repo.endswith(f"/{FORGE_NAME}"):  # its rules, pins and scripts; hrse measures its own
             rows += (measure.rules(one.repo, one.path) + measure.pins(one.repo, one.path)
                      + measure.scripts(one.repo, one.path, work))
@@ -147,10 +170,10 @@ def build(ranges: list[Range], past: list[ledger.Past], limits: dict[str, float]
           work: Path, now: datetime.datetime) -> None:
     """Measure, then write diff.json and ledger.json into `work`."""
     heads = {one.repo: _commit(one.path, "HEAD") for one in ranges}  # read once: it can move during the run
-    rows, repos, kept, compared = measurements(ranges, heads, work, now), [], [], {}
     # Rows are measured now, whatever `--to` names, so the baseline is the last run and not the
     # nearest release: that keeps every decision on one line of ledgers.
     baselines = {one.repo: ledger.newest(past, one.repo, machine=True) for one in ranges}
+    rows, repos, kept, compared = measurements(ranges, heads, baselines, past, work, now), [], [], {}
     for one in ranges:
         hit = baselines[one.repo]
         repos.append({"repo": one.repo, "sha": one.end, "measured_sha": heads[one.repo],

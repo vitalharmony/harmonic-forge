@@ -29,7 +29,7 @@
         "properties": {
           "id": {"type": "string", "pattern": "^[a-z]+:."},
           "repo": {"type": "string"},
-          "kind": {"type": "string", "enum": ["issue", "area", "rule", "dependency", "state", "script", "review"]},
+          "kind": {"type": "string", "enum": ["issue", "area", "rule", "dependency", "state", "script", "review", "code", "work", "check"]},
           "measurements": {"type": "object", "properties": {}, "additionalProperties": {}},
           "last_decision": {
             "type": ["object", "null"],
