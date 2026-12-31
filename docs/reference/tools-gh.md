@@ -65,6 +65,8 @@ Tests excluded.
 | [`l1_post.py`](../../tools/gh/l1_post.py) | Atomic Lane 1 status posting capability for a private-repo incident. |
 | [`l2_post.py`](../../tools/gh/l2_post.py) | Receipt-backed Lane 2 status posting, with mandatory post/fetch/diff self-check (harmonic-forge#371). |
 | [`lane_comment_grammar.py`](../../tools/gh/lane_comment_grammar.py) | The lane-comment grammar: markers, headings and the admit/block readers (harmonic-forge#1592). |
+| [`lane_state.py`](../../tools/gh/lane_state.py) | Where an issue sits in the 3-lane cycle, and the literal next trigger (hrse#1584). |
+| [`lane_status.py`](../../tools/gh/lane_status.py) | Report the state and next actor for issues from their live GitHub threads. |
 | [`lane_transition_report.py`](../../tools/gh/lane_transition_report.py) | Report bounded, elapsed lane-transition outliers from GitHub issue threads. |
 | [`markdown_strip.py`](../../tools/gh/markdown_strip.py) | The visible text of a GitHub comment body (harmonic-forge#1103 reforge). |
 | [`merge_grant.py`](../../tools/gh/merge_grant.py) | The operator's merge grant, on record on GitHub (harmonic-forge#2242). |

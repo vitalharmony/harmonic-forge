@@ -795,6 +795,15 @@ path = "tools/gh/gh_read.py"
   cite = ["tools/gh/gh_read.py:90", "tools/gh/gh_budget.py:113"]
 
 [[tool]]
+path = "tools/gh/lane_status.py"
+  [[tool.mode]]
+  name = "default"
+  match = []
+  class = "local-write"
+  note = "reads GitHub; writes the shared reader's ETag cache and budget record, which a reader rederives (rule step 2)"
+  cite = ["tools/gh/gh_read.py:90", "tools/gh/gh_budget.py:113"]
+
+[[tool]]
 path = "tools/gh/bounded_scan.py"
   [[tool.mode]]
   name = "--dry-run"
@@ -1390,6 +1399,8 @@ path = "tools/gh/issue_thread.py"
 path = "tools/gh/item_list_cache.py"
 [[library]]
 path = "tools/gh/lane_comment_grammar.py"
+[[library]]
+path = "tools/gh/lane_state.py"
 [[library]]
 path = "tools/gh/markdown_strip.py"
 [[library]]

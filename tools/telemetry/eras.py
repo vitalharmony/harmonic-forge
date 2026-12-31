@@ -44,16 +44,11 @@ import sys
 from pathlib import Path
 from typing import Any, Optional
 
-_SCRIPTS = Path(__file__).resolve().parents[2] / "skills" / "sprint-plan" / "scripts"
-if str(_SCRIPTS) not in sys.path:
-    sys.path.insert(0, str(_SCRIPTS))
-
-import lane_state
-
 _GH = Path(__file__).resolve().parents[1] / "gh"
 if str(_GH) not in sys.path:
     sys.path.insert(0, str(_GH))
 
+import lane_state  # Import cycle: lane_state reaches l1_post, which loads this file
 import gate_ci
 
 #: threads-6 (harmonic-forge#1735): gate events carry `attrs.sha`; sticky-wicket

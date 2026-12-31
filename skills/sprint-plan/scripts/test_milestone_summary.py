@@ -91,7 +91,7 @@ def _skip_unless_consumer(test: unittest.TestCase, *relative: str) -> None:
 
 
 summary = load("milestone_summary")
-lane_state = load("lane_state")
+lane_state = load_from(ROOT.parents[2] / "tools" / "gh", "lane_state")
 
 KNOWN = ["2.7", "2.8", "2.9", "3.0", "Later", "Platform"]
 

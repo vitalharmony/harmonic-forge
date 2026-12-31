@@ -1,8 +1,11 @@
 """Render the sprint summary and its conservative batch proposal."""
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools" / "gh"))
 from lane_state import classify, stale_label
-# Stays below `lane_state`, whose import puts `tools/gh` on `sys.path`.
 from release_milestone import current_release, is_release_title, release_key
 from milestone_summary_source import MILESTONE_REPOS, FORGE_REPO, REPO_PREFIX
 
