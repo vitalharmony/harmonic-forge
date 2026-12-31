@@ -13,7 +13,8 @@ against its own SHA in its newest ledger, and may have no new commits.
 It writes `<root>/<repo>-<tag>/ledger.json` and `diff.json`. It starts no agent
 and lists no issues: the operator's `SCAN` line and `bounded_scan.py` come first.
 
-Exit 0 written, 1 a preflight condition failed, 2 refused (usage or range).
+Exit 0 written, 1 a preflight condition failed, 2 refused (usage, range, a
+folder that could not be written, or a ledger that does not fit the schema).
 """
 from __future__ import annotations
 
@@ -90,10 +91,10 @@ def lower_tag(path: Path, to: str) -> str | None:
     return max(below, key=below.__getitem__, default=None)
 
 
-def _earlier(path: Path, repo: str, end: str, past: list[ledger.Past], machine: bool = False):
+def _earlier(path: Path, repo: str, end: str, past: list[ledger.Past]):
     """The newest ledger covering `repo` whose SHA is an ancestor of `end`."""
     return ledger.newest(past, repo, lambda entry: _git(
-        path, "merge-base", "--is-ancestor", entry["sha"], end) is not None, machine)
+        path, "merge-base", "--is-ancestor", entry["sha"], end) is not None)
 
 
 def resolve(path: Path, repo: str, to: str | None, start: str | None, past: list[ledger.Past],
@@ -107,7 +108,7 @@ def resolve(path: Path, repo: str, to: str | None, start: str | None, past: list
     elif to and (tag := lower_tag(path, to)):
         kind, first = "tag", _commit(path, f"refs/tags/{tag}")
     elif hit := _earlier(path, repo, end, past):
-        kind, first = "ledger-sha", hit[1]["sha"]
+        kind, first = "ledger-sha", _commit(path, hit[1]["sha"])
     else:
         raise Refused(BOOTSTRAP.format(
             to=to or "HEAD", repo=repo, root=root, start="pass --from <tag-or-sha>, or " if to else ""))
@@ -129,11 +130,12 @@ def _committed(path: Path, sha: str) -> datetime.datetime:
     return datetime.datetime.fromisoformat(_git(path, "show", "-s", "--format=%cI", sha))
 
 
-def measurements(ranges: list[Range], work: Path, now: datetime.datetime) -> list[dict]:
+def measurements(ranges: list[Range], heads: dict[str, str], work: Path,
+                 now: datetime.datetime) -> list[dict]:
     rows = measure.state(now) + measure.clis(measure.FORGE)  # one machine, whichever repos are given
     for one in ranges:
         snapshot = review_preflight.bounded_scan.snapshot_path(one.repo, review_preflight.SCOPE)
-        rows += (measure.issues(one.repo, snapshot, now) + measure.areas(one.repo, one.path)
+        rows += (measure.issues(one.repo, snapshot, now) + measure.areas(one.repo, one.path, heads[one.repo])
                  + measure.reviews(one.repo, _committed(one.path, one.start), _committed(one.path, one.end)))
         if one.repo.endswith(f"/{FORGE_NAME}"):  # its rules, pins and scripts; hrse measures its own
             rows += (measure.rules(one.repo, one.path) + measure.pins(one.repo, one.path)
@@ -144,13 +146,16 @@ def measurements(ranges: list[Range], work: Path, now: datetime.datetime) -> lis
 def build(ranges: list[Range], past: list[ledger.Past], limits: dict[str, float],
           work: Path, now: datetime.datetime) -> None:
     """Measure, then write diff.json and ledger.json into `work`."""
-    rows, repos, compared = measurements(ranges, work, now), [], {}
-    baselines = {one.repo: _earlier(one.path, one.repo, one.end, past, machine=True) for one in ranges}
+    heads = {one.repo: _commit(one.path, "HEAD") for one in ranges}  # read once: it can move during the run
+    rows, repos, compared = measurements(ranges, heads, work, now), [], {}
+    # Rows are measured now, whatever `--to` names, so the baseline is the last run and not the
+    # nearest release: that keeps every decision on one line of ledgers.
+    baselines = {one.repo: ledger.newest(past, one.repo, machine=True) for one in ranges}
     for one in ranges:
         hit = baselines[one.repo]
-        repos.append({"repo": one.repo, "sha": one.end, "measured_sha": _commit(one.path, "HEAD"),
+        repos.append({"repo": one.repo, "sha": one.end, "measured_sha": heads[one.repo],
                       "tag": one.tag, "from": one.start, "boundary_kind": one.kind,
-                      "review_date": now.astimezone().date().isoformat(),
+                      "review_date": now.isoformat(timespec="seconds"),
                       "previous": hit[0].folder if hit else None})
     baselines[ledger.HOST] = ledger.newest(past, None, machine=True)
     for repo, hit in baselines.items():
@@ -232,11 +237,11 @@ def review(args: argparse.Namespace, now: datetime.datetime) -> int:
     return 0
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, now: datetime.datetime | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
-        return review(args, datetime.datetime.now(datetime.UTC))
-    except Refused as exc:
+        return review(args, now or datetime.datetime.now(datetime.UTC))
+    except (Refused, Unresolved, ledger.LedgerError, OSError) as exc:
         print(f"release-review: refused: {exc}", file=sys.stderr)
         return 2
 

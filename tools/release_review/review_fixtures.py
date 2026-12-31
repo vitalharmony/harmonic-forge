@@ -132,4 +132,15 @@ class Fixture(unittest.TestCase):
         stub = mock.patch.object(measure, "run", guarded)
         stub.start()
         self.addCleanup(stub.stop)
+        start = subprocess.Popen
+
+        def popen(argv: list[str], *args: object, **kwargs: object) -> subprocess.Popen:
+            if Path(argv[0]).name in ("claude", "codex", "gh"):  # `run` answers for them above
+                started.append(f"outside run: {argv[0]}")
+                raise AssertionError(started[-1])
+            return start(argv, *args, **kwargs)
+
+        direct = mock.patch.object(subprocess, "Popen", popen)
+        direct.start()
+        self.addCleanup(direct.stop)
         return started

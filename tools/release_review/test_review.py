@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import contextlib
+import datetime
 import io
 import json
 import sys
@@ -20,6 +21,8 @@ VERSIONS = ("claude --version", "codex --version")
 
 
 class Case(Fixture):
+    now = NOW
+
     def resolve(self, to: str | None, start: str | None = None) -> review.Range:
         return review.resolve(self.forge, FORGE, to, start, review.ledger.load_past(self.root, "none"), self.root)
 
@@ -27,12 +30,10 @@ class Case(Fixture):
         argv = ["--root", str(self.root), *args]
         for path in repos or (self.forge,):
             argv += ["--repo", str(path)]
+        self.now += datetime.timedelta(seconds=1)
         shown = io.StringIO()
-        with contextlib.redirect_stdout(shown):
-            try:
-                code = review.review(review._parser().parse_args(argv), NOW)
-            except review.Refused as exc:
-                return 2, shown.getvalue() + str(exc)
+        with contextlib.redirect_stdout(shown), contextlib.redirect_stderr(shown):
+            code = review.main(argv, self.now)
         return code, shown.getvalue()
 
     def read(self, folder: str, name: str = "ledger.json") -> dict:
@@ -51,13 +52,13 @@ class RangeTests(Case):
     def test_tags_are_ordered_as_numbers_and_only_exact_ancestors_count(self):
         self.commit(self.forge, "v0.9.0")
         self.commit(self.forge, "v0.10.0")
-        self.commit(self.forge, "v0.10.0-rc.0")
-        self.commit(self.forge, "v0.11.0")
-        self.assertEqual(review.lower_tag(self.forge, "v0.11.0"), "v0.10.0")
+        self.commit(self.forge, "v0.11.0-rc.0")
+        self.commit(self.forge, "v0.12.0")
+        self.assertEqual(review.lower_tag(self.forge, "v0.12.0"), "v0.10.0")
         self.assertEqual(review.lower_tag(self.forge, "v0.10.0"), "v0.9.0")
         git(self.forge, "checkout", "-q", "-b", "side", "v0.3.0")
-        self.commit(self.forge, "v0.12.0")
-        self.assertEqual(review.lower_tag(self.forge, "v0.12.0"), "v0.3.0")
+        self.commit(self.forge, "v0.13.0")
+        self.assertEqual(review.lower_tag(self.forge, "v0.13.0"), "v0.3.0")
 
     def test_with_no_tag_and_no_ledger_it_refuses_and_names_both_options(self):
         self.fresh_telemetry()
@@ -75,13 +76,13 @@ class RangeTests(Case):
         for tag in ("v0.3.0", "v0.4.0"):
             git(self.forge, "tag", "-d", tag)
         git(self.forge, "tag", "v0.5.0")
-        self.by_hand("forge-one", first)
+        self.by_hand("forge-one", first[:12])  # shortened, as a person writes it
         found = self.resolve("v0.5.0")
         self.assertEqual((found.start, found.end, found.kind), (first, last, "ledger-sha"))
 
-    def test_the_newest_ledger_wins_and_a_tie_goes_to_the_higher_tag(self):
+    def test_the_newest_ledger_wins_and_a_run_beats_a_by_hand_one_of_its_day(self):
         old, new = (git(self.forge, "rev-parse", tag) for tag in ("v0.3.0", "v0.4.0"))
-        self.by_hand("forge-v0.10.0", new)
+        self.by_hand("forge-v0.10.0", new, review_date="2026-12-01T08:00:00+00:00")
         self.by_hand("forge-v0.9.0", old)
         self.by_hand("forge-v0.11.0", "f" * 40)  # not a commit here
         hit = review._earlier(self.forge, FORGE, new, review.ledger.load_past(self.root, "none"))
@@ -175,6 +176,8 @@ class CommandTests(Case):
         next(row for row in first["rows"] if row["id"] == "dependency:claude")["last_decision"] = made
         path.write_text(json.dumps(first), encoding="utf-8")
         self.assertEqual(self.run_review("--to", "v3.1.0", repos=(other,))[0], 0)
+        rows = {row["id"]: row for row in self.read("hrse-v3.1.0")["rows"]}
+        self.assertEqual(rows["dependency:claude"]["measurements"]["version"], "2.1")
         compared = self.read("hrse-v3.1.0", "diff.json")[review.ledger.HOST]
         self.assertEqual((compared["removed"], compared["open"]), ([], ["dependency:claude"]))
         self.commit(self.forge, "v0.5.0")
@@ -210,6 +213,65 @@ class CommandTests(Case):
             self.write(work, name, "{}")
         review.install(work, self.root / "forge-v0.4.0")
         self.assertEqual([p.name for p in (self.root / "forge-v0.4.0/detector-report").iterdir()], ["new.md"])
+
+    def decide(self, folder: str, row_id: str) -> None:
+        written = self.read(folder)
+        next(row for row in written["rows"] if row["id"] == row_id)["last_decision"] = {
+            "verdict": "cut", "status": "open", "date": "2026-12-29"}
+        self.write(self.root, f"{folder}/ledger.json", json.dumps(written))
+
+    def test_a_killed_runs_work_folder_is_not_an_earlier_review(self):
+        self.guard_programs(*VERSIONS)
+        self.write(self.root, ".forge-v0.4.0-x/ledger.json", "{")
+        self.assertEqual(self.run_review("--to", "v0.4.0")[0], 0)
+
+    def test_decisions_survive_two_reviews_on_one_day_and_a_release_reviewed_late(self):
+        other = self.checkout("hrse", HRSE)
+        self.commit(other, "v3.0.0")
+        self.commit(other, "v3.1.0")
+        self.commit(self.forge, "v0.5.0")
+        self.guard_programs(*VERSIONS)
+        self.assertEqual(self.run_review("--to", "v0.5.0")[0], 0)
+        self.assertEqual(self.run_review("--to", "v3.1.0", repos=(other, self.forge))[0], 0)
+        self.decide("hrse-v3.1.0", "rule:R-0001")
+        self.decide("hrse-v3.1.0", "dependency:claude")
+        self.assertEqual(self.run_review("--to", "v0.4.0")[0], 0)  # late
+        self.commit(self.forge, "v0.6.0")
+        self.assertEqual(self.run_review("--to", "v0.6.0")[0], 0)
+        self.assertEqual(self.read("forge-v0.6.0")["repos"][0]["previous"], "forge-v0.4.0")
+        compared = self.read("forge-v0.6.0", "diff.json")
+        self.assertEqual((compared[FORGE]["open"], compared[review.ledger.HOST]["open"]),
+                         (["rule:R-0001"], ["dependency:claude"]))
+
+    def test_a_ledger_that_does_not_fit_the_schema_is_not_written(self):
+        self.guard_programs(*VERSIONS)
+        bad = [review.measure.row("planet", "x", FORGE, {})]
+        with mock.patch.object(review.measure, "pins", lambda repo, path: bad):
+            code, shown = self.run_review("--to", "v0.4.0")
+        self.assertEqual((code, list(self.root.iterdir())), (2, []))
+        self.assertIn("must be one of", shown)
+
+    def test_a_commit_that_lands_during_the_run_is_not_the_one_named(self):
+        self.guard_programs(*VERSIONS)
+        before, scripts = git(self.forge, "rev-parse", "HEAD"), review.measure.scripts
+
+        def moved(*args: object) -> list[dict]:
+            self.write(self.forge, "newdir/x.txt", "1\n")
+            self.commit(self.forge)
+            return scripts(*args)
+
+        with mock.patch.object(review.measure, "scripts", moved):
+            self.assertEqual(self.run_review("--to", "v0.4.0")[0], 0)
+        self.assertNotEqual(git(self.forge, "rev-parse", "HEAD"), before)
+        self.assertEqual(self.read("forge-v0.4.0")["repos"][0]["measured_sha"], before)
+
+    def test_a_root_that_cannot_be_written_is_refused_in_one_line(self):
+        self.guard_programs(*VERSIONS)
+        self.root.chmod(0o500)
+        self.addCleanup(self.root.chmod, 0o700)
+        code, shown = self.run_review("--to", "v0.4.0")
+        self.assertEqual(code, 2)
+        self.assertIn("refused: ", shown)
 
     def test_changing_only_the_thresholds_file_changes_what_crossed(self):
         self.guard_programs(*VERSIONS)

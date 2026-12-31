@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from review_fixtures import FORGE, git
+from review_fixtures import FORGE, HRSE, NOW, git
 from test_review import VERSIONS, Case as ReviewCase
 import review_preflight
 
@@ -37,8 +37,25 @@ class Conditions(ReviewCase):
         self.grants.clear()
         self.fails("open-issues snapshot")
 
+    def test_every_repo_is_checked_and_not_only_the_first(self):
+        other = self.checkout("hrse", HRSE)
+        both = review_preflight.Facts([(FORGE, self.forge), (HRSE, other)], self.root, self.root / "x", "opus", 0,
+                                      NOW, "", False)
+        review_preflight._scan(both)
+        self.snapshot(HRSE, "open-issues").unlink()
+        with self.assertRaisesRegex(review_preflight.Failed, HRSE):
+            review_preflight._scan(both)
+        both.repos[1] = (HRSE, Path("/proc"))
+        with self.assertRaisesRegex(review_preflight.Failed, HRSE):
+            review_preflight._filesystem(both)
+
+    def test_a_complete_snapshot_of_a_repo_with_no_open_issue_passes(self):
+        self.write_snapshot(FORGE, pages=[{"items": []}])
+        self.assertEqual(self.run_review("--to", "v0.4.0")[0], 0)
+        self.assertEqual([r for r in self.read("forge-v0.4.0")["rows"] if r["kind"] == "issue"], [])
+
     def test_a_stale_a_truncated_an_empty_and_a_missing_snapshot_fail(self):
-        for change in ({"fetched_at": 0}, {"truncated": True}, {"pages": [{"items": []}]}):
+        for change in ({"fetched_at": 0}, {"truncated": True}, {"pages": []}):
             with self.subTest(change):
                 self.write_snapshot(FORGE, **change)
                 self.fails("open-issues snapshot")
@@ -89,14 +106,21 @@ class Conditions(ReviewCase):
         (self.top / "store/events/a/b/llm-usage/2026-12.jsonl").unlink()
         self.fails("telemetry")
 
+    def test_an_input_that_cannot_be_read_fails_and_the_rest_is_still_checked(self):
+        part = next((self.top / "store").rglob("llm-usage/*.jsonl"))
+        part.chmod(0)
+        self.addCleanup(part.chmod, 0o600)
+        code, shown = self.run_review("--to", "v0.4.0", "--preflight-only")
+        self.assertEqual(code, 1)
+        self.assertRegex(shown, r"\| telemetry \| FAIL \|")
+        self.assertIn("| agent count | PASS |", shown)
+
     def test_an_output_folder_that_holds_a_review_fails_and_other_files_do_not(self):
-        self.write(self.root, "forge-v0.4.0/release.md", "notes")
+        for name in ("release.md", "diff.json"):  # a killed run can leave the second one
+            self.write(self.root, f"forge-v0.4.0/{name}", "{}")
         self.assertEqual(self.run_review("--to", "v0.4.0", "--preflight-only")[0], 0)
-        for name in ("ledger.json", "diff.json"):
-            with self.subTest(name):
-                path = self.write(self.root, f"forge-v0.4.0/{name}", "{}")
-                self.fails("output folder")
-                path.unlink()
+        self.write(self.root, "forge-v0.4.0/ledger.json", "{}")
+        self.fails("output folder")
 
     def test_too_many_agents_fail(self):
         self.fails("agent count", "--agents", "6")

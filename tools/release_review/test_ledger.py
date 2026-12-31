@@ -22,7 +22,7 @@ def row(name: str, kind: str = "area", decision: dict | None = None, **measureme
 def whole(*rows: dict) -> dict:
     return {"schema": 1, "rows": list(rows), "repos": [{
         "repo": REPO, "sha": "a" * 40, "measured_sha": "a" * 40, "tag": "v0.4.0", "from": "b" * 40,
-        "boundary_kind": "tag", "review_date": "2026-12-01", "previous": None}]}
+        "boundary_kind": "tag", "review_date": "2026-12-01T08:00:00+00:00", "previous": None}]}
 
 
 class CheckTests(unittest.TestCase):

@@ -81,9 +81,10 @@ class Past:
 
 
 def load_past(root: Path, skip: str) -> list[Past]:
-    """Every ledger under `root` but the one in folder `skip`."""
+    """Every ledger under `root` but the one in folder `skip`. A run's own work
+    folder starts with a dot, and one left by a killed run is no review."""
     found = []
-    for path in sorted(root.glob(f"*/{LEDGER}")):
+    for path in sorted(root.glob(f"[!.]*/{LEDGER}")):
         if path.parent.name == skip:
             continue
         try:
@@ -104,17 +105,13 @@ def load_past(root: Path, skip: str) -> list[Past]:
     return found
 
 
-def _order(entry: dict) -> tuple:
-    match = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", entry.get("tag") or "")
-    return entry["review_date"], tuple(map(int, match.groups())) if match else ()
-
-
 def newest(past: list[Past], repo: str | None, usable: Callable[[dict], bool] = lambda entry: True,
            machine: bool = False) -> tuple[Past, dict] | None:
-    """The newest ledger covering `repo` (any repo for None), with its entry."""
+    """The newest ledger covering `repo` (any repo for None), with its entry.
+    `review_date` is a UTC time, or a by-hand ledger's day, which sorts before it."""
     hits = [(one, entry) for one in past if one.rows is not None or not machine
             for entry in one.repos if repo in (None, entry["repo"]) and usable(entry)]
-    return max(hits, key=lambda hit: _order(hit[1]), default=None)
+    return max(hits, key=lambda hit: hit[1]["review_date"], default=None)
 
 
 def rows_of(past: Past | None, repo: str) -> list[dict] | None:

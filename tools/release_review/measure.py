@@ -80,15 +80,16 @@ def parse_time(value: object) -> datetime.datetime | None:
 
 def issues(repo: str, snapshot: Path, now: datetime.datetime) -> list[dict]:
     try:
-        items = [item for page in json.loads(snapshot.read_text(encoding="utf-8"))["pages"]
-                 for item in page["items"]]
+        # An issue opened during a scan pushes another onto the next page too: the later read wins.
+        items = {item["number"]: item for page in json.loads(snapshot.read_text(encoding="utf-8"))["pages"]
+                 for item in page["items"]}
         rows = []
-        for item in items:
+        for item in items.values():
             rows.append(row("issue", f"{repo}#{item['number']}", repo, {
                 "days_since_update": (now - parse_time(item["updated_at"])).days,
                 "milestone": (item.get("milestone") or {}).get("title"),
                 "labels": sorted(label["name"] for label in item["labels"])}))
-        return rows or missing("issue", repo, "the snapshot holds no issues")
+        return rows  # none is a result: preflight passed the scan as complete
     except (OSError, ValueError, KeyError, TypeError) as exc:
         return missing("issue", repo, f"open-issues snapshot: {type(exc).__name__}: {exc}")
 
@@ -98,38 +99,34 @@ def _area(path: str) -> str:
     return "/".join(parts[:2 if parts[:1] == ["tools"] else 1]) or "."
 
 
-def areas(repo: str, root: Path) -> list[dict]:
-    listed = run(["git", "ls-files", "-z"], root)
-    if listed.returncode:
-        return missing("area", repo, f"git ls-files: {listed.stderr.strip()}")
+def areas(repo: str, root: Path, commit: str) -> list[dict]:
+    """Lines per area in `commit`, so an uncommitted edit counts nowhere.
+    `git grep` leaves out binary files, symlinks and empty files."""
+    counted = run(["git", "grep", "-I", "-z", "-c", "--no-color", "--no-recurse-submodules", "-e", "", commit], root)
+    if counted.returncode not in (0, 1):  # 1: no text line in the commit
+        return missing("area", repo, f"git grep: {counted.stderr.strip()}")
     totals: dict[str, list[int]] = {}
-    for name in filter(None, listed.stdout.split("\0")):
-        path = root / name
-        if path.is_symlink() or not path.is_file():
-            continue
-        data = path.read_bytes()
-        if b"\0" in data:
-            continue
+    for name, lines in re.findall(rf"{commit}:([^\0]+)\0(\d+)\n", counted.stdout):
         total = totals.setdefault(_area(name), [0, 0])
         total[0] += 1
-        total[1] += len(data.splitlines())
+        total[1] += int(lines)
     return [row("area", f"{repo}:{area}", repo, {"files": files, "lines": lines})
             for area, (files, lines) in sorted(totals.items())] or missing("area", repo, "no text files")
 
 
-def _hook_fires() -> dict[str, int] | None:
-    """Events per hook script, or None before harmonic-forge#1782 writes any."""
+def _hook_fires() -> dict[str, int] | str:
+    """Events per hook script, or why they cannot be counted."""
     parts = sorted((emit.store_root() / "events").glob("*/*/hook/*.jsonl"))
     if not parts:
-        return None
+        return "no hook events in the store (harmonic-forge#1782)"
     counts: dict[str, int] = {}
     for part in parts:
-        for line in part.read_text(encoding="utf-8", errors="replace").splitlines():
-            try:
+        try:
+            for line in filter(str.strip, part.read_text(encoding="utf-8").splitlines()):
                 actor = json.loads(line)["actor"]
-            except (ValueError, KeyError, TypeError):
-                continue
-            counts[actor] = counts.get(actor, 0) + 1
+                counts[actor] = counts.get(actor, 0) + 1
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            return f"hook events {part}: {type(exc).__name__}: {exc}"
     return counts
 
 
@@ -145,8 +142,13 @@ def rules(repo: str, root: Path) -> list[dict]:
         return missing("rule", repo, f"rule registry: {type(exc).__name__}: {exc}")
     settings = [Path.home() / ".claude" / "settings.json", root / ".claude" / "settings.json",
                 root / "tools" / "lane" / "lane_hooks.json"]
-    absent = [str(path) for path in settings if not path.is_file()]
-    wired = {script for path in settings for script in query_rules._scripts_in_settings(path)}
+    unread, wired = [], set()
+    for path in settings:
+        try:
+            json.loads(path.read_text(encoding="utf-8"))  # the helper reads a torn file as an empty one
+            wired |= query_rules._scripts_in_settings(path).keys()
+        except (OSError, ValueError, AttributeError, TypeError) as exc:
+            unread.append(f"{path} ({type(exc).__name__})")
     fires = _hook_fires()
     rows = []
     for entry in entries:
@@ -159,9 +161,9 @@ def rules(repo: str, root: Path) -> list[dict]:
         rows.append(row("rule", entry["id"], repo, {
             "hooks": scripts,
             "wired_in": sorted({where for hook in bound for where in _places(hook.get("wired_in", []))}),
-            "not_in_settings": (unavailable(f"missing: {', '.join(absent)}") if absent
+            "not_in_settings": (unavailable(f"cannot read {', '.join(unread)}") if unread
                                 else [s for s in scripts if s not in wired]),
-            "fires": (unavailable("no hook events in the store (harmonic-forge#1782)") if fires is None
+            "fires": (unavailable(fires) if isinstance(fires, str)
                       else sum(fires.get(f"hook:{Path(s).stem}", 0) for s in scripts))}))
     return rows
 
@@ -171,9 +173,10 @@ def pins(repo: str, root: Path) -> list[dict]:
         tools = tomllib.loads((root / "mise.toml").read_text(encoding="utf-8")).get("tools", {})
     except (OSError, ValueError) as exc:
         return missing("dependency", repo, f"mise.toml: {type(exc).__name__}: {exc}")
-    return [row("dependency", name, repo, {
+    return [row("dependency", name, repo, {  # an empty list would read as every pin removed
         "pinned": pin if isinstance(pin, str) else json.dumps(pin, sort_keys=True),
-        "latest": unavailable("not read, no network")}) for name, pin in sorted(tools.items())]
+        "latest": unavailable("not read, no network")}) for name, pin in sorted(tools.items())
+            ] or missing("dependency", repo, "mise.toml has no [tools] pins")
 
 
 def clis(root: Path) -> list[dict]:
@@ -220,12 +223,15 @@ def state(now: datetime.datetime) -> list[dict]:
                 files, size = files + 1, size + path.stat().st_size
                 if path.suffix == ".json" and not entry.name.startswith(CONTENTS_NOT_READ):
                     expired += _expired(json.loads(path.read_text(encoding="utf-8")), now)
-            except (OSError, ValueError):  # removed under us, or half written
+            except FileNotFoundError:  # removed under us: no longer an input
+                continue
+            except (OSError, ValueError):  # half written
                 unread += 1
         rows.append(row("state", entry.name, HOST, {
             "files": files, "bytes": size, "unread": unread,
             "expired": (unavailable("read only through /auto-ae status")
-                        if entry.name.startswith(CONTENTS_NOT_READ) else expired)}))
+                        if entry.name.startswith(CONTENTS_NOT_READ) else
+                        unavailable(f"{unread} files could not be read") if unread else expired)}))
     return rows or missing("state", HOST, f"{root} is empty")
 
 

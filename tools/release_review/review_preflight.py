@@ -69,8 +69,8 @@ def _scan(facts: Facts) -> str:
                 problems.append(f"{repo}'s snapshot is {int(age // 60)} minutes old: run `{command}`")
             elif snapshot["truncated"]:
                 problems.append(f"{repo}'s snapshot is cut short: run `{command} --max-pages <more>`")
-            elif not any(page["items"] for page in snapshot["pages"]):
-                problems.append(f"{repo}'s snapshot holds no issues: run `{command}`")
+            elif not snapshot["pages"]:
+                problems.append(f"{repo}'s snapshot holds no page: run `{command}`")
         except (OSError, ValueError, KeyError, TypeError):
             problems.append(f"no readable snapshot of {repo}: run `{command}`")
     if problems:
@@ -132,9 +132,8 @@ def _telemetry(facts: Facts) -> str:
 
 
 def _output(facts: Facts) -> str:
-    for name in (ledger.LEDGER, ledger.DIFF):
-        if (facts.out / name).exists():
-            raise Failed(f"{facts.out / name} already exists")
+    if (facts.out / ledger.LEDGER).exists():  # diff.json alone was left by a killed run
+        raise Failed(f"{facts.out / ledger.LEDGER} already exists")
     return f"{facts.out} holds no review"
 
 
@@ -156,7 +155,7 @@ def table(facts: Facts) -> tuple[list[str], bool]:
     for name, condition in CONDITIONS:
         try:
             result, detail = "PASS", condition(facts)
-        except Failed as exc:
+        except (Failed, OSError) as exc:
             result, detail, passed = "FAIL", str(exc), False
         lines.append(f"| {name} | {result} | {detail} |")
     return lines, passed
