@@ -23,7 +23,9 @@ rules symlinked in by `sync_rules.py`; a session started here does not — it
 is editing the source those symlinks point at. Before harmonic-forge#321
 that session had no directive entrypoint at all.
 
-## Read first
+## What each file holds
+
+R-0407 in `3-lane-protocol.md` says which of these a lane session reads.
 
 | File | What it holds |
 |---|---|
