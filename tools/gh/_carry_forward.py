@@ -294,7 +294,11 @@ def check_not_hand_resolved(issue: int, sha: str, cwd) -> list[Refusal]:
     in `check_patch_identity` cannot see one confined to a JSON version key."""
     sys.path.insert(0, str(_HERE.parent / "lane"))
     import lane1_rebase
-    if any(clr.same_sha(sha, head) for head in lane1_rebase.resolved_heads(str(cwd or "."), issue)):
+    try:
+        heads = lane1_rebase.resolved_heads(str(cwd or "."), issue)
+    except lane1_rebase.Exit as exc:
+        return [Refusal(f"cannot read lane1-rebase's record for #{issue}: {exc.message}")]
+    if any(clr.same_sha(sha, head) for head in heads):
         return [Refusal(f"{sha[:12]} was made with a conflict resolved by hand, so no PASS carries onto it: "
                         "post ready-for-l3 and a fresh AE")]
     return []
