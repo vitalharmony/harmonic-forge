@@ -45,7 +45,10 @@ around one.
 1. Start one agent with every judge's answer. It settles each conflict against a file and line
    that it reads, and lists what it settled. It returns a JSON list, one item per proposal:
    `id`, `repo` (`owner/name` or `host`), `change` (one line), `signal` (the measured number, or
-   null), `verdict`, `when`, `recommendation`, and `routine` (true or false).
+   null), `verdict`, `when`, `recommendation`, and `routine` (true or false). `id` and `repo` are
+   copied exactly from the brief. `decide` checks only their form, because a memory note or an
+   adoption has no row to match: one that matches nothing counts as never declined and is asked
+   again. Check each printed id against the briefs before you show the list.
 2. `when` is `NOW` or `DEFERRED`. An item that is not marked `NOW` is `DEFERRED`. A deferred item
    names the numbered release it belongs to in its recommendation, never `Later` (R-0485).
 3. `routine` is only for an item the operator would approve without reading it.
@@ -73,8 +76,8 @@ out.
    `--round 2` and no `--envelope`. Never make a second call. Write its `stopped:` line in the
    review's report.
 
-A call that failed is refused, because it is not a round without findings. Say in the report that
-the outside read did not happen.
+A call that failed, or that checked none of its assumptions, is refused, because it is not a round
+without findings. Say in the report that the outside read did not happen.
 
 ## The operator's answers
 
@@ -83,20 +86,21 @@ Routine items are one question. Then record every answer in `<review>`:
 
 | Answer | Command |
 |---|---|
-| Yes, on a row of the ledger or a target declined or unanswered before | `python3 tools/release_review/cuts.py settle --folder <review> --id <id> --repo <repo> --verdict <v> --status open`, and `--status closed` once it is done |
-| Keep it as it is | the same with `--verdict keep --status closed` |
+| Yes, on a row of the ledger | `python3 tools/release_review/cuts.py settle --folder <review> --id <id> --repo <repo> --verdict <v> --status open`, and `--status closed` once it is done |
+| Yes, on a target with no row, such as a memory note | none now. If `cuts.md` lists it, it stays open: run `settle` with `--status closed` once it is done |
+| Keep it as it is | `settle` with `--verdict keep --status closed` |
 | No | `python3 tools/release_review/cuts.py decline --folder <review> --id <id> --repo <repo> --verdict <v> --change "<line>" --signal <n> --reason "<why>"` |
 | No answer | the same with `lapse` in place of `decline` |
 | "Reopen it" | `python3 tools/release_review/cuts.py reopen --folder <review> --id <id> --repo <repo>` |
 
 Record answers one at a time, in one shell call joined by `&&`, and never while
-`mise run release-review` is running. Then read `cuts.md` and check that every no is in it.
+`mise run release-review` is running. Then read `cuts.md`, beside the review folders, and check that every no is in it.
 
 Leave `--signal` out when there is no number. A declined target comes back only when its signal
 has doubled or the verdict is a different one. A decline in a second review, or of a
 second verdict, is permanent, and only the operator's own word starts `reopen`. Running `decline`
-again in the same review, for the same verdict, only corrects its words. `cuts.md` in the review folder lists what is not being done,
-and why. Record an answer while this review is the newest one: an older folder is refused,
-because the next review does not read it.
+again in the same review, for the same verdict, only corrects it: an option you leave out keeps its value. `cuts.md` lists what is not being done, and why,
+for all reviews. `settle` refuses a review that is not its repo's newest, because the next review
+does not read that one.
 
 Name the rules and guards the review removed, not only what it added.

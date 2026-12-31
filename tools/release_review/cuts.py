@@ -6,9 +6,10 @@
     cuts.py reopen  --folder <review> --id <kind:target> --repo <slug|host>
     cuts.py settle  --folder <review> --id <kind:target> --repo <slug|host> --verdict <v> --status open|closed
 
-`cuts.json` sits beside `ledger.json` and is the record; `cuts.md` is written
-from it for people. There is one entry per target, and a proposal is compared
-with it by its verdict, never by its text, which is written anew each release.
+`cuts.json` sits beside the review folders, one for all reviews, and is the
+record; `cuts.md` is written from it for people. There is one entry per
+target, and a proposal is compared with it by its verdict, never by its text,
+which is written anew each release.
 A declined entry outlives a later lapse, and `settle` ends one that is not
 permanent.
 
@@ -67,9 +68,9 @@ def check(document: object) -> None:
         seen.add(key)
 
 
-def load(folder: Path) -> list[dict]:
-    """The entries beside a review; none when it has no file."""
-    path = folder / CUTS
+def load(root: Path) -> list[dict]:
+    """The entries of the reviews under `root`; none when it has no file."""
+    path = root / CUTS
     try:
         document = json.loads(path.read_text(encoding="utf-8"))
         check(document)
@@ -101,11 +102,11 @@ def _replace(path: Path, text: str) -> None:
     os.replace(part, path)
 
 
-def save(folder: Path, entries: list[dict]) -> None:
+def save(root: Path, entries: list[dict]) -> None:
     document = {"schema": 1, "entries": entries}
     check(document)
-    _replace(folder / CUTS, json.dumps(document, indent=1) + "\n")
-    _replace(folder / NOTES, _notes(entries))
+    _replace(root / CUTS, json.dumps(document, indent=1) + "\n")
+    _replace(root / NOTES, _notes(entries))
 
 
 def find(entries: list[dict], row_id: str, repo: str) -> dict | None:
@@ -134,26 +135,21 @@ def admits(entry: dict | None, verdict: str, signal: float | None) -> bool:
             or _doubled(entry["signal"], signal))
 
 
-def newest(folder: Path, repo: str | None = None) -> tuple[Path, str]:
-    """The newest review beside `folder` (of `repo`, or of all), and its date. The newest of all holds the entries."""
+def _require_newest(folder: Path, repo: str | None) -> None:
+    """Refuse a folder whose rows the next review will not read."""
     hit = ledger.newest(ledger.load_past(folder.parent, ""), repo, machine=True)
-    if hit is None:
-        raise ledger.LedgerError(f"no machine review{f' of {repo}' if repo else ''} is beside {folder}")
-    return folder.parent / hit[0].folder, hit[1]["review_date"]
-
-
-def _require_newest(folder: Path, repo: str | None) -> str:
-    """Refuse a folder the next review will not read, and give its date."""
-    held, date = newest(folder, repo)
-    if held.name != folder.name:
-        raise ledger.LedgerError(f"{folder} is not the newest review{f' of {repo}' if repo else ''}: use {held.name}")
-    return date
+    if hit is None or hit[0].folder != folder.name:
+        raise ledger.LedgerError(f"{folder} is not the newest review{f' of {repo}' if repo else ''}: "
+                                 f"{f'use {hit[0].folder}' if hit else 'there is no machine review'}")
 
 
 def record(folder: Path, status: str, given: dict) -> dict:
     """Add or update the entry of one declined or lapsed proposal."""
-    date = _require_newest(folder, None)
-    entries = load(folder)
+    dates = [one.repos[0]["review_date"] for one in ledger.load_past(folder.parent, "")
+             if one.folder == folder.name and one.rows is not None]
+    if not dates:
+        raise ledger.LedgerError(f"{folder} holds no machine review")
+    date, entries = dates[0], load(folder.parent)
     entry = find(entries, given["id"], given["repo"])
     if entry is None:
         entry = {"times": 0, "permanent": False}
@@ -161,22 +157,22 @@ def record(folder: Path, status: str, given: dict) -> dict:
     if status == "lapsed" and entry["times"]:
         return entry  # the decline stands, and it admits again whatever it admitted this time
     same = entry["times"] and (entry["date"], entry["verdict"]) == (date, given["verdict"])
-    entry.update(given, status=status, date=date)
+    kept = entry if same else {"reason": NO_REASON, "signal": None, "revisit": REVISIT}  # for what was left out
+    entry.update({key: kept[key] if value is None else value for key, value in given.items()}, status=status, date=date)
     if status == "declined" and not same:  # the same answer again only corrects its words
         entry["times"] += 1
         entry["permanent"] = entry["times"] >= PERMANENT_AT
-    save(folder, entries)
+    save(folder.parent, entries)
     return entry
 
 
 def reopen(folder: Path, row_id: str, repo: str) -> dict:
-    _require_newest(folder, None)
-    entries = load(folder)
+    entries = load(folder.parent)
     entry = find(entries, row_id, repo)
     if entry is None:
         raise ledger.LedgerError(f"no entry for {row_id} in {repo}")
     entry.update(permanent=False, times=0)
-    save(folder, entries)
+    save(folder.parent, entries)
     return entry
 
 
@@ -186,11 +182,11 @@ def settle(folder: Path, row_id: str, repo: str, verdict: str, status: str, toda
     _require_newest(folder, None if repo == ledger.HOST else repo)
     written = json.loads(path.read_text(encoding="utf-8"))
     row = next((row for row in written["rows"] if (row["id"], row["repo"]) == (row_id, repo)), None)
-    held, _ = newest(folder)
-    entries = load(held)
+    entries = load(folder.parent)
     entry = find(entries, row_id, repo)
-    if row is None and entry is None:
-        raise ledger.LedgerError(f"{path} has no row {row_id} of {repo}, and it was never declined or lapsed")
+    if row is None and (entry is None or status == "open"):  # a yes has nowhere to be kept: the entry stays open
+        raise ledger.LedgerError(f"{path} has no row {row_id} of {repo}: without one, only a declined or lapsed "
+                                 "target is settled, as closed once it is done")
     if entry and entry["permanent"] and (status == "open" or row is None):
         raise ledger.LedgerError(f"{row_id} is declined for good: reopen it first")
     if row:
@@ -199,7 +195,7 @@ def settle(folder: Path, row_id: str, repo: str, verdict: str, status: str, toda
         _replace(path, json.dumps(written, indent=1) + "\n")
     if entry and not entry["permanent"] and not (entry["times"] and verdict == "keep"):  # to keep it agrees with a decline
         entries.remove(entry)
-        save(held, entries)
+        save(folder.parent, entries)
 
 
 def _number(text: str) -> float:
@@ -223,9 +219,9 @@ def _parser() -> argparse.ArgumentParser:
             one.add_argument("--status", required=True, choices=("open", "closed"))
         if name in ("decline", "lapse"):
             one.add_argument("--change", required=True, type=one_line, help="the proposal, in one line")
-            one.add_argument("--reason", default=NO_REASON, type=one_line)
+            one.add_argument("--reason", type=one_line, help=f"default: {NO_REASON}")
             one.add_argument("--signal", type=_number, help="the measured number behind it")
-            one.add_argument("--revisit", default=REVISIT, type=one_line)
+            one.add_argument("--revisit", type=one_line, help=f"default: {REVISIT}")
     return parser
 
 

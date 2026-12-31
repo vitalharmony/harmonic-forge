@@ -28,6 +28,8 @@ import review_preflight
 
 sys.path.insert(0, str(measure.FORGE / "tools" / "gh"))
 import preclose_passes
+sys.path.insert(0, str(measure.FORGE / "tools" / "lane"))
+import cross_family_provenance
 
 MODULES = ("memory", "harness")
 #: The most one review may use of each.
@@ -173,7 +175,7 @@ def briefs(args: argparse.Namespace) -> list[str]:
         raise Refused(f"denied-tool list {args.denied}: {exc}") from None
     written = _json(folder / ledger.LEDGER)
     ledger.check(written)
-    entries, texts = cuts.load(cuts.newest(folder)[0]), {}
+    entries, texts = cuts.load(folder.parent), {}
     for judge, mine in sorted(found.items()):
         measured = _measured(mine, written["rows"], entries)
         name = f"{judge}-measurements.json"
@@ -197,7 +199,7 @@ def _shown(item: dict, entry: dict | None) -> str:
 def decide(args: argparse.Namespace) -> list[str]:
     _cap("decisions", args.decisions)
     folder = args.folder.expanduser().resolve()
-    items, entries = _json(args.items), cuts.load(cuts.newest(folder)[0])
+    items, entries = _json(args.items), cuts.load(folder.parent)
     if error := ledger.schema_error(items, _ITEMS, "items"):
         raise Refused(error)
     rose = {(_id(one), repo) for repo, compared in _diff(folder).items() for one in compared.get("rose", [])}
@@ -225,9 +227,10 @@ def _raised(path: Path) -> int:
         records = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
     except (OSError, ValueError) as exc:
         raise Refused(f"cannot read {path}: {exc}") from None
-    bad = [one for one in records if not isinstance(one, dict) or one.get("status") != "ok"]
-    if bad or not records:
-        raise Refused(f"{path}: the outside review did not finish with status ok")
+    if not records or not all(isinstance(one, dict) for one in records):
+        raise Refused(f"{path} holds no outside review")
+    if failed := next(filter(None, map(cross_family_provenance.call_failure, records)), None):
+        raise Refused(f"{path}: {failed}")
     try:
         return sum(len(one["report"]["findings"])
                    + sum(said["verdict"] == "refuted" for said in one["report"]["assumptions"]) for one in records)

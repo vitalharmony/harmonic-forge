@@ -216,7 +216,7 @@ class DecideTests(Case):
 
 def outside(findings: int = 0, *verdicts: str, status: str = "ok") -> str:
     return json.dumps({"status": status, "report": {"findings": [{"claim": "x"}] * findings, "assumptions": [
-        {"verdict": verdict} for verdict in verdicts]}}) + "\n"
+        {"verdict": verdict} for verdict in verdicts or ("confirmed",)]}}) + "\n"
 
 
 class StopTests(Case):
@@ -242,7 +242,10 @@ class StopTests(Case):
 
     def test_a_failed_outside_call_is_not_an_empty_round(self) -> None:
         for text, code in ((outside(), 0), (outside(status="invalid-report"), 2), ("", 2), ('{"status": "ok"}', 2),
-                           (outside() + outside(status="process-error"), 2), (None, 2)):
+                           (outside() + outside(status="process-error"), 2), (None, 2),
+                           ("[]", 2), (outside(0, "uncheckable", "uncheckable"), 2),
+                           (outside(0, "uncheckable", "confirmed"), 0),
+                           ('{"status": "ok", "report": {"findings": [], "assumptions": []}}', 2)):
             with self.subTest(text):
                 self.assertEqual(self.stop([], 1, text)[0], code)
         for bad in ({"status": "process-error"}, ["x"], [{"threat": []}]):
