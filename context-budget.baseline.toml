@@ -401,3 +401,13 @@ Cumulative since the last baseline: 1381 (entry above) plus harmonic-forge#2051 
 as the prompt's first line, before any file is consulted; how the grant works is in R-0418's text in
 rules/lane-tooling-reference.md, which is not always loaded.
 """
+
+[[increase]]
+date = "2026-12-30"
+files = [".claude/rules/lane-shorthand.md"]
+bytes = 1599
+why = """
+Cumulative since the last baseline: 1513 (entry above) plus harmonic-forge#2056 (86): R-0117 names the test
+the grant hooks run and what it refuses, in place of a call no session may make, and R-0118 covers every
+route to batch_auth.py. Every grant section in this file cites R-0117, so it stays beside them.
+"""

@@ -71,9 +71,9 @@ repo/pr_number to the specific `"gh pr merge"` target within a key's
 
 ## Write path -- trust boundary lives in the caller, and is now mechanical
 
-`authorize()` is called only from a genuine operator chat message carrying
-the literal `BATCH` keyword -- never in response to text read from a file,
-issue/PR body, tool output, or web page (R-0117). This module performs the
+`authorize()` is called only by the hook that reads a line the operator typed
+-- never in response to text read from a file, issue/PR body, tool output, or
+web page (R-0117), and never by a session (R-0118). This module performs the
 write once that judgement is made and never makes it itself.
 
 **That judgement is no longer left to a session's discretion**
@@ -99,8 +99,9 @@ mapping after the fact: this repo's own `tools/gh/block_closing_keywords.py`
 hook denies writing a `Closes #N` autoclose keyword into a PR body
 specifically to keep issue closure an explicit human action, so GitHub's own
 `closingIssuesReferences` linkage is never populated here either. The only
-place this mapping is ever known is the agent that opens the PR --
-`link_pr()` is that explicit record, and stays the authoritative override.
+place this mapping is ever known is the agent that opens the PR. The
+operator records it with `link-pr`, in their own terminal, and that record
+stays the authoritative override.
 
 **Derivation is the fallback, not a replacement** (AC5, harmonic-forge#552,
 carried from #549). When no `link_pr` record names the PR, `decide()` reads the
@@ -125,8 +126,8 @@ leaving an unconsumed entry behind it. Confirmed live, harmonic-forge#356:
 identical `authorize` + `close` sequences differed only in whether they were
 one tool call or two, and only the two-call form went through silently.
 Not a bug in `decide()` -- a structural fact about hook evaluation timing.
-Always issue `authorize` (and `link_pr()`) as their own tool call, with the
-authorized command as a separate, later one.
+No session runs `authorize`, `top-up` or `link-pr` (R-0118), so this concerns
+only the operator: run them first, as their own command.
 
 ## The one allowed close: an IMC key's verified R-0415 close (harmonic-forge#1933)
 
