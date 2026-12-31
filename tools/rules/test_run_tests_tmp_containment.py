@@ -44,7 +44,8 @@ class Probe(unittest.TestCase):
                              capture_output=True, text=True, check=True).stdout.strip()
         record = {"import_tmp": IMPORT_TMP, "inprocess": tempfile.mkdtemp(),
                   "subprocess": sub, "tmpdir_env": os.environ.get("TMPDIR"),
-                  "real_tmp": os.environ.get("HF_REAL_TMPDIR")}
+                  "real_tmp": os.environ.get("HF_REAL_TMPDIR"),
+                  "overlap_rulings": os.environ.get("L1_POST_OVERLAP_RULINGS_DIR")}
         with open(%(out)r, "w") as f:
             json.dump(record, f)
 '''
@@ -110,6 +111,9 @@ class ContainmentTests(unittest.TestCase):
     def test_fixture_suite_ran(self) -> None:
         self.assertEqual(self.result, 0)
         self.assertTrue(self.out.exists())
+
+    def test_overlap_rulings_are_contained(self) -> None:
+        self._assert_in_run_root(self._record()["overlap_rulings"])
 
     def test_inprocess_mkdtemp_is_contained(self) -> None:
         self._assert_in_run_root(self._record()["inprocess"])

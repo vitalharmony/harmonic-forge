@@ -63,7 +63,7 @@ def main_outputs(cmds: list[str], evaluator: str = _EVAL) -> dict:
     preclose_main_table.py, harmonic-forge#1499)."""
     archive = subprocess.run(["git", "-C", str(HOOKS.parent.parent), "archive", BASE, "tools"],
                              capture_output=True, check=True).stdout
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         with tarfile.open(fileobj=BytesIO(archive)) as tar:
             tar.extractall(tmp, filter="data")
         done = subprocess.run([sys.executable, "-I", "-c", evaluator, str(Path(tmp) / "tools" / "hooks")],
