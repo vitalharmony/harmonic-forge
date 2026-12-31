@@ -270,6 +270,24 @@ class RestGetTests(unittest.TestCase):
         with self.assertRaises(xt.GraphQLRefused):
             xt.rest_get("graphql")
 
+    def test_each_call_names_its_caller_to_the_shim(self):
+        """harmonic-forge#2298: added to the environment, never in place of it."""
+        ok = SimpleNamespace(returncode=0, stdout="HTTP/2.0 200 OK\r\n\r\n[7]", stderr="")
+        with mock.patch.object(xt.subprocess, "run", return_value=ok) as run:
+            xt.rest_get("r")
+        env = run.call_args.kwargs["env"]
+        self.assertEqual((env["GH_SHIM_CALLER"], env["GH_CONFIG_DIR"]), ("extract_threads", "slot"))
+
+    def test_the_timers_that_call_gh_find_the_shim_first(self):
+        """harmonic-forge#2298: /usr/bin/gh alone has no login for a slot."""
+        for unit in ("forge-thread-extract", "forge-ci-history"):
+            with self.subTest(unit=unit):
+                lines = (HERE / "systemd" / f"{unit}.service").read_text().splitlines()
+                paths = [line for line in lines if line.startswith("Environment=PATH=")]
+                self.assertEqual(len(paths), 1)
+                dirs = paths[0].removeprefix("Environment=PATH=").split(":")
+                self.assertLess(dirs.index("%h/.local/bin"), dirs.index("/usr/bin"))
+
     def test_a_background_run_stops_under_the_floor(self):
         """harmonic-forge#2165: before `gh` runs, and only for a marked caller."""
         ok = SimpleNamespace(returncode=0, stdout="HTTP/2.0 200 OK\r\n\r\n[7]", stderr="")

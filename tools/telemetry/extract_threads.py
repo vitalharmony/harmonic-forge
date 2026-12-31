@@ -120,8 +120,8 @@ def rest_get(path: str) -> list[Any]:
     pages, url = [], path
     scope = os.environ.get("GH_CONFIG_DIR", "")
     while url:
-        # harmonic-forge#2165: the shim refuses this job's list calls as scans, so the
-        # timer runs the real gh and the background floor is checked here.
+        # harmonic-forge#2165: the shim keeps the same background floor. Checking it here
+        # too stops a run between pages with a message short enough for its summary.
         left = gh_budget.read(gh_budget.account(gh_scan_patterns.NO_SLOT))["core"]
         if (os.environ.get("GH_SHIM_BACKGROUND") == "1" and left
                 and left["remaining"] < gh_scan_patterns.BACKGROUND_FLOOR):
@@ -140,7 +140,9 @@ def rest_get(path: str) -> list[Any]:
         cmd = ["gh", "api", "-i", url]
         if entry and entry.get("etag"):
             cmd[3:3] = ["-H", f"If-None-Match: {entry['etag']}"]
-        result = subprocess.run(cmd, capture_output=True, text=True)
+        # harmonic-forge#2298: the shim refuses an issue list from a caller it does not know.
+        result = subprocess.run(cmd, capture_output=True, text=True,
+                                env={**os.environ, "GH_SHIM_CALLER": "extract_threads"})
         status, headers, body = _split_response(result.stdout)
         gh_budget.note(gh_budget.account(gh_scan_patterns.NO_SLOT), result.stdout)
         if status == 304 and entry:
