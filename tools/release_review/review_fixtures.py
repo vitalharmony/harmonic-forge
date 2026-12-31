@@ -84,12 +84,14 @@ class Fixture(unittest.TestCase):
             self.write(path, "tools/rules/registry.toml", REGISTRY)
             self.write(path, "mise.toml", '[tools]\npython = "3.13.13"\n')
             self.write(path, "tools/rules/check_rule_drift.py", DRIFT)
-            self.write(path, "tools/lane/cli_update.toml", 'log = "%h/cli.jsonl"\n[[cli]]\nname = "claude"\n')
+            self.write(path, "tools/lane/cli_update.toml", 'log = "%h/cli.jsonl"\n[[cli]]\nname = "claude"\n'
+                       'version_cmd = ["claude", "--version"]\n[[cli]]\nname = "gemini"\n')
             self.write(path, "tools/lane/lane_hooks.json", json.dumps(
                 {"hooks": {"PreToolUse": [{"hooks": [{"command": "python3 x/guard.py"}]}]}}))
             self.write(path, ".claude/settings.json", "{}")
             self.write(self.home, ".claude/settings.json", "{}")
-            self.write(self.home, "cli.jsonl", '{"name": "claude", "after": "2.1", "status": "current", "ts": "x"}\n')
+            self.write(self.home, "cli.jsonl", '{"name": "claude", "after": "2.0", "status": "updated", "ts": "w"}\n'
+                       '{"name": "claude", "after": "2.1", "status": "current", "ts": "x"}\n')
         return path
 
     @staticmethod

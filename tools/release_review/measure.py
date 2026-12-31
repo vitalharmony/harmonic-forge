@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import os
 import re
 import subprocess
 import sys
@@ -90,7 +91,7 @@ def issues(repo: str, snapshot: Path, now: datetime.datetime) -> list[dict]:
                 "milestone": (item.get("milestone") or {}).get("title"),
                 "labels": sorted(label["name"] for label in item["labels"])}))
         return rows  # none is a result: preflight passed the scan as complete
-    except (OSError, ValueError, KeyError, TypeError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         return missing("issue", repo, f"open-issues snapshot: {type(exc).__name__}: {exc}")
 
 
@@ -101,8 +102,9 @@ def _area(path: str) -> str:
 
 def areas(repo: str, root: Path, commit: str) -> list[dict]:
     """Lines per area in `commit`, so an uncommitted edit counts nowhere.
-    `git grep` leaves out binary files, symlinks and empty files."""
-    counted = run(["git", "grep", "-I", "-z", "-c", "--no-color", "--no-recurse-submodules", "-e", "", commit], root)
+    `git grep` leaves out binary files, symlinks and empty files, and reads
+    which files are binary from the commit too, not from the folder."""
+    counted = run(["git", f"--attr-source={commit}", "grep", "-I", "-z", "-c", "--no-color", "--no-recurse-submodules", "-e", "", commit], root)
     if counted.returncode not in (0, 1):  # 1: no text line in the commit
         return missing("area", repo, f"git grep: {counted.stderr.strip()}")
     totals: dict[str, list[int]] = {}
@@ -136,10 +138,6 @@ def _places(value: object) -> list[str]:
 
 
 def rules(repo: str, root: Path) -> list[dict]:
-    try:
-        entries = tomllib.loads((root / "tools/rules/registry.toml").read_text(encoding="utf-8"))["rule"]
-    except (OSError, ValueError, KeyError) as exc:
-        return missing("rule", repo, f"rule registry: {type(exc).__name__}: {exc}")
     settings = [Path.home() / ".claude" / "settings.json", root / ".claude" / "settings.json",
                 root / "tools" / "lane" / "lane_hooks.json"]
     unread, wired = [], set()
@@ -151,31 +149,34 @@ def rules(repo: str, root: Path) -> list[dict]:
             unread.append(f"{path} ({type(exc).__name__})")
     fires = _hook_fires()
     rows = []
-    for entry in entries:
-        if "hooks" not in entry:
-            rows.append(row("rule", entry["id"], repo, unavailable("no hooks key in the registry")))
-            continue
-        # A binding is a table, or the script's path alone, which names no wiring.
-        bound = [hook if isinstance(hook, dict) else {"script": hook} for hook in entry["hooks"]]
-        scripts = sorted({Path(hook["script"]).name for hook in bound})
-        rows.append(row("rule", entry["id"], repo, {
-            "hooks": scripts,
-            "wired_in": sorted({where for hook in bound for where in _places(hook.get("wired_in", []))}),
-            "not_in_settings": (unavailable(f"cannot read {', '.join(unread)}") if unread
-                                else [s for s in scripts if s not in wired]),
-            "fires": (unavailable(fires) if isinstance(fires, str)
-                      else sum(fires.get(f"hook:{Path(s).stem}", 0) for s in scripts))}))
+    try:
+        for entry in tomllib.loads((root / "tools/rules/registry.toml").read_text(encoding="utf-8"))["rule"]:
+            if "hooks" not in entry:
+                rows.append(row("rule", entry["id"], repo, unavailable("no hooks key in the registry")))
+                continue
+            # A binding is a table, or the script's path alone, which names no wiring.
+            bound = [hook if isinstance(hook, dict) else {"script": hook} for hook in entry["hooks"]]
+            scripts = sorted({Path(hook["script"]).name for hook in bound})
+            rows.append(row("rule", entry["id"], repo, {
+                "hooks": scripts,
+                "wired_in": sorted({where for hook in bound for where in _places(hook.get("wired_in", []))}),
+                "not_in_settings": (unavailable(f"cannot read {', '.join(unread)}") if unread
+                                    else [s for s in scripts if s not in wired]),
+                "fires": (unavailable(fires) if isinstance(fires, str)
+                          else sum(fires.get(f"hook:{Path(s).stem}", 0) for s in scripts))}))
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        return missing("rule", repo, f"rule registry: {type(exc).__name__}: {exc}")
     return rows
 
 
 def pins(repo: str, root: Path) -> list[dict]:
     try:
-        tools = tomllib.loads((root / "mise.toml").read_text(encoding="utf-8")).get("tools", {})
-    except (OSError, ValueError) as exc:
+        tools = tomllib.loads((root / "mise.toml").read_text(encoding="utf-8")).get("tools", {}).items()
+    except (OSError, ValueError, AttributeError) as exc:
         return missing("dependency", repo, f"mise.toml: {type(exc).__name__}: {exc}")
     return [row("dependency", name, repo, {  # an empty list would read as every pin removed
         "pinned": pin if isinstance(pin, str) else json.dumps(pin, sort_keys=True),
-        "latest": unavailable("not read, no network")}) for name, pin in sorted(tools.items())
+        "latest": unavailable("not read, no network")}) for name, pin in sorted(tools)
             ] or missing("dependency", repo, "mise.toml has no [tools] pins")
 
 
@@ -193,7 +194,7 @@ def clis(root: Path) -> list[dict]:
                     {"version": newest[cli["name"]].get("after"), "status": newest[cli["name"]]["status"],
                      "read_at": newest[cli["name"]]["ts"]} if cli["name"] in newest
                     else unavailable("no line in the update log")) for cli in config["cli"]]
-    except (OSError, ValueError, KeyError, TypeError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         return missing("dependency", HOST, f"CLI update log: {type(exc).__name__}: {exc}")
 
 
@@ -203,8 +204,11 @@ def _expired(document: object, now: datetime.datetime) -> int:
         return sum(_expired(item, now) for item in document)
     if not isinstance(document, dict):
         return 0
-    when = parse_time(document.get("expires_at", document.get("expires")))
-    return int(when is not None and when <= now) + sum(_expired(v, now) for v in document.values())
+    given = [document[key] for key in ("expires_at", "expires") if document.get(key) is not None][:1]
+    when = [parse_time(value) for value in given]  # null is a record with no end
+    if None in when:
+        raise ValueError("an expiry that is no time")
+    return sum(one <= now for one in when) + sum(_expired(v, now) for v in document.values())
 
 
 def state(now: datetime.datetime) -> list[dict]:
@@ -216,17 +220,24 @@ def state(now: datetime.datetime) -> list[dict]:
     rows = []
     for entry in entries:
         files = size = expired = unread = 0
-        for path in [entry] if entry.is_file() else sorted(entry.rglob("*")):
+        unlisted: list[OSError] = []
+        for path in sorted(Path(folder, name) for folder, _, names in os.walk(entry, onerror=unlisted.append)
+                           for name in names) if entry.is_dir() else [entry]:
             try:
                 if not path.is_file():
                     continue
-                files, size = files + 1, size + path.stat().st_size
-                if path.suffix == ".json" and not entry.name.startswith(CONTENTS_NOT_READ):
+                length = path.stat().st_size
+                files, size = files + 1, size + length
+                # An empty file is a marker (record_provenance.py makes them), and holds no record.
+                if length and path.suffix == ".json" and not entry.name.startswith(CONTENTS_NOT_READ):
                     expired += _expired(json.loads(path.read_text(encoding="utf-8")), now)
             except FileNotFoundError:  # removed under us: no longer an input
                 continue
-            except (OSError, ValueError):  # half written
+            except (OSError, ValueError):  # half written, or an expiry that is no time
                 unread += 1
+        if shut := [exc for exc in unlisted if not isinstance(exc, FileNotFoundError)]:
+            rows.append(row("state", entry.name, HOST, unavailable(f"cannot list {shut[0]}")))
+            continue
         rows.append(row("state", entry.name, HOST, {
             "files": files, "bytes": size, "unread": unread,
             "expired": (unavailable("read only through /auto-ae status")
@@ -307,8 +318,8 @@ def _script(name: str, root: Path, work: Path) -> dict:
         match = re.search(count, text)
         if match:
             result["count"] = 0 if match.group(1) == "no" else int(match.group(1))
-        elif done.returncode or ran == {0}:
-            return unavailable("its output holds no count")
+        elif done.returncode or ran == {0}:  # the exit code is a result all the same
+            result["count"] = unavailable("its output holds no count")
         else:
             result["count"] = 0  # a drift check's clean line names no finding
     return result

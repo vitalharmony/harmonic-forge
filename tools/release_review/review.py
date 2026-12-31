@@ -147,7 +147,7 @@ def build(ranges: list[Range], past: list[ledger.Past], limits: dict[str, float]
           work: Path, now: datetime.datetime) -> None:
     """Measure, then write diff.json and ledger.json into `work`."""
     heads = {one.repo: _commit(one.path, "HEAD") for one in ranges}  # read once: it can move during the run
-    rows, repos, compared = measurements(ranges, heads, work, now), [], {}
+    rows, repos, kept, compared = measurements(ranges, heads, work, now), [], [], {}
     # Rows are measured now, whatever `--to` names, so the baseline is the last run and not the
     # nearest release: that keeps every decision on one line of ledgers.
     baselines = {one.repo: ledger.newest(past, one.repo, machine=True) for one in ranges}
@@ -163,7 +163,8 @@ def build(ranges: list[Range], past: list[ledger.Past], limits: dict[str, float]
         previous = ledger.rows_of(hit[0] if hit else None, repo)
         ledger.carry(mine, previous)
         compared[repo] = ledger.diff_rows(mine, previous, limits)
-    written = {"schema": 1, "repos": repos, "rows": rows}
+        kept += mine
+    written = {"schema": 1, "repos": repos, "rows": kept}
     ledger.check(written)
     for name, content in ((ledger.DIFF, compared), (ledger.LEDGER, written)):
         (work / name).write_text(json.dumps(content, indent=1) + "\n", encoding="utf-8")
@@ -199,7 +200,9 @@ def review(args: argparse.Namespace, now: datetime.datetime) -> int:
     if _git(review_preflight.existing_parent(root), "rev-parse", "--is-inside-work-tree") == "true":
         raise Refused(f"--root {root} is inside a git work tree")
     limits = limits_from(args.thresholds)
-    repos = [(slug(path), path.resolve()) for path in args.repo or [measure.FORGE]]
+    repos = [(slug(path), next((top for top in (path.resolve(), *path.resolve().parents)  # as git finds it
+                                if (top / ".git").exists()), path.resolve()))
+             for path in args.repo or [measure.FORGE]]
     if len(dict(repos)) != len(repos):
         raise Refused("a repo is given twice")
     name = repos[0][0].rpartition("/")[2]

@@ -5,6 +5,7 @@ import contextlib
 import datetime
 import io
 import json
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -56,6 +57,9 @@ class RangeTests(Case):
         self.commit(self.forge, "v0.12.0")
         self.assertEqual(review.lower_tag(self.forge, "v0.12.0"), "v0.10.0")
         self.assertEqual(review.lower_tag(self.forge, "v0.10.0"), "v0.9.0")
+        self.commit(self.forge, "v1.0.0")
+        self.commit(self.forge, "v1.1.0")
+        self.assertEqual(review.lower_tag(self.forge, "v1.1.0"), "v1.0.0")
         git(self.forge, "checkout", "-q", "-b", "side", "v0.3.0")
         self.commit(self.forge, "v0.13.0")
         self.assertEqual(review.lower_tag(self.forge, "v0.13.0"), "v0.3.0")
@@ -63,11 +67,12 @@ class RangeTests(Case):
     def test_with_no_tag_and_no_ledger_it_refuses_and_names_both_options(self):
         self.fresh_telemetry()
         self.guard_programs(*VERSIONS)
+        self.root.rmdir()
         code, shown = self.run_review("--to", "v0.3.0")
         self.assertEqual(code, 2)
         self.assertIn("--from <tag-or-sha>", shown)
         self.assertIn("put a ledger", shown)
-        self.assertEqual(list(self.root.iterdir()), [])
+        self.assertFalse(self.root.exists())
 
     def test_an_earlier_ledgers_sha_starts_the_first_release(self):
         first = git(self.forge, "rev-parse", "v0.3.0")
@@ -88,6 +93,10 @@ class RangeTests(Case):
         hit = review._earlier(self.forge, FORGE, new, review.ledger.load_past(self.root, "none"))
         self.assertEqual(hit[0].folder, "forge-v0.10.0")
         self.by_hand("forge-v0.9.0", old, review_date="2026-12-02")
+        hit = review._earlier(self.forge, FORGE, new, review.ledger.load_past(self.root, "none"))
+        self.assertEqual(hit[0].folder, "forge-v0.9.0")
+        git(self.forge, "checkout", "-q", "-b", "side", "v0.3.0")
+        self.by_hand("forge-v0.12.0", self.commit(self.forge), review_date="2026-12-03")  # on another branch
         hit = review._earlier(self.forge, FORGE, new, review.ledger.load_past(self.root, "none"))
         self.assertEqual(hit[0].folder, "forge-v0.9.0")
 
@@ -124,6 +133,7 @@ class CommandTests(Case):
     def test_the_next_release_is_compared_with_this_one(self):
         self.guard_programs(*VERSIONS)
         self.assertEqual(self.run_review("--to", "v0.4.0")[0], 0)
+        self.by_hand("forge-hand", git(self.forge, "rev-parse", "HEAD"), review_date="2027-01-01")  # newer, no rows
         self.write(self.forge, "docs/new.md", "one\n")
         self.commit(self.forge, "v0.5.0")
         self.assertEqual(self.run_review("--to", "v0.5.0")[0], 0)
@@ -204,6 +214,9 @@ class CommandTests(Case):
         code, shown = self.run_review("--to", "v0.4.0", "--root", str(self.forge / "reports" / "x"))
         self.assertEqual(code, 2)
         self.assertIn("inside a git work tree", shown)
+        done = subprocess.run([sys.executable, review.__file__, "--to", "v0.4.0", "--root", str(self.forge / "x")],
+                              capture_output=True, text=True)
+        self.assertEqual((done.returncode, "refused: " in done.stderr), (2, True), done.stderr)
 
     def test_a_killed_runs_leftovers_do_not_block_the_next(self):
         self.guard_programs(*VERSIONS)
@@ -242,6 +255,33 @@ class CommandTests(Case):
         compared = self.read("forge-v0.6.0", "diff.json")
         self.assertEqual((compared[FORGE]["open"], compared[review.ledger.HOST]["open"]),
                          (["rule:R-0001"], ["dependency:claude"]))
+
+    def test_a_decision_survives_a_release_reviewed_late_on_its_own_tag(self):
+        self.guard_programs(*VERSIONS)
+        self.write(self.forge, "newdir/x.txt", "1\n")
+        self.commit(self.forge, "v0.5.0")
+        self.assertEqual(self.run_review("--to", "v0.5.0")[0], 0)
+        area = f"area:{FORGE}:newdir"
+        self.decide("forge-v0.5.0", area)
+        git(self.forge, "checkout", "-q", "v0.4.0")
+        self.write(self.forge, "tools/lane/cross_family_call.sh", "").chmod(0o755)
+        self.assertEqual(self.run_review("--to", "v0.4.0")[0], 0)
+        late = self.read("forge-v0.4.0", "diff.json")[FORGE]
+        self.assertEqual((late["removed"], late["open"]), ([area], [area]))
+        git(self.forge, "checkout", "-q", "-f", "main")
+        self.commit(self.forge, "v0.6.0")
+        self.assertEqual(self.run_review("--to", "v0.6.0")[0], 0)
+        compared = self.read("forge-v0.6.0", "diff.json")[FORGE]
+        self.assertEqual((compared["new"], compared["open"]), ([area], [area]))
+        found = next(row for row in self.read("forge-v0.6.0")["rows"] if row["id"] == area)
+        self.assertEqual((found["measurements"], found["last_decision"]["status"]), ({"files": 1, "lines": 1}, "open"))
+
+    def test_a_folder_inside_a_checkout_names_the_whole_checkout(self):
+        self.guard_programs(*VERSIONS)
+        code, shown = self.run_review("--to", "v0.4.0", repos=(self.forge / "tools" / "rules",))
+        self.assertEqual(code, 0, shown)
+        areas = {row["id"] for row in self.read("forge-v0.4.0")["rows"] if row["kind"] == "area"}
+        self.assertIn(f"area:{FORGE}:tools/lane", areas)
 
     def test_a_ledger_that_does_not_fit_the_schema_is_not_written(self):
         self.guard_programs(*VERSIONS)

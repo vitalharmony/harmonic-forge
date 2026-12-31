@@ -16,6 +16,8 @@ HERE = Path(__file__).resolve().parent
 SCHEMA_FILE = HERE / "ledger.schema.json"
 LEDGER, DIFF = "ledger.json", "diff.json"
 HOST = "host"
+#: The one measurement of a row this run did not find, kept for its decision.
+KEPT = "not in this run"
 KINDS = ("issue", "area", "rule", "dependency", "state", "script", "review")
 
 _TYPES = {"object": dict, "array": list, "string": str, "null": type(None),
@@ -99,6 +101,8 @@ def load_past(root: Path, skip: str) -> list[Past]:
             found.append(Past(path.parent.name, data["repos"], data["rows"]))
         elif isinstance(data, dict) and all(
                 isinstance(data.get(key), str) for key in ("repo", "sha", "review_date")):
+            if not re.match(r"\d{4}-\d\d-\d\d", data["review_date"]):  # it is sorted as text
+                raise LedgerError(f"{path}: review_date {data['review_date']!r} must start YYYY-MM-DD")
             found.append(Past(path.parent.name, [data], None))
         else:
             raise LedgerError(f"{path}: neither a machine ledger nor a by-hand one")
@@ -120,25 +124,21 @@ def rows_of(past: Past | None, repo: str) -> list[dict] | None:
 
 def unavailable_kind(row: dict) -> bool:
     """A row that stands for its whole kind."""
-    return row["id"] == f"{row['kind']}:{row['repo']}" and "unavailable" in row["measurements"]
+    return (row["id"] == f"{row['kind']}:{row['repo']}"
+            and row["measurements"].get("unavailable", KEPT) != KEPT)
 
 
 def carry(rows: list[dict], previous: list[dict] | None) -> None:
-    """Copy each row's earlier decision forward. A kind's one unavailable row
-    keeps them all under `carried`, so the next good run gets them back."""
-    decisions: dict[str, dict[str, dict]] = {}
-    for row in previous or []:
-        kind = decisions.setdefault(row["kind"], {})
-        kind.update(row.get("carried", {}))
-        if row["last_decision"]:
-            kind[row["id"]] = row["last_decision"]
+    """Copy each row's earlier decision forward. The newest ledger holds every
+    decision: a decided row this run did not find is kept until its decision is
+    closed, and while its kind is unavailable a closed one is kept too."""
+    decided = {row["id"]: row for row in previous or [] if row["last_decision"]}
+    unread = {row["kind"] for row in rows if unavailable_kind(row)}
     for row in rows:
-        known = decisions.get(row["kind"], {})
-        if unavailable_kind(row):
-            if known:
-                row["carried"] = known
-        else:
-            row["last_decision"] = known.get(row["id"])
+        if row["id"] in decided:
+            row["last_decision"] = decided.pop(row["id"])["last_decision"]
+    rows += [{**row, "measurements": {"unavailable": KEPT}} for row in decided.values()
+             if row["last_decision"]["status"] == "open" or row["kind"] in unread]
 
 
 def flatten_thresholds(table: object) -> dict[str, float]:
@@ -178,10 +178,8 @@ def diff_rows(rows: list[dict], previous: list[dict] | None, limits: dict[str, f
     if previous is None:
         return {"baseline": True, "reason": "no earlier machine ledger covers it"}
     gone = {row["kind"] for row in [*rows, *previous] if unavailable_kind(row)}
-    new = {row["id"]: row for row in rows if row["kind"] not in gone}
-    old = {row["id"]: row for row in previous if row["kind"] not in gone}
+    new, old = ({row["id"]: row for row in side if row["kind"] not in gone
+                 and row["measurements"].get("unavailable") != KEPT} for side in (rows, previous))
     open_ids = {row["id"] for row in rows if (row["last_decision"] or {}).get("status") == "open"}
-    for row in rows:
-        open_ids |= {i for i, made in row.get("carried", {}).items() if made["status"] == "open"}
     return {"new": sorted(new.keys() - old.keys()), "removed": sorted(old.keys() - new.keys()),
             "crossed": _crossed(old, new, limits), "open": sorted(open_ids)}

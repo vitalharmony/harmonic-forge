@@ -35,7 +35,9 @@ class Conditions(ReviewCase):
 
     def test_no_grant_fails(self):
         self.grants.clear()
+        self.root.rmdir()
         self.fails("open-issues snapshot")
+        self.assertFalse(self.root.exists())
 
     def test_every_repo_is_checked_and_not_only_the_first(self):
         other = self.checkout("hrse", HRSE)
@@ -63,7 +65,8 @@ class Conditions(ReviewCase):
         self.fails("open-issues snapshot")
 
     def test_an_earlier_ledger_that_does_not_parse_fails(self):
-        for text in ("{", '{"measures": []}', '{"schema": 1, "repos": [], "rows": []}'):
+        for text in ("{", '{"measures": []}', '{"schema": 1, "repos": [], "rows": []}',
+                     '{"repo": "a/b", "sha": "abc", "review_date": "Dec 1, 2026"}'):
             with self.subTest(text):
                 self.write(self.root, "forge-v0.3.0/ledger.json", text)
                 self.fails("range and earlier ledgers")

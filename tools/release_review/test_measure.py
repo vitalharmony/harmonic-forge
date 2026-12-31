@@ -45,6 +45,8 @@ class MeasureTests(Fixture):
                     for n in ("registry.toml", "check_rule_drift.py", "deep/more.txt"))
         self.assertEqual(rows[f"area:{FORGE}:tools/rules"], {"files": 3, "lines": lines})
         self.assertNotIn(f"area:{FORGE}:untracked", rows)
+        self.write(self.forge, ".gitattributes", "* -diff\n")  # not committed, so it changes no count
+        self.assertEqual(by_id(measure.areas(FORGE, self.forge, "HEAD")), rows)
 
     def test_rules_join_their_hooks_to_the_settings_files_and_the_store(self):
         rows = by_id(measure.rules(FORGE, self.forge))
@@ -80,6 +82,47 @@ class MeasureTests(Fixture):
         self.assertIn("unavailable", rows["state:torn.json"]["expired"])
         self.assertEqual(rows[f"state:{closed}"]["unread"], 0)  # torn too, and never opened
         self.assertIn("unavailable", rows[f"state:{closed}"]["expired"])
+
+    def test_an_expiry_or_a_folder_that_does_not_read_is_no_zero_and_an_empty_marker_is_one(self):
+        old = '"2026-12-01T00:00:00Z"'
+        for name, text in (("marks/a.json", ""), ("marks/b.json", "{}"), ("words.json", '{"expires_at": "soon"}'),
+                           ("both.json", f'{{"expires_at": null, "expires": {old}}}'),
+                           ("never.json", '{"expires_at": null}'), ("shut/a.json", "{}"), ("part/in/a.json", "{}")):
+            self.write(self.state, name, text)
+        (self.state / "gone.json").symlink_to(self.top / "nothing")
+        self.write(self.state, "locked.json", "{}")
+        for shut in (self.state / "shut", self.state / "part/in", self.state / "locked.json"):
+            shut.chmod(0)
+            self.addCleanup(shut.chmod, 0o700)
+        rows = by_id(measure.state(NOW))
+        self.assertEqual({name: rows[f"state:{name}"]["expired"] for name in ("marks", "both.json", "never.json", "gone.json")},
+                         {"marks": 0, "both.json": 1, "never.json": 0, "gone.json": 0})
+        self.assertEqual((rows["state:marks"]["files"], rows["state:marks"]["unread"]), (2, 0))
+        for name in ("words.json", "locked.json"):
+            self.assertIn("unavailable", rows[f"state:{name}"]["expired"])
+        for name in ("shut", "part"):
+            self.assertIn("cannot list", rows[f"state:{name}"]["unavailable"])
+        removed = lambda top, onerror: onerror(FileNotFoundError(top)) or []  # it went while the run read it
+        with mock.patch.object(measure.os, "walk", removed):
+            self.assertEqual(by_id(measure.state(NOW))["state:marks"]["expired"], 0)
+
+    def test_the_newest_line_of_a_cli_wins_and_one_with_no_line_is_unavailable(self):
+        rows = by_id(measure.clis(self.forge))
+        self.assertEqual(rows["dependency:claude"], {"version": "2.1", "status": "current", "read_at": "x"})
+        self.assertEqual(list(rows["dependency:gemini"]), ["unavailable"])
+
+    def test_an_input_that_parses_in_another_shape_is_unavailable(self):
+        self.write(self.forge, "mise.toml", "tools = 3\n")
+        self.write(self.forge, "tools/lane/cli_update.toml", "log = 3\n")
+        self.write_snapshot(FORGE, pages=[{"items": [{"number": 7, "updated_at": "2026-12-19T12:00:00Z",
+                                                      "milestone": "0.5", "labels": []}]}])
+        found = [measure.pins(FORGE, self.forge), measure.clis(self.forge),
+                 measure.issues(FORGE, self.snapshot(FORGE, "open-issues"), NOW)]
+        for text in ('rule = ["R-0001"]\n', '[[rule]]\nid = "R-1"\nhooks = [3]\n', "[[rule]]\nhooks = []\n"):
+            self.write(self.forge, "tools/rules/registry.toml", text)
+            found.append(measure.rules(FORGE, self.forge))
+        for rows in found:
+            self.assertEqual([list(one["measurements"]) for one in rows], [["unavailable"]], rows)
 
     def test_every_removed_input_is_unavailable_with_a_reason_and_never_a_zero(self):
         for text in ("[tasks]\n", "[tools]\n"):
@@ -146,6 +189,13 @@ class ReviewTests(Fixture):
                 self.assertEqual(list(found), ["unavailable"])
                 self.assertIn(reason, found["unavailable"])
 
+    def test_the_windows_months_are_utc(self):
+        west = datetime.timezone(datetime.timedelta(hours=-8))
+        self.write(self.top / "store", "events/a/b/advisory/2027-01.jsonl",
+                   json.dumps(self.event(1, ts="2027-01-01T02:00:00Z")))
+        (found,) = measure.reviews(FORGE, self.START, datetime.datetime(2026, 12, 31, 20, tzinfo=west))
+        self.assertEqual(found["measurements"]["reviewed"], 1)
+
     def test_a_torn_line_in_a_month_outside_the_window_is_not_read(self):
         self.write(self.top / "store", "events/a/b/advisory/2026-11.jsonl", "{torn\n")
         self.assertEqual(self.reviews(self.event(1))["reviewed"], 1)
@@ -170,11 +220,12 @@ class ScriptTests(Fixture):
         self.write(self.forge, "tools/registry/effects.py", "import sys\nsys.exit(2)\n")
         rows = self.scripts()
         for name, reason in (("check_rule_drift", "boom"), ("orphan_report", "did not measure"),
-                             ("memory_lint", "no count"), ("effects", "exit 2"),
+                             ("effects", "exit 2"),
                              ("sync_rules", "missing"), ("repo_hygiene", "network")):
             with self.subTest(name):
                 self.assertEqual(list(rows[f"script:{name}"]), ["unavailable"])
                 self.assertIn(reason, rows[f"script:{name}"]["unavailable"])
+        self.assertEqual(rows["script:memory_lint"], {"exit": 0, "count": {"unavailable": "its output holds no count"}})
 
     def test_each_scripts_own_output_and_exit_codes_are_read(self):
         """The lines are the ones each script prints today."""
@@ -194,7 +245,8 @@ class ScriptTests(Fixture):
             "sync_rules": [(0, "[OK]", {"exit": 0}), (1, "[BROKEN]", {"exit": 1}), (2, "x", None)],
             "orphan_report": [(0, "no orphans", {"exit": 0}), (0, "declares no task; skipped", None), (1, "x", None)],
             "replay_harness": [(0, "  UNCOVERED: 6", {"exit": 0, "count": 6}),
-                               (4, "  UNCOVERED: 7", {"exit": 4, "count": 7}), (2, "refused", None)]}
+                               (4, "  UNCOVERED: 7", {"exit": 4, "count": 7}), (2, "refused", None),
+                               (4, "verdict: FAIL", {"exit": 4, "count": {"unavailable": "its output holds no count"}})]}
         self.assertEqual(printed.keys(), measure.SCRIPTS.keys())
         for name, cases in printed.items():
             for code, line, expected in cases:
@@ -202,6 +254,27 @@ class ScriptTests(Fixture):
                     self.write(self.forge, measure.SCRIPTS[name][0][0], f"print({line!r})\nraise SystemExit({code})\n")
                     found = measure._script(name, self.forge, self.top)
                     self.assertEqual(found if expected else list(found), expected or ["unavailable"])
+
+    def test_each_script_gets_its_arguments_and_the_runs_own_folder(self):
+        work, given = self.top / "work", {}
+        for arguments, *_ in measure.SCRIPTS.values():
+            self.write(self.forge, arguments[0], "")
+        with mock.patch.object(measure, "run", lambda argv, cwd: given.update({argv[1]: (argv[2:], cwd)})
+                               or measure.subprocess.CompletedProcess(argv, 0, "", "")):
+            measure.scripts(FORGE, self.forge, work)
+        self.assertEqual(given, {name: (arguments, self.forge) for name, arguments in {
+            "tools/telemetry/detector_report.py": ["--out-dir", f"{work}/detector-report"],
+            "tools/telemetry/llm_usage_report.py": ["report"],
+            "tools/memory/failure_store.py": ["--db", f"{work}/failures.db", "build"],
+            "tools/memory/memory_lint.py": [],
+            "tools/memory/context_budget.py": ["--json", "--repo", str(self.forge)],
+            "tools/registry/effects.py": ["validate"],
+            "tools/rules/check_rule_drift.py": [],
+            "tools/rules/check_cross_registry.py": [],
+            "sync_rules.py": ["--verify", "--project", str(self.forge)],
+            "tools/gh/orphan_report.py": [],
+            "tools/precheck/replay_harness.py": ["score", "--layers", "tools/precheck/layersets/registry-v1.json"],
+        }.items()})
 
     def test_a_script_that_hangs_is_unavailable(self):
         self.write(self.forge, "tools/rules/check_rule_drift.py", "import time\ntime.sleep(60)\n")
