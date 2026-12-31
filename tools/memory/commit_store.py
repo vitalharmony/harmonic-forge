@@ -24,8 +24,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import secret_scan  # noqa: E402
-from store_path import resolve_store  # noqa: E402
+import secret_scan  # noqa: E402  the path is set on the line above
+from store_path import resolve_store  # noqa: E402  the path is set on the line above
 
 SHAPES = frozenset(kind for kind, _pattern in secret_scan._SHAPES)
 #: Files git keeps while an operation is half done.

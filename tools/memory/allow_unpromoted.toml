@@ -158,7 +158,7 @@
 "feedback_rob_is_a_lawyer_flag_risks_only.md" = "operator relationship context (LeasePAL)"
 "feedback_startup_sources_newest_authoritative_wins.md" = "venture-analysis judgment (newest authoritative source wins)"
 "feedback_hung_claude_needs_sigkill.md" = "environment fact about a frozen Claude Code TUI; operator troubleshooting reference"
-"feedback_lanes_never_default_to_opus.md" = "operator model-routing configuration (Sonnet default plus tier gate)"
+"feedback_lanes_never_default_to_opus.md" = "operator model-routing configuration (each lane's launch default model, plus the tier gate)"
 "feedback_remind_batch_after_new_issue_handoff.md" = "operator next-actions preference (BATCH line after a handoff)"
 "feedback_tables_go_in_wrapped_sheet.md" = "operator deliverable format (wide tables in a wrapped Sheet)"
 "feedback_wayfinder_fable_primary_astra_check.md" = "operator model choice for the wayfinder skill (~/.claude/skills, operator-applied, outside any repo)"

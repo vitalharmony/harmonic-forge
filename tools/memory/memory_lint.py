@@ -16,7 +16,7 @@ reads or writes. The lint ran, reported, and exited 0 against an inert copy.
 EXIT-CODE CONTRACT
 ------------------
 Default invocation is REPORT-ONLY and exits 0. `--gate` is what turns the cap
-check and Checks 1/4/5 into exit-1 conditions.
+check and Checks 1/4/5/11/12 into exit-1 conditions.
 
 That split is the whole design, and the reason is worth stating: the store is
 grown by the harness, not by any branch. A live-pinned exit-1 check is one that
