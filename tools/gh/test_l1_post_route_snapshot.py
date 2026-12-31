@@ -191,7 +191,7 @@ class Recording(TempStore):
         self.assertEqual(route_store.current(KEY)["attrs"]["path"], 1)
 
     def test_a_route_looser_than_the_evaluated_one_is_still_refused_beneath_an_override(self):
-        route_store.record(KEY, gates.Route(2, "lane-machinery", "r"), "lane-machinery", "filing")
+        route_store.record(KEY, gates.Route(2, "lane-machinery", "r"), "lane-machinery", "handoff")
         route_store.record(KEY, gates.Route(1, "override", "r"), "override", "override")
         note = snap.record_snapshot(REPO, 1231, gates.Route(3, "runner", "r"))
         self.assertIn("looser than path 2", note)

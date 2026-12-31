@@ -466,17 +466,64 @@ class Store(unittest.TestCase):
             route_store.record_floor(self.key, "deep", "correction-rework", decider="l1-post")
         self.assertEqual(len(route_store.load(self.key)), 1)
 
-    def test_f1267_a_looser_floored_handoff_records_the_floor_and_keeps_the_path(self):
+    def test_f1267_a_first_floored_handoff_replaces_the_filing_route(self):
         route_store.record(self.key, gates.Route(1, "unparsed-path", "filed"), "evaluator", "filing")
         event, baseline = route_store.record_if_not_looser(self.key, self._floored(), "evaluator", "handoff")
-        self.assertEqual((event, baseline), (None, 1))
+        self.assertIsNotNone(event)
+        self.assertEqual(baseline, 1)
         attrs = route_store.current(self.key)["attrs"]
         self.assertEqual((attrs["path"], attrs["gate_id"], attrs["reason"], attrs["checkpoint"],
                           attrs["tier_floor"], attrs["floor_gate"]),
-                         (1, "unparsed-path", "filed", "filing", "deep", "authorization"))
+                         (2, "authorization", "r", "handoff", "deep", "authorization"))
+
+    def _handoff(self, path, gate_id):
+        return route_store.record_if_not_looser(self.key, gates.Route(path, gate_id, "r"), "evaluator", "handoff")
+
+    def test_f1312_a_first_handoff_replaces_each_filing_route(self):
+        for offset, gate in enumerate(("unparsed-path", "no-scope", "default", "product")):
+            with self.subTest(gate=gate):
+                self.key = f"{FORGE}#{1312 + offset}"
+                route_store.record(self.key, gates.Route(1, gate, "filed"), "evaluator", "filing")
+                event, _ = self._handoff(2, "te-label")
+                self.assertIsNotNone(event)
+                attrs = route_store.current(self.key)["attrs"]
+                self.assertEqual((attrs["path"], attrs["gate_id"], attrs["checkpoint"]),
+                                 (2, "te-label", "handoff"))
+
+    def test_f1312_a_second_looser_handoff_is_refused(self):
+        route_store.record(self.key, gates.Route(1, "unparsed-path", "filed"), "evaluator", "filing")
+        self._handoff(2, "te-label")
+        self.assertEqual(self._handoff(3, "runner"), (None, 2))
+        self.assertEqual(route_store.current(self.key)["attrs"]["path"], 2)
+        self.assertEqual(len(route_store.load(self.key)), 2)
+
+    def test_f1312_an_override_still_holds_over_a_first_handoff(self):
+        route_store.record(self.key, gates.Route(1, "unparsed-path", "filed"), "evaluator", "filing")
+        route_store.record(self.key, gates.Route(1, "override", "r"), "override", "override")
+        self._handoff(2, "te-label")
+        attrs = route_store.current(self.key)["attrs"]
+        self.assertEqual((attrs["path"], attrs["gate_id"], attrs["shadow_path"], attrs["shadow_gate"]),
+                         (1, "override", 2, "te-label"))
+
+    def test_f1312_a_floor_from_before_the_handoff_is_kept(self):
+        """The held floor copies the filing's checkpoint, so it is not a handoff."""
+        route_store.record(self.key, gates.Route(1, "unparsed-path", "filed"), "evaluator", "filing")
+        route_store.record_floor(self.key, "deep", "correction-rework", decider="l1-post")
+        self._handoff(2, "te-label")
+        attrs = route_store.current(self.key)["attrs"]
+        self.assertEqual((attrs["path"], attrs["gate_id"], attrs["tier_floor"], attrs["floor_gate"]),
+                         (2, "te-label", "deep", "correction-rework"))
+
+    def test_f1312_filing_and_pre_merge_writers_may_not_loosen(self):
+        route_store.record(self.key, gates.Route(1, "unparsed-path", "filed"), "evaluator", "filing")
+        for checkpoint in ("filing", "pre-merge"):
+            with self.subTest(checkpoint=checkpoint):
+                self.assertEqual(route_store.record_if_not_looser(
+                    self.key, gates.Route(2, "te-label", "r"), "evaluator", checkpoint), (None, 1))
+                self.assertEqual(len(route_store.load(self.key)), 1)
 
     def test_f1267_a_second_looser_floored_route_adds_no_event(self):
-        route_store.record(self.key, gates.Route(1, "unparsed-path", "filed"), "evaluator", "filing")
+        route_store.record(self.key, gates.Route(1, "unparsed-path", "filed"), "evaluator", "handoff")
         for _ in range(2):
             route_store.record_if_not_looser(self.key, self._floored(), "evaluator", "handoff")
         self.assertEqual(len(route_store.load(self.key)), 2)
@@ -525,7 +572,7 @@ class Store(unittest.TestCase):
         self.assertEqual(route_store.current(self.key)["attrs"]["tier_floor"], "deep")
 
     def test_f1267_a_never_floored_issue_reports_none_and_still_refuses_looser(self):
-        route_store.record(self.key, gates.Route(1, "default", "r"), "evaluator", "filing")
+        route_store.record(self.key, gates.Route(1, "default", "r"), "evaluator", "handoff")
         event, _ = route_store.record_if_not_looser(self.key, gates.Route(2, "te-label", "r"), "evaluator", "handoff")
         self.assertIsNone(event)
         self.assertEqual(len(route_store.load(self.key)), 1)

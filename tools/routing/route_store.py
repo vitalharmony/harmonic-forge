@@ -183,9 +183,23 @@ def _route_lock(key: str):
             fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
+def has_handoff(key: str) -> bool:
+    """True when an evaluated (non-override) event for `key` has checkpoint `handoff`.
+
+    A floor-only copy of a handoff keeps that checkpoint, so it counts as one; a
+    floor held on a filing does not (harmonic-forge#1312)."""
+    return any(event["attrs"].get("checkpoint") == "handoff" and event["attrs"].get("decider") != OVERRIDE
+               for event in load(key))
+
+
 def record_if_not_looser(key: str, route: Route, decider: str, checkpoint: str, **kwargs
                          ) -> tuple[Optional[dict[str, Any]], Optional[int]]:
     """Record `route` unless it is looser than the newest evaluated route.
+
+    Only an issue's first handoff is exempt: it is recorded whatever the route
+    before it, because a filing route is a guess made before the file scope is
+    known (harmonic-forge#1312). `filing` and `pre-merge` writers are not
+    exempt, and neither is a second handoff.
 
     Returns (the recorded event or None, the evaluated path compared against).
     The read of the newest evaluated route and the append happen under one
@@ -202,7 +216,8 @@ def record_if_not_looser(key: str, route: Route, decider: str, checkpoint: str, 
     (harmonic-forge#1267 AC2)."""
     with _route_lock(key):
         baseline = evaluated_path(key)
-        if baseline is not None and route.path > baseline:
+        first = checkpoint == "handoff" and not has_handoff(key)
+        if baseline is not None and route.path > baseline and not first:
             in_force = current(key)
             if route.tier_floor and not (in_force and in_force["attrs"].get("tier_floor")):
                 _hold_floor(key, route.tier_floor, route.floor_gate or route.gate_id, decider, **kwargs)
@@ -310,8 +325,7 @@ def record(key: str, route: Route, decider: str, checkpoint: str, **kwargs) -> d
 
 
 def _append(key: str, route: Route, decider: str, checkpoint: str, *,
-            tier: Optional[str] = None, actor: str = "lane1",
-            reason: Optional[str] = None) -> dict[str, Any]:
+            actor: str = "lane1", reason: Optional[str] = None) -> dict[str, Any]:
     """Append one event; the caller holds `_route_lock(key)`.
 
     `ns` is the wall clock or one above the issue's newest stored `ns`,
@@ -328,7 +342,7 @@ def _append(key: str, route: Route, decider: str, checkpoint: str, *,
     owner = repo.split("/")[0]
     attrs = {"path": route.path, "gate_id": route.gate_id,
              "reason": (reason or route.reason)[:200], "decider": decider,
-             "checkpoint": checkpoint, "tier": tier, "tier_floor": route.tier_floor,
+             "checkpoint": checkpoint, "tier_floor": route.tier_floor,
              "floor_gate": route.floor_gate, "ns": ns}
     event = {"ts": now, "source": SOURCE, "repo": repo, "issue": issue, "account": owner, "org": owner,
              "actor": actor, "event_type": EVENT_TYPE, "subject_kind": "route",
