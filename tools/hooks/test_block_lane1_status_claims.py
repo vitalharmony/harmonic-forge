@@ -713,6 +713,24 @@ class TestPayloadSurface(unittest.TestCase):
                                     "tool_input": {"file_path": str(self.protected)}})
                 self.assertTrue(_is_denied(result))
 
+    def test_lane3_resume_write_and_memory_index_denial(self):
+        import os
+        base = self.main.parent
+        config = base / "xdg" / "harmonic-forge"
+        config.mkdir(parents=True)
+        (config / "instance.toml").write_text(f'projects_root = "{base}"\n')
+        for folder in ("operator-memory", "testplan"):
+            (base / folder).mkdir()
+        with unittest.mock.patch.dict(os.environ, XDG_CONFIG_HOME=str(config.parent)):
+            for tool in ("Edit", "Write"):
+                with self.subTest(tool=tool):
+                    payload = {"tool_name": tool, "cwd": str(self.lane2),
+                               "tool_input": {"file_path": str(base / "operator-memory" / "MEMORY.md")}}
+                    self.assertTrue(_is_denied(self._run(payload, lane="3")))
+            payload = {"tool_name": "Write", "cwd": str(self.lane2),
+                       "tool_input": {"file_path": str(base / "testplan" / "lane3-resume.md")}}
+            self.assertFalse(_is_denied(self._run(payload, lane="3")))
+
     def test_the_permit_assertions_are_not_vacuous(self):
         """If `block_lane1_status_claims.py` were replaced by a stub printing
         `{}` unconditionally, every permit-case test above would still pass

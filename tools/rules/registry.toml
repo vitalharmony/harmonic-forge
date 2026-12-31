@@ -2905,8 +2905,8 @@ hooks = [
 id = "R-0472"
 file = "rules/lane-tooling-reference.md"
 anchor = "resume"
-statement = "An operator-typed first-line RESUME [<repo letter>] writes nothing; its receipt names the resume note, carries no belt command and ends with a reminder of R-0419 and R-0432, the letter picks only the note, Lane 1 must name one, and the lane-tooling-reference section is the only copy of the restart steps (harmonic-forge#1949)."
-text_sha = "6989a137232f130b"
+statement = "An operator-typed first-line RESUME [<repo letter>] writes nothing; its receipt names the resume note, carries no belt command and ends with a reminder of R-0419 and R-0432, the letter picks only the note (Lane 3 always reads the fixed testplan/lane3-resume.md file), Lane 1 must name one, and the lane-tooling-reference section is the only copy of the restart steps (harmonic-forge#1949)."
+text_sha = "2e18f3876637811d"
 hooks = [
   { script = "expand_lane_shorthand.py", events = ["UserPromptSubmit"], wired_in = ["harmonic-forge/.claude/settings.json", "tools/lane/lane_hooks.json"] },
   { script = "grant_reference.py", events = ["UserPromptSubmit"], wired_in = ["harmonic-forge/.claude/settings.json", "tools/lane/lane_hooks.json"] },

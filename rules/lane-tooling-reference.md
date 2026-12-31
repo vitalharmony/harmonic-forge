@@ -276,9 +276,12 @@ The hook writes nothing. Its receipt names the resume note, carries no belt
 command and ends with a reminder of R-0419 and R-0432, which it does not
 change. This section is the only copy of the steps, run in order:
 
-1. Read `~/Harmonic_Projects/operator-memory/MEMORY.md` and the latest resume
-   note for this lane and repo (with no LANE, the latest no-lane note for the
+1. Except in Lane 3, read `~/Harmonic_Projects/operator-memory/MEMORY.md`
+   and the latest resume note for this lane and repo (with no LANE, the latest no-lane note for the
    letter's repo, or the latest no-lane note when no letter is typed).
+   Lane 3 reads the file named by its receipt, `<projects root>/testplan/lane3-resume.md`,
+   instead of the index: one undated file for every repo, overwritten in full at
+   each save and never deleted, with each item naming its repo.
    Rebuild the task list from its current-state section, and re-verify every
    blocker live.
 2. (LANE set) Run belt-and-suspenders per its skill, unchanged. If the
@@ -296,11 +299,11 @@ change. This section is the only copy of the steps, run in order:
 
 The letter is the repo's issue prefix from `projects.toml` (the F in F1949),
 and the hook resolves it there; an unknown letter, or one whose entry has no
-repo, is refused. The letter picks the resume note and nothing else, in every
-lane: it never reaches `belt_plan.py`. Lane 1 must name a letter, since Lane
-1 sessions split by repo; a bare `RESUME` there is refused with the letters
-listed. A letter that is not this checkout's repo is not refused: it reads
-the other repo's note.
+repo, is refused. The letter picks only the resume note; in Lane 3 it does
+not change the file. It never reaches `belt_plan.py`. Lane 1 must name a
+letter, since Lane 1 sessions split by repo; a bare `RESUME` there is refused with the letters
+listed. A letter that is not this checkout's repo is not refused; outside
+Lane 3, it reads the other repo's note.
 <!-- /R-0472 -->
 
 ## `SCAN` — the operator allows one bounded gh scan

@@ -430,7 +430,10 @@ looks.
 — never a raw `gh` comment for either (see "Post the test spec" above).
 
 (f) **Write under `~/Harmonic_Projects/testplan/`** (R-0132) — test plans,
-results, and any evidence artifact too large to paste into a comment.
+results, the fixed resume note `<projects root>/testplan/lane3-resume.md`,
+and any evidence artifact too large to paste into a comment. Overwrite the
+resume note in full at each save, never delete it, and name each item's repo.
+A save never touches `MEMORY.md`.
 
 (g) **Seed throwaway test data through the repo's own fixture ledger**, as
 part of executing a pre-approved test spec — the adapter half states how,
