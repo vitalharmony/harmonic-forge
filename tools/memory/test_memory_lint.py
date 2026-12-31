@@ -431,6 +431,12 @@ class ResumeNotes(unittest.TestCase):
         self.assertIn("project_resume_long.md: 8001 characters", warnings[0])
         self.assertIn("project_resume_two.md: 2 current-state sections", warnings[1])
 
+    def test_a_note_named_by_a_path_in_backticks_is_checked(self) -> None:
+        """Lane 3's note is outside the store, so its index line holds a path and no link."""
+        note = self.plant(str(self.store.parent / "lane3-resume.md"), length=8001, line="- Note: `%s` — LATEST\n")
+        self.assertEqual(lint.check_resume_notes(self.store),
+                         [f"{note}: 8001 characters, over the 8000 a resume note gets"])
+
     def test_a_note_at_the_limit_does_not_warn(self) -> None:
         self.plant("project_resume_good.md", length=8000)
         self.assertEqual(lint.check_resume_notes(self.store), [])

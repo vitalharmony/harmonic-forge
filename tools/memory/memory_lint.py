@@ -344,10 +344,10 @@ _CURRENT_STATE_RE = re.compile(r"^## +current state", re.IGNORECASE | re.MULTILI
 
 
 def check_resume_notes(store: Path) -> list[str]:
-    """R-0489, for each note that a `MEMORY.md` line calls LATEST. A missing note is check 2's."""
+    """R-0489, for each note that a `MEMORY.md` line calls LATEST, by link or by a path in backticks."""
     warnings: list[str] = []
     for line in _index_text(store).splitlines():
-        name = next((link for link in _memory_links(line) if "resume" in link), None)
+        name = next((n for n in re.findall(r"[(`]([^()`]+\.md)[)`]", line) if "resume" in n), None)
         if name is None or not re.search(r"\bLATEST\b", line):
             continue
         try:
