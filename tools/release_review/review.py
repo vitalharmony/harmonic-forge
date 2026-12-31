@@ -32,6 +32,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import code_numbers
+import cuts
 import ledger
 import measure
 import release_signals
@@ -168,7 +169,9 @@ def measurements(ranges: list[Range], heads: dict[str, str], baselines: dict[str
 
 def build(ranges: list[Range], past: list[ledger.Past], limits: dict[str, float],
           work: Path, now: datetime.datetime) -> None:
-    """Measure, then write diff.json and ledger.json into `work`."""
+    """Measure, then write diff.json and ledger.json into `work`, a folder under the review root."""
+    last = ledger.newest(past, None, machine=True)
+    declined = cuts.load(work.parent / last[0].folder) if last else []  # the newest review holds them all
     heads = {one.repo: _commit(one.path, "HEAD") for one in ranges}  # read once: it can move during the run
     # Rows are measured now, whatever `--to` names, so the baseline is the last run and not the
     # nearest release: that keeps every decision on one line of ledgers.
@@ -180,15 +183,19 @@ def build(ranges: list[Range], past: list[ledger.Past], limits: dict[str, float]
                       "tag": one.tag, "from": one.start, "boundary_kind": one.kind,
                       "review_date": now.isoformat(timespec="seconds"),
                       "previous": hit[0].folder if hit else None})
-    baselines[ledger.HOST] = ledger.newest(past, None, machine=True)
+    baselines[ledger.HOST] = last
     for repo, hit in baselines.items():
         mine = [row for row in rows if row["repo"] == repo]
         previous = ledger.rows_of(hit[0] if hit else None, repo)
         ledger.carry(mine, previous)
         compared[repo] = ledger.diff_rows(mine, previous, limits)
+        if "open" in compared[repo]:  # a baseline stays one
+            compared[repo]["open"] = sorted({*compared[repo]["open"], *cuts.open_ids(declined, repo)})
         kept += mine
     written = {"schema": 1, "repos": repos, "rows": kept}
     ledger.check(written)
+    if declined:
+        cuts.save(work, declined)
     for name, content in ((ledger.DIFF, compared), (ledger.LEDGER, written)):
         (work / name).write_text(json.dumps(content, indent=1) + "\n", encoding="utf-8")
 

@@ -334,7 +334,8 @@ REQUIRED = {
                         "**Rises first.** Each row in `rose` in `diff.json`: the number, its change, "
                         "the files behind it, and one proposed fix",
                         "The operator fixes it or accepts it with a reason, recorded as that row's "
-                        "`last_decision` in `ledger.json`.",
+                        "`last_decision` in `ledger.json` with `python3 tools/release_review/cuts.py settle`.",
+                        "follow `skills/corpus-review/SKILL.md` on the review's folder",
                         "**A second rise in a row** (`rises_in_a_row` of 2 or more) needs one of the two "
                         "before the next release closes",
                         "Each check in `quiet` caught nothing in three releases: the operator keeps it "

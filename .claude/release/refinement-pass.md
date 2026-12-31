@@ -1,7 +1,7 @@
 the tag and the milestone close are already done, so nothing here can
 hold the release. One pass measures the corpus and proposes reductions
-and justified adoptions, so the measures trend to zero. Until the
-follow-on skill ships it is this checklist. Ask for its lines,
+and justified adoptions, so the measures trend to zero. The
+`corpus-review` skill makes the decision list in item 4. Ask for its lines,
 `SCAN F open-issues: <reason>` and `SCAN H open-issues: <reason>`, with the
 others in {{step:Milestone empty}}:
 1. Once the tag is on `origin`, and before the scans, run the thread
@@ -47,15 +47,19 @@ others in {{step:Milestone empty}}:
    `python3 tools/rules/query_rules.py --duplicates`; and memory
    DUP/FOLD counts, `python3 tools/memory/memory_triage.py --counts`.
    List contradictions and stale text as proposals, never as counts.
-4. Write a short report next to the ledger. In chat, give the operator
-   a numbered decision list, in this order:
+4. Write a short report next to the ledger. Then follow
+   `skills/corpus-review/SKILL.md` on the review's folder: its judges and
+   its synthesis agent make the numbered decision list you give the
+   operator in chat, at most 10 decisions and one routine list, in this
+   order:
    - **Rises first.** Each row in `rose` in `diff.json`: the number, its
      change, the files behind it, and one proposed fix that fits
      harmonic-forge#2275's refactoring cap. The operator fixes it or accepts
      it with a reason, recorded as that row's `last_decision` in
-     `ledger.json`. **A second rise in a row** (`rises_in_a_row` of 2 or
-     more) needs one of the two before the next release closes: file the fix
-     into the next release's milestone, or record the acceptance in this pass.
+     `ledger.json` with `python3 tools/release_review/cuts.py settle`. **A
+     second rise in a row** (`rises_in_a_row` of 2 or more) needs one of the
+     two before the next release closes: file the fix into the next release's
+     milestone, or record the acceptance in this pass.
    - **Quiet checks.** Each check in `quiet` caught nothing in three
      releases: the operator keeps it or drops it.
    - **The rest**, any of the eight measures that rose since the last close
