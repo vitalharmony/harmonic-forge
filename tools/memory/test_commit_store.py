@@ -143,8 +143,6 @@ class CommitStore(unittest.TestCase):
         self.make_repository("inner")
         self.write("leak.md", KEY)
         self.write("fine.md", "fine\n")
-        code, said = self.run_it("--dry-run")
-        self.assertEqual((code, "would commit 1 files" in said, said.count("LEFT OUT")), (1, True, 2), said)
         code, said = self.run_it()
         self.assertEqual((code, self.last_commit()), (1, ["fine.md"]), said)
         self.assertIn("'inner': a git repository of its own", said)
@@ -205,17 +203,6 @@ class CommitStore(unittest.TestCase):
         code, said = self.run_it()
         self.assertEqual((code, self.commits()), (0, 2), said)
 
-    def test_a_dry_run_reports_the_same_and_stages_nothing(self) -> None:
-        self.write("folder/a.md", "a\n")
-        self.write("folder/b.md", "b\n")
-        self.write("leak.md", KEY)
-        (self.store / "kept.md").unlink()
-        code, said = self.run_it("--dry-run")
-        self.assertEqual((code, self.commits()), (1, 1), said)
-        self.assertIn("would commit 3 files", said)
-        self.assertIn("leak.md", said)
-        self.assertEqual(self.git("diff", "--cached", "--name-only"), "")
-
     def test_a_locked_index_stops_the_run_and_the_lock_stays(self) -> None:
         self.write("new.md", "x\n")
         lock = self.store / ".git" / "index.lock"
@@ -237,12 +224,36 @@ class CommitStore(unittest.TestCase):
                 self.assertIn("REFUSED", said)
         for prepare, undo in (
                 (lambda: self.git("checkout", "-q", "--detach"), lambda: self.git("checkout", "-q", "main")),
-                (lambda: (self.store / ".git" / "MERGE_HEAD").write_text(self.git("rev-parse", "HEAD")),
-                 lambda: (self.store / ".git" / "MERGE_HEAD").unlink())):
+                *((lambda name=name: (self.store / ".git" / name).touch(),
+                   lambda name=name: (self.store / ".git" / name).unlink())
+                  for name in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"))):
             prepare()
             code, said = self.run_it()
             undo()
             self.assertEqual((code, self.commits()), (2, 1), said)
+
+    def test_a_renamed_note_is_committed(self) -> None:
+        (self.store / "kept.md").rename(self.store / "moved.md")
+        code, said = self.run_it()
+        self.assertEqual((code, self.last_commit(), self.git("status", "--porcelain")), (0, ["moved.md"], ""), said)
+
+    def test_a_file_that_is_not_utf_8_is_committed(self) -> None:
+        (self.store / "image.png").write_bytes(b"\x89PNG\xff\xfe\x00")
+        code, said = self.run_it()
+        self.assertEqual((code, self.last_commit()), (0, ["image.png"]), said)
+
+    def test_a_slow_git_is_a_refusal(self) -> None:
+        with mock.patch.object(commit_store.subprocess, "run",
+                               side_effect=subprocess.TimeoutExpired("git", 120)) as slow:
+            code, said = self.run_it()
+        self.assertEqual((code, slow.call_args.kwargs["timeout"]), (2, 120), said)
+        self.assertIn("REFUSED", said)
+
+    def test_the_timer_runs_it_every_hour(self) -> None:
+        units = Path(commit_store.__file__).parent / "systemd"
+        service = (units / "forge-memory-commit.service").read_text(encoding="utf-8").splitlines()
+        self.assertIn("ExecStart=/usr/bin/python3 %h/harmonic-forge/tools/memory/commit_store.py", service)
+        self.assertIn("OnCalendar=hourly", (units / "forge-memory-commit.timer").read_text(encoding="utf-8").splitlines())
 
 
 if __name__ == "__main__":

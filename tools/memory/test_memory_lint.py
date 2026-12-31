@@ -512,9 +512,14 @@ class IndexShare(unittest.TestCase):
         self.assertEqual(len(found), 1, found)
         self.assertIn("Hard stops, renamed, Another: 1001 bytes", found[0])
 
-    def test_a_heading_in_a_code_fence_is_text(self) -> None:
-        self.assertEqual(lint.index_sections("## A\n```\n## B\n```\n"), {"A": 18})
-        self.assertEqual(lint.index_sections("## A\n```x``` y\n## B\n"), {"A": 15, "B": 5})
+    def test_no_code_fence_hides_a_section(self) -> None:
+        for fence in ("```\nx\n```\n", "```\nx\n  ```\n", "```x``` y\n", "```\n"):
+            with self.subTest(fence=fence):
+                self.assertEqual(lint.index_sections(f"## A\n{fence}## B\n"), {"A": 5 + len(fence), "B": 5})
+
+    def test_a_dead_link_does_not_stop_the_promoted_check(self) -> None:
+        self.add("- [Gone](feedback_gone.md)\n- [Alpha rule](feedback_alpha.md)\n")
+        self.assertEqual([line.split(":")[0] for line in lint.check_promoted_lines(self.store)], ["feedback_alpha.md"])
 
     def test_a_promoted_line_fails_only_under_gate_and_an_overflow_line_is_fine(self) -> None:
         self.assertEqual(lint.check_promoted_lines(self.store), [])  # INDEX-promoted.md links it

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Commit the memory store's changes, once per run (harmonic-forge#1786).
 
-    commit_store.py [--store PATH] [--dry-run]
+    commit_store.py [--store PATH]
 
 Sessions write files in the store and never commit them. `forge-memory-commit.timer` runs this
 every hour. It commits only in the store's own git repository, and never pushes.
@@ -76,31 +76,17 @@ def staged(store: Path) -> list[tuple[str, str, str]]:
     return [(row.split()[1], row.split()[3], path) for row, path in zip(fields[::2], fields[1::2])]
 
 
-def changed(store: Path) -> list[str]:
-    """What a run would stage. `-uall`, because a new folder is otherwise one row."""
-    out = git(store, "status", "--porcelain", "--no-renames", "-uall", "-z")
-    return [row[3:].decode("utf-8", "surrogateescape") for row in out.split(b"\0") if row]
-
-
-def run(store: Path, dry_run: bool = False) -> int:
+def run(store: Path) -> int:
     check_repository(store)
-    if dry_run:
-        paths = changed(store)
-        flagged = {path: kinds for path in paths if (store / path).is_file()
-                   and (kinds := key_shapes((store / path).read_bytes()))}
-        flagged |= {path: [NESTED] for path in paths if path.endswith("/")}
-        count = len(paths) - len(flagged)
-    else:
-        git(store, "add", "-A")
-        flagged = {path: kinds for mode, oid, path in staged(store) if mode != DELETED
-                   and (kinds := [NESTED] if mode == REPOSITORY else key_shapes(git(store, "cat-file", "blob", oid)))}
-        for path in flagged:
-            git(store, "restore", "--staged", "--", f":(literal){path}")
-        count = len(staged(store))
-    if count and not dry_run:
+    git(store, "add", "-A")
+    flagged = {path: kinds for mode, oid, path in staged(store) if mode != DELETED
+               and (kinds := [NESTED] if mode == REPOSITORY else key_shapes(git(store, "cat-file", "blob", oid)))}
+    for path in flagged:
+        git(store, "restore", "--staged", "--", f":(literal){path}")
+    count = len(staged(store))
+    if count:
         git(store, "commit", "-q", "-m", f"Store snapshot: {count} files")
-    print(f"memory-commit: {'would commit' if dry_run else 'committed'} {count} files"
-          if count else "memory-commit: nothing to commit")
+    print(f"memory-commit: committed {count} files" if count else "memory-commit: nothing to commit")
     for path, kinds in flagged.items():
         print(f"memory-commit: LEFT OUT {path!r}: {', '.join(kinds)}", file=sys.stderr)
     return 1 if flagged else 0
@@ -109,10 +95,9 @@ def run(store: Path, dry_run: bool = False) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Commit the memory store's changes.")
     parser.add_argument("--store", type=Path, help="this store instead of the configured one")
-    parser.add_argument("--dry-run", action="store_true", help="say what a run would do, and stage nothing")
     args = parser.parse_args(argv)
     try:
-        return run(args.store or resolve_store(), args.dry_run)
+        return run(args.store or resolve_store())
     except (Refused, OSError, subprocess.TimeoutExpired) as error:
         print(f"memory-commit: REFUSED: {error}", file=sys.stderr)
         return 2

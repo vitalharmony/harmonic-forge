@@ -350,14 +350,13 @@ def check_index_cap(store: Path) -> tuple[list[str], list[str]]:
 # ---------------------------------------------------------------------------
 
 def index_sections(text: str) -> dict[str, int]:
-    """The bytes under each `## ` heading, the heading included. A heading inside a code fence
-    is text. What comes before the first heading is the whole-file cap's alone."""
+    """The bytes under each `## ` heading, the heading included. One inside a code fence
+    counts too, so no fence can hide a section. What comes before the first heading is the
+    whole-file cap's alone."""
     sizes: dict[str, int] = {}
-    name, fenced = None, False
+    name = None
     for line in text.splitlines(keepends=True):
-        if line.startswith("```") and "```" not in line[3:]:  # one that closes on its line is no fence
-            fenced = not fenced
-        elif line.startswith("## ") and not fenced:
+        if line.startswith("## "):
             name = line[3:].strip()
         if name is not None:
             sizes[name] = sizes.get(name, 0) + len(line.encode("utf-8"))
