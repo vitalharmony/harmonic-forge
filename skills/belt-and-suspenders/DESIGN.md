@@ -640,7 +640,7 @@ filter is here because something was lost without it.
 **Which mechanism you are debugging decides the answer.** An issue missing from
 `--queue-for l1`/`--queue-for l2`/`--queue-for l3` is almost always eviction by
 a newer ineligible comment — not "nothing was posted", and not evidence that a
-wider scan is owed. `tools/gh/lane_state.py` in harmonic-forge
+wider scan is owed. `~/harmonic-forge/tools/gh/lane_state.py`
 models the per-issue state machine explicitly and is the better thing to read
 when the belt's answer is surprising.
 
