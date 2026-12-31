@@ -444,9 +444,9 @@ def _checkout_repo(cwd: str) -> str | None:
     a capture is never lost to this lookup (harmonic-forge#1783)."""
     try:
         sys.path.insert(0, str(_HERE.parent / "hooks"))
-        from model_tier_gate import resolve_repo  # noqa: PLC0415
+        from model_tier_gate import resolve_repo
         return resolve_repo(cwd) or None
-    except Exception:  # noqa: BLE001
+    except Exception:
         return None
 
 

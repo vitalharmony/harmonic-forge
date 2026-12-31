@@ -4,7 +4,7 @@ actually run them (harmonic-forge#1560, sticky-wicket fix C).
 
 Each test executes a task's `run` string from mise.toml unmodified, under
 `sh -o errexit -c` as mise does, in a temp git repo. The repo holds a stub at
-every other `tools/...` path the string calls, plus the real `busy_lock.py`,
+every other `tools/...` path the string calls, stand-ins for `mise` and `ruff`, plus the real `busy_lock.py`,
 `busy_stamp.py` and `check_receipt.py`. HOME, `WORKTREE_BUSY_DIR` and the
 receipt store are temp; `claude` is off PATH. A stub step runs `$STUB_STEP`.
 """
@@ -30,6 +30,9 @@ TASKS = ("check", "local-check")
 REAL = ("tools/worktree/busy_lock.py", "tools/worktree/busy_stamp.py", "tools/hooks/check_receipt.py")
 STEP_AT = "tools/rules/check_cross_registry.py"  # a step both tasks run
 STUB = ("import os, subprocess, sys\n"
+        "if os.environ.get('STUB_LOG'):\n"
+        "    with open(os.environ['STUB_LOG'], 'a') as log:\n"
+        "        log.write(__file__ + '\\n')\n"
         "if os.environ.get('STUB_STEP') and __file__.endswith(os.environ.get('STUB_AT') or {at!r}):\n"
         "    sys.exit(subprocess.run(os.environ['STUB_STEP'], shell=True).returncode)\n")
 
@@ -45,24 +48,6 @@ def wait_for(predicate, timeout: float = 10.0) -> bool:
 
 def run_string(task: str) -> str:
     return tomllib.loads((CHECKOUT / "mise.toml").read_text(encoding="utf-8"))["tasks"][task]["run"]
-
-
-def final_step(task: str) -> str:
-    """The script of the task's last check step: the last line calling a
-    `tools/...py` other than the lock, integrity and receipt scripts. In the
-    shipped order it is the step immediately preceding `end`."""
-    steps = [path for line in run_string(task).splitlines() if not line.lstrip().startswith("#")
-             for path in re.findall(r"tools/[\w/.-]+\.py", line) if path not in REAL]
-    return steps[-1]
-
-
-def first_step(task: str) -> str:
-    """The script of the task's first check step: the first line calling a
-    `tools/...py` other than the lock, integrity and receipt scripts. In the
-    shipped order it runs after `begin`."""
-    steps = [path for line in run_string(task).splitlines() if not line.lstrip().startswith("#")
-             for path in re.findall(r"tools/[\w/.-]+\.py", line) if path not in REAL]
-    return steps[0]
 
 
 class RunString(unittest.TestCase):
@@ -96,6 +81,10 @@ class RunString(unittest.TestCase):
         bin_dir = self.base / "bin"
         bin_dir.mkdir()
         (bin_dir / "python3").symlink_to(sys.executable)
+        for name in ("mise", "ruff"):
+            stub = bin_dir / name
+            stub.write_text("#!/usr/bin/env python3\n" + STUB.format(at=STEP_AT))
+            stub.chmod(0o755)
         path = [d for d in os.environ.get("PATH", "").split(os.pathsep)
                 if d and not os.path.exists(os.path.join(d, "claude"))]
         self.env = {"PATH": os.pathsep.join([str(bin_dir), *path]), "HOME": str(self.base / "home"),
@@ -124,6 +113,17 @@ class RunString(unittest.TestCase):
         _out, err = child.communicate(timeout=120)
         return child.returncode, err
 
+    def steps(self, task: str) -> list[str]:
+        log = self.base / f"steps-{task}"
+        self.env["STUB_LOG"] = str(log)
+        try:
+            rc, err = self.run_task(task)
+            self.assertEqual(rc, 0, err)
+            self.receipt().unlink()
+            return log.read_text().splitlines()
+        finally:
+            self.env.pop("STUB_LOG")
+
     def each_task(self):
         for task in TASKS:
             with self.subTest(task=task):
@@ -149,7 +149,7 @@ class Outcomes(RunString):
         """Post-verdict gap: `end` must follow the last check step, so an edit
         made inside that step is still inside the integrity window."""
         for task in self.each_task():
-            rc, err = self.run_task(task, "echo b > a.txt; echo a > a.txt", at=final_step(task))
+            rc, err = self.run_task(task, "echo b > a.txt; echo a > a.txt", at=self.steps(task)[-1])
             self.assertNotEqual(rc, 0, err)
             self.assertIn("changed during check", err)
             self.assertFalse(self.receipt().exists())
@@ -159,7 +159,7 @@ class Outcomes(RunString):
         first check step, so an edit made inside that step is inside the
         integrity window too."""
         for task in self.each_task():
-            rc, err = self.run_task(task, "echo b > a.txt; echo a > a.txt", at=first_step(task))
+            rc, err = self.run_task(task, "echo b > a.txt; echo a > a.txt", at=self.steps(task)[0])
             self.assertNotEqual(rc, 0, err)
             self.assertIn("changed during check", err)
             self.assertFalse(self.receipt().exists())

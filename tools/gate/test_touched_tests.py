@@ -317,6 +317,11 @@ class LiveTree(unittest.TestCase):
         return [path for path in out.stdout.split("\0")
                 if path and (ROOT / path).is_file() and not (ROOT / path).is_symlink()]
 
+    def test_worktree_tests_are_discovered(self):
+        files = set(T.private_runner(ROOT)._test_files())
+        for name in ("test_busy_lock.py", "test_busy_stamp.py", "test_worktree_gc.py", "test_busy_run.py"):
+            self.assertIn(ROOT / "tools" / "worktree" / name, files)
+
     def test_no_two_test_files_share_a_module_name(self):
         names = [path.stem for path in T.private_runner(ROOT)._test_files()]
         self.assertEqual(sorted(names), sorted(set(names)))

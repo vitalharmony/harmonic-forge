@@ -89,7 +89,7 @@ ROOT = Path(__file__).resolve().parent
 # `tools/gh` suite survived review. A doc guard nobody runs is the same
 # failure class this comment already describes one level up.
 TEST_DIRS = ["approval", "docs", "gate", "gh", "hooks", "lane", "memory", "models", "onboard", "precheck", "refactor", "registry", "release_review", "routing", "rules", "runner", "settings", "telemetry",
-             "transaction-log",
+             "transaction-log", "worktree",
              "../scripts", "../skills/belt-and-suspenders", "../skills/verification-gate",
              "../skills/sprint-plan", "../skills/sprint-plan/scripts", "../skills/release"]
 PATTERN = "test_*.py"
@@ -377,6 +377,8 @@ def _run(root: Path, jobs: int = 0, only: str = "", count_file: str = "") -> int
     # harmonic-forge#1076: a suite calling a guarded tool's main() must neither
     # be refused nor write the session's real preflight receipts.
     os.environ["PREFLIGHT_RECEIPT_DIR"] = str(archive_root / "preflight")
+    # harmonic-forge#2312: tests must never prune the operator's overlap rulings.
+    os.environ["L1_POST_OVERLAP_RULINGS_DIR"] = str(archive_root / "overlap-rulings")
     os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
     # harmonic-forge#1466: the lane is session identity too. A lane's local
     # `mise run check` must judge the suite as CI does (no LANE), or tests that

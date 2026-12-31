@@ -20,12 +20,16 @@ Two claims the differential cannot make on its own:
 """
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
+import os
+import shutil
 import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -95,7 +99,7 @@ class TableIsMainsOutput(unittest.TestCase):
         self.assertEqual(len(keys), KEY_COUNT)
         self.assertEqual(hashlib.sha256("\n".join(keys).encode("utf-8")).hexdigest(), KEYS_SHA256)
 
-    def test_the_table_is_mains_output(self) -> None:
+    def _require_main(self) -> None:
         self.assertEqual(migration_main_table.BASE, MAIN)
         present = subprocess.run(["git", "-C", str(HERE), "cat-file", "-e", f"{MAIN}^{{commit}}"],
                                  capture_output=True, check=False)
@@ -105,11 +109,33 @@ class TableIsMainsOutput(unittest.TestCase):
             if shallow.returncode == 0 and shallow.stdout.strip() == "true":
                 self.skipTest(f"{MAIN} is absent from a shallow clone; the local full-clone run is binding")
             self.fail(f"{MAIN} is not a commit in this full clone")
+    def test_the_table_is_mains_output(self) -> None:
+        self._require_main()
         table = _table()
         result = migration_main_table.main_outputs(sorted(table), batch_main_table._EVAL)
         self.assertEqual(json.dumps(result, indent=1, sort_keys=True) + "\n",
                          batch_main_table.OUT.read_text(encoding="utf-8"),
                          f"batch_main_178ba5f.json is not main {MAIN}'s output for its own keys")
+
+
+    def test_main_outputs_survives_a_late_file_during_cleanup(self) -> None:
+        self._require_main()
+        real_rmdir = os.rmdir
+        refused = []
+
+        def late_file(path, *, dir_fd=None):
+            if dir_fd is None and Path(path).is_absolute():
+                folder = Path(path)
+                refused.append(folder)
+                self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+                (folder / "late-file").touch()
+                raise OSError(errno.ENOTEMPTY, "Directory not empty", path)
+            return real_rmdir(path, dir_fd=dir_fd)
+
+        with mock.patch.object(os, "rmdir", side_effect=late_file):
+            result = migration_main_table.main_outputs([], batch_main_table._EVAL)
+        self.assertTrue(refused, "the temporary folder cleanup was exercised")
+        self.assertEqual(result, {})
 
 
 if __name__ == "__main__":
