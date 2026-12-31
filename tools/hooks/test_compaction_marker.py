@@ -101,6 +101,7 @@ class Payload(unittest.TestCase):
 
     def test_lane_1_and_3_get_their_own_extra_file(self):
         self.assertIn("universal-lane1.md", self._context({"LANE": "1"}))
+        self.assertIn("testing-gate.md", self._context({"LANE": "1"}))
         self.assertIn("testing-gate.md", self._context({"LANE": "3"}))
         two = self._context({"LANE": "2"})
         self.assertNotIn("universal-lane1.md", two)
@@ -537,18 +538,17 @@ class LaneFromCwdMatchesAPathComponent(unittest.TestCase):
                 "/home/mmangus/Harmonic_Projects/HRSE2-lane3/backend"), "3")
 
     def test_the_lane_3_case_the_original_framing_missed(self) -> None:
-        """The blast radius is asymmetric. Only `universal-lane1.md` (lane 1)
-        and `testing-gate.md` (lane 3) are BY_LANE, and Lane 2 has neither —
-        so a mislabelled Lane 2 session loses nothing, while a mislabelled
-        Lane 3 job loses the gate's own rules."""
+        """A Lane 3 job mislabelled as Lane 2 loses the gate's own rules.
+        Lane 1 and Lane 3 both receive `testing-gate.md`."""
         lane, source = cm.resolve_lane(
-            {"LANE": "1"}, "/home/mmangus/Harmonic_Projects/HRSE2-lane3/backend")
+            {"LANE": "2"}, "/home/mmangus/Harmonic_Projects/HRSE2-lane3/backend")
         self.assertEqual((lane, source), ("3", "cwd_override"))
         # `corpus_for` returns absolute paths; compare on the suffix.
         gate_in = lambda lane: any(
             p.endswith("rules/testing-gate.md") for p in cm.corpus_for(lane))
         self.assertTrue(gate_in("3"), "Lane 3 must be told to re-read the gate's own rules")
-        self.assertFalse(gate_in("1"), "and Lane 1 must not be — that is what makes the mislabel costly")
+        self.assertTrue(gate_in("1"), "Lane 1 must also be told to re-read the gate rules")
+        self.assertFalse(gate_in("2"), "Lane 2 must not receive the gate rules")
 
     def test_no_real_worktree_name_false_matches(self) -> None:
         """Every worktree basename across both repos, checked when this was

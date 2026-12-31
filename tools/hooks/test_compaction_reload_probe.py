@@ -210,14 +210,17 @@ class DenyBackstop(unittest.TestCase):
         self.assertNotEqual(self.decision(self.call()), "ask")
 
     def test_the_reason_names_this_lanes_corpus(self) -> None:
-        """Lane-specific via F479's corrected `lane`. A Lane 3 session must
-        be pointed at `testing-gate.md`; a Lane 1 one must not."""
+        """Lane-specific via F479's corrected `lane`. Lane 1 and Lane 3
+        receive `testing-gate.md`; Lane 2 does not."""
         self.marker(lane="3")
         reason = self.call()["hookSpecificOutput"]["permissionDecisionReason"]
         self.assertIn("rules/testing-gate.md", reason)
         self.marker(lane="1")
         reason = self.call()["hookSpecificOutput"]["permissionDecisionReason"]
         self.assertIn("rules/universal-lane1.md", reason)
+        self.assertIn("rules/testing-gate.md", reason)
+        self.marker(lane="2")
+        reason = self.call()["hookSpecificOutput"]["permissionDecisionReason"]
         self.assertNotIn("rules/testing-gate.md", reason)
 
     def test_the_reason_names_the_escape_hatch(self) -> None:
