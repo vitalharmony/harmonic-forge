@@ -355,7 +355,7 @@ def index_sections(text: str) -> dict[str, int]:
     sizes: dict[str, int] = {}
     name, fenced = None, False
     for line in text.splitlines(keepends=True):
-        if line.startswith("```"):
+        if line.startswith("```") and "```" not in line[3:]:  # one that closes on its line is no fence
             fenced = not fenced
         elif line.startswith("## ") and not fenced:
             name = line[3:].strip()

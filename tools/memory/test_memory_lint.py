@@ -514,6 +514,7 @@ class IndexShare(unittest.TestCase):
 
     def test_a_heading_in_a_code_fence_is_text(self) -> None:
         self.assertEqual(lint.index_sections("## A\n```\n## B\n```\n"), {"A": 18})
+        self.assertEqual(lint.index_sections("## A\n```x``` y\n## B\n"), {"A": 15, "B": 5})
 
     def test_a_promoted_line_fails_only_under_gate_and_an_overflow_line_is_fine(self) -> None:
         self.assertEqual(lint.check_promoted_lines(self.store), [])  # INDEX-promoted.md links it

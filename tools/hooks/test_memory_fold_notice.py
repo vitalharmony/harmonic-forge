@@ -114,6 +114,7 @@ class FailedCommit(unittest.TestCase):
         if run.called:
             self.assertEqual(run.call_args.args[0],
                              ["systemctl", "--user", "is-failed", "forge-memory-commit.service"])
+            self.assertEqual(run.call_args.kwargs["timeout"], 2)
         return out["hookSpecificOutput"]["additionalContext"] if out else ""
 
     def test_a_session_start_says_the_last_run_failed(self) -> None:
@@ -132,9 +133,10 @@ class FailedCommit(unittest.TestCase):
             with self.subTest(event=event, state=state, lane=lane):
                 self.assertEqual(self.decide(event, state, lane=lane), "")
 
-    def test_no_systemd_is_silent(self) -> None:
-        with mock.patch.object(notice.subprocess, "run", side_effect=FileNotFoundError):
-            self.assertEqual(notice.commit_line(), "")
+    def test_no_systemd_and_no_answer_are_silent(self) -> None:
+        for error in (FileNotFoundError(), subprocess.TimeoutExpired("systemctl", 2)):
+            with self.subTest(error=error), mock.patch.object(notice.subprocess, "run", side_effect=error):
+                self.assertEqual(notice.commit_line(), "")
 
     def test_main_prints_it_with_no_fold_owed(self) -> None:
         payload = json.dumps({"hook_event_name": "SessionStart", "cwd": "/"})
