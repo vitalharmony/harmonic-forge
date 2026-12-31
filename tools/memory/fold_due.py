@@ -22,8 +22,9 @@ otherwise. The check always exits 0: a check that tells Lane 1 about owed work m
 never break the hook that runs it. `--record` exits 1 and writes nothing when
 a measurement fails, or when a promoted rule failed again and its most common
 kind that no hook caught has neither an open issue (`--enforcement`) nor a
-counted reason for building no gate (`--no-gate`) (`fold_enforcement.py`,
-harmonic-forge#2171, harmonic-forge#2338).
+counted reason for building no gate (`--no-gate`), or when `--no-gate` is given
+and there is no such kind (`fold_enforcement.py`, harmonic-forge#2171,
+harmonic-forge#2338).
 """
 from __future__ import annotations
 
@@ -262,14 +263,16 @@ def failure_events(lines: list[str], offset: int) -> dict[str, dict[tuple, set]]
 def enforcement_problem(lines: list[str], marker: dict | None, given: str | None,
                         no_gate: str | None = None) -> str | None:
     """Why `--record` must refuse, or None (harmonic-forge#2171)."""
+    unasked = None if no_gate is None else (
+        f"--no-gate {no_gate!r} answers a question --record did not ask; record without it")
     if marker is None or log_replaced(lines, marker):
-        return None
+        return unasked
     events = failure_events(lines, marker["failures_offset"])
     if not any(len(units) >= RECURRENCE_THRESHOLD for units in events.values()):
-        return None  # no rule failed again: the registry is not needed
+        return unasked  # no rule failed again: the registry is not needed
     import fold_enforcement  # never on the check's path
     kind = fold_enforcement.required(events, fold_enforcement.promoted_rules())
-    return fold_enforcement.problem(kind, given, no_gate) if kind else None
+    return fold_enforcement.problem(kind, given, no_gate) if kind else unasked
 
 
 def owed(store: Path, repo: Path, now: datetime, marker: dict | None) -> list[tuple[str, str]]:
@@ -336,9 +339,9 @@ def main(argv: list[str] | None = None) -> int:
                 if why:
                     print(f"fold_due: not recorded: {why}", file=sys.stderr)
                     return 1
-                print(f"memory-fold recorded: {record(store, repo, now, args.marker, lines)}")
-                if args.no_gate is not None:
+                if args.no_gate is not None:  # before the write: a reason that cannot be printed records nothing
                     print(f"no gate: {args.no_gate}")
+                print(f"memory-fold recorded: {record(store, repo, now, args.marker, lines)}")
             except Exception as exc:  # any failure: nothing written, exit 1
                 print(f"fold_due: not recorded: {exc!r}", file=sys.stderr)
                 return 1

@@ -190,6 +190,25 @@ class NoGate(Base):
             with self.subTest(reason=reason):
                 self.assertIn("must give the count", self.refused("--no-gate", f"bash-string/shell={reason}"))
 
+    def test_an_answer_when_no_kind_is_asked_about(self) -> None:
+        for name, rows in {"no failure": [], "one failure": [failure()],
+                           "no kind qualifies": [failure(), failure(cls="args")]}.items():
+            with self.subTest(name):
+                self.log(*rows)
+                self.assertIn("did not ask", self.refused("--no-gate", self.REASON))
+        self.marker.unlink()
+        code, out = self.run_it("--record", "--no-gate", self.REASON)
+        self.assertEqual((code, self.marker.exists()), (1, False), out)
+
+    def test_a_reason_that_cannot_be_printed_records_nothing(self) -> None:
+        self.log(failure(), failure())
+        err = io.StringIO()
+        with redirect_stdout(io.TextIOWrapper(io.BytesIO(), encoding="ascii")), redirect_stderr(err):
+            code = fold_due.main(["--store", str(self.store), "--repo", str(self.repo), "--marker", str(self.marker),
+                                  "--record", "--no-gate", f"{self.REASON} \u2014 rare"])
+        self.assertEqual((code, self.marker.read_bytes()), (1, self.before))
+        self.assertIn("not recorded: UnicodeEncodeError", err.getvalue())
+
     def test_both_answers_at_once(self) -> None:
         self.log(failure(), failure())
         with self.assertRaises(SystemExit) as stopped:
