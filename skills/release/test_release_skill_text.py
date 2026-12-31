@@ -308,17 +308,41 @@ REQUIRED = {
                                    "all four pass, and report the release done only once it "
                                    "is cleared."],
     "Refinement pass": ["never blocks the tag",
-                        "Ask for its line, `SCAN F open-issues: <reason>`, with the others in the "
-                        "Milestone empty step",
-                        "Under the operator's `SCAN F open-issues` line, run exactly one "
-                        f"unprojected scan: `{SCAN}`",
+                        "Ask for its lines, `SCAN F open-issues: <reason>` and `SCAN H open-issues: "
+                        "<reason>`, with the others in the Milestone empty step",
+                        "Once the tag is on `origin`, and before the scans, run the thread collector in "
+                        "the background and wait for it to finish: "
+                        "`systemctl --user start forge-thread-extract.service`. The review counts a check "
+                        "that caught nothing only when the collector ran after the tag.",
+                        "Go on either way: if a reviewed repo is among them, report its numbers as the "
+                        "review gives them, `unavailable` or partial.",
+                        "Then, under the operator's `SCAN F open-issues` line, run exactly one "
+                        f"unprojected scan: `{SCAN}`. Then the same with `--repo H`, under the H line.",
+                        "The F snapshot is the one the Open the next release step reads.",
+                        "Directly after the scans, because a snapshot is stale after 15 minutes",
+                        "`mise run release-review -- --to v0.y.0 --repo <forge checkout> --repo "
+                        "<hrse checkout>`",
+                        "on `main` and fast-forwarded to `origin/main`, never the release worktree",
+                        "Exit 1 names the condition to fix first",
+                        "This command line is for a forge release: an hrse release names hrse first",
                         "the issues are in `pages[].items[]`",
                         CUT_SCAN.replace("if the", "If the") + " this pass and ask the operator",
                         "~/Harmonic_Projects/reports/release-reviews/forge-v0.y.0/",
                         "ledger.json", "harmonic-forge#1788",
                         "python3 tools/rules/query_rules.py --duplicates",
                         "python3 tools/memory/memory_triage.py --counts",
-                        "at most 10 reductions", 'reported as "late", with no rescan'],
+                        "**Rises first.** Each row in `rose` in `diff.json`: the number, its change, "
+                        "the files behind it, and one proposed fix",
+                        "The operator fixes it or accepts it with a reason, recorded as that row's "
+                        "`last_decision` in `ledger.json`.",
+                        "**A second rise in a row** (`rises_in_a_row` of 2 or more) needs one of the two "
+                        "before the next release closes",
+                        "Each check in `quiet` caught nothing in three releases: the operator keeps it "
+                        "or drops it.",
+                        '"a signal, not proof", and say that a bug with no comments is not counted',
+                        "at most 10 reductions",
+                        'It needs new `SCAN` lines and new scans, because the command refuses an old '
+                        'snapshot, and it is reported as "late".'],
     "Open the next release": ["The operator rules on both, and nothing is moved or filed "
                               "without that.",
                               "read the closed release's committed-core issue numbers from its "
@@ -410,6 +434,7 @@ STEP_REFS = [
     "the publish in the Next milestone step is separate",
     "Nor does a tag on `origin` finish the Tag step:",
     "items in the snapshot from the Refinement pass step",
+    "The F snapshot is the one the Open the next release step reads.",
 ]
 # The commands that scan, merge or close: how often each may appear in the whole file.
 ONLY = {"bounded_scan": 3, "gh pr merge": 1, "state=closed": 1}

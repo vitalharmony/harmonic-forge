@@ -12,6 +12,7 @@ import ledger
 REPO = "vitalharmony/harmonic-forge"
 OPEN = {"verdict": "cut", "status": "open", "date": "2026-12-01"}
 CLOSED = {**OPEN, "status": "closed"}
+NONE = {"rose": [], "quiet": []}
 
 
 def row(name: str, kind: str = "area", decision: dict | None = None, **measurements: object) -> dict:
@@ -48,14 +49,29 @@ class CheckTests(unittest.TestCase):
 
 
 class DiffTests(unittest.TestCase):
-    def test_the_four_lists(self):
+    def test_the_first_four_lists(self):
         before = [row("kept", lines=9), row("gone"), row("at", lines=10), row("over", lines=11), row("text", lines="9")]
         after = [row("kept", lines=11, decision=OPEN), row("came", lines=99, decision=CLOSED),
                  row("at", lines=11), row("over", lines=12), row("text", lines=11)]
         self.assertEqual(ledger.diff_rows(after, before, {"area.lines": 10, "state.lines": 1}), {
-            "new": ["area:came"], "removed": ["area:gone"], "open": ["area:kept"],
+            "new": ["area:came"], "removed": ["area:gone"], "open": ["area:kept"], **NONE,
             "crossed": [{"id": "area:at", "measurement": "lines", "previous": 10, "current": 11, "limit": 10},
                         {"id": "area:kept", "measurement": "lines", "previous": 9, "current": 11, "limit": 10}]})
+
+    def test_only_a_code_number_that_rose_is_in_rose(self):
+        why = {"unavailable": "why"}
+        rows = [row("up", "code", count=5, change=2, rises_in_a_row=2, files=["a.py"]),
+                row("same", "code", count=5, change=0, rises_in_a_row=0), row("down", "code", count=5, change=-1),
+                row("first", "code", count=5, change=why, rises_in_a_row=1), row("area", lines=5, change=2)]
+        self.assertEqual(ledger.diff_rows(rows, [], {})["rose"], [
+            {"id": "code:up", "count": 5, "change": 2, "rises_in_a_row": 2, "files": ["a.py"]}])
+        self.assertNotIn("rose", ledger.diff_rows(rows, None, {}))
+
+    def test_a_check_is_quiet_after_three_releases_while_it_can_still_be_counted(self):
+        rows = [row("three", "check", caught=0, quiet_releases=3), row("two", "check", caught=0, quiet_releases=2),
+                row("dropped", "check", caught={"unavailable": "why"}, quiet_releases=3),
+                row("kept", "check", unavailable=ledger.KEPT), row("four", "check", caught=0, quiet_releases=4)]
+        self.assertEqual(ledger.diff_rows(rows, [], {})["quiet"], ["check:four", "check:three"])
 
     def test_with_no_earlier_machine_ledger_it_is_a_baseline(self):
         self.assertEqual(sorted(ledger.diff_rows([row("a")], None, {})), ["baseline", "reason"])
@@ -92,20 +108,20 @@ class DiffTests(unittest.TestCase):
         self.assertEqual((found["removed"], found["open"]), (["rule:R-0001"], ["rule:R-0001"]))
         for _ in range(2):  # removed once, and open for as long as it is
             kept, found = self.run_after(kept, other)
-            self.assertEqual(found, {"new": [], "removed": [], "crossed": [], "open": ["rule:R-0001"]})
+            self.assertEqual(found, {"new": [], "removed": [], "crossed": [], "open": ["rule:R-0001"], **NONE})
         back, found = self.run_after(kept, other, row("R-0001", "rule", fires=5))
         self.assertEqual((found["new"], found["crossed"], found["open"]), (["rule:R-0001"], [], ["rule:R-0001"]))
         self.assertEqual((len(back), back[1]["last_decision"]), (2, OPEN))
         next(one for one in kept if one["id"] == "rule:R-0001")["last_decision"] = CLOSED
         kept, found = self.run_after(kept, other)
-        self.assertEqual((len(kept), found), (1, {"new": [], "removed": [], "crossed": [], "open": []}))
+        self.assertEqual((len(kept), found), (1, {"new": [], "removed": [], "crossed": [], "open": [], **NONE}))
 
     def test_a_kind_that_was_unavailable_keeps_every_decision_and_hides_no_later_change(self):
         absent = row(REPO, "rule", unavailable="no registry")
         kept = [row("R-0001", "rule", decision=OPEN), row("R-0002", "rule", decision=CLOSED), row("R-0003", "rule")]
         for _ in range(2):
             kept, found = self.run_after(kept, dict(absent))
-            self.assertEqual(found, {"new": [], "removed": [], "crossed": [], "open": ["rule:R-0001"]})
+            self.assertEqual(found, {"new": [], "removed": [], "crossed": [], "open": ["rule:R-0001"], **NONE})
         kept, found = self.run_after(kept, row("R-0002", "rule"))
         self.assertEqual([(one["id"], one["last_decision"]) for one in kept],
                          [("rule:R-0002", CLOSED), ("rule:R-0001", OPEN)])
