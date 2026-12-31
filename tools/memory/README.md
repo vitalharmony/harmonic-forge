@@ -110,8 +110,9 @@ Sessions only write files. `forge-memory-commit.timer` runs `commit_store.py` on
 commits every change in the store's own git repository, with a generated message. It leaves out a
 file whose text has the shape of a key (`secret_scan.py`'s fixed shapes), or a folder that is a git
 repository of its own, names it, and exits 1. It commits nothing while a file has an unresolved
-conflict. It never pushes. To see what a run would do, give it a copy of the store with `--store`. A
-failed run shows in `systemctl --user --failed`, and Lane 1's session start says so.
+conflict. It never pushes. To see what a run would do, give it a copy of the store with `--store`. The
+copy must be a real folder with its own `.git` folder: a copied symlink or `.git` file still leads to
+the original. A failed run shows in `systemctl --user --failed`, and Lane 1's session start says so.
 
 ### Check 4 and the two naming conventions
 
