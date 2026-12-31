@@ -14,7 +14,8 @@ runs the local hooks. The hooks keep their decisions and answer sooner.
 4. a `tooling-exception` issue: its newest preclose record must cover this head;
 5. any other issue: its newest Lane 3 report must be a PASS for this head, or a
    carry-forward must bring a PASS to it;
-6. except that a PR of release documents alone needs no report;
+6. except that a PR of release documents alone needs no report. The infographic
+   page counts as one only while the release's own grant covers this head;
 7. whatever passes so far, a bot's PR and a release's included, also needs the
    operator's live merge grant on record (`merge_grant.py`): on the issue as
    `F<issue>`, or on the PR as `F<PR>`. Without one it is `pending`.
@@ -64,7 +65,7 @@ FETCH_SECONDS = 120
 GH_SECONDS = 60
 #: Worst first: two PRs on one head share its one status.
 WORST = ("failure", "pending", "success")
-#: `release_grant.DOCS`, which a test holds this to.
+#: `release_grant.DOCS` without its `PAGE`, which a test holds this to.
 RELEASE_DOCS = ("README.md", "docs/ROADMAP.md", "docs/ide.md")
 RELEASE_NOTES = "release-notes/"
 
@@ -99,7 +100,7 @@ class Facts:
 
 def decide(facts: Facts, now: datetime) -> tuple[str, str]:
     """`(state, description)` for one PR at `now`. Reads nothing."""
-    state, text = _reviewed(facts)
+    state, text = _reviewed(facts, now)
     return _granted(facts, text, now) if state == "success" else (state, text)
 
 
@@ -120,7 +121,7 @@ def _granted(facts: Facts, text: str, now: datetime) -> tuple[str, str]:
     return "pending", f"no live merge grant: BATCH {threads[0][0]}{why}"
 
 
-def _reviewed(facts: Facts) -> tuple[str, str]:
+def _reviewed(facts: Facts, now: datetime) -> tuple[str, str]:
     """The review record's own answer, before the grant is asked about."""
     if facts.closing:
         return "failure", f"the merge would close {', '.join(facts.closing)}: unlink it from the PR"
@@ -134,7 +135,11 @@ def _reviewed(facts: Facts) -> tuple[str, str]:
     issue = f"#{facts.issues[0]}"
     if guard.TOOLING_EXCEPTION_LABEL in facts.labels:
         return _tooling(facts, issue)
-    if facts.paths and all(path in RELEASE_DOCS or path.startswith(RELEASE_NOTES)
+    documents = RELEASE_DOCS
+    if merge_grant.release_covers(facts.pr_comments, merge_grant.batch_auth.issue_key(facts.repo, facts.number),
+                                  facts.head, now):
+        documents += (merge_grant.release_grant.PAGE,)
+    if facts.paths and all(path in documents or path.startswith(RELEASE_NOTES)
                            for path in facts.paths):
         return "success", "release documents only"
     return _gated(facts, issue)

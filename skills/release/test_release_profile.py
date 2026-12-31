@@ -86,7 +86,8 @@ class Refused(Case):
             "notes_source": ["mise run log --out <scratch path>", "mise run log --all-time --out <scratch path>",
                              "mise run log --all", "mise run log --all --out <scratch path> | head"],
             "docs": ["mise.toml", "tools", "docs", "docs/../skills/x.md", "CLAUDE.md",
-                     "src/README.md", "README.md.py", "docs/my notes.md"],
+                     "src/README.md", "README.md.py", "docs/my notes.md", "infographic/index.html",
+                     "infographic/machine.html.md", "infographic/machineXhtml", "docs/infographic/machine.html"],
             "steps.title": ["HOLD: merge", "12. Merge", "Merge - ours", "Merge?", "`Merge`"],
         }
 

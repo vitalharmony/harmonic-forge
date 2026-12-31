@@ -450,14 +450,14 @@ path = "tools/gh/merge_grant.py"
   name = "status"
   match = ["status"]
   class = "read"
-  cite = ["tools/gh/merge_grant.py:355"]
+  cite = ["tools/gh/merge_grant.py:364"]
   [[tool.mode]]
   name = "sync"
   match = ["sync"]
   class = "external-publish"
   guard_kind = "operator-grant"
-  guard = "BATCH or /release line: sync posts only a grant the prompt hook wrote for this repo, or its end (tools/gh/merge_grant.py:239)"
-  cite = ["tools/gh/merge_grant.py:239", "tools/gh/merge_grant.py:229"]
+  guard = "BATCH or /release line: sync posts only a grant the prompt hook wrote for this repo, or its end (tools/gh/merge_grant.py:248)"
+  cite = ["tools/gh/merge_grant.py:248", "tools/gh/merge_grant.py:238"]
   provenance = "minted"
 
 [[tool]]
@@ -467,7 +467,7 @@ path = "tools/gh/merge_record.py"
   match = []
   class = "external-publish"
   gap = "writes the merge-record commit status with no dry run; a status written by hand never satisfies the check, which is pinned to the GitHub Actions app"
-  cite = ["tools/gh/merge_record.py:357-358"]
+  cite = ["tools/gh/merge_record.py:362-363"]
   provenance = "no-body"
 
 [[tool]]

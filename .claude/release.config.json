@@ -8,7 +8,7 @@
   "light_gate": "mise run local-check",
   "notes_source": "python3 tools/transaction-log/transaction_log.py --project-root . --boundary version-minor:. --all --out <scratch path>",
   "notes_dir": "release-notes",
-  "docs": ["README.md", "docs/ROADMAP.md", "docs/ide.md"],
+  "docs": ["README.md", "docs/ROADMAP.md", "docs/ide.md", "infographic/machine.html"],
   "board_publish": {"command": "mise run sprint-summary-publish", "folder": "~/Harmonic_Projects/HRSE2"},
   "steps": [
     {"at": "before-gate", "title": "Consumer changes", "file": ".claude/release/consumer-changes.md"},

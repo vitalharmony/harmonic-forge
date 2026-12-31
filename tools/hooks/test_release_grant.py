@@ -25,7 +25,7 @@ import release_profile
 SHA, OTHER = "a" * 40, "b" * 40
 MERGE = f"gh pr merge 77 --repo {rg.REPO} --squash --match-head-commit {SHA}"
 DOCS = [["release-notes/v0.5.0.md", "added"], ["README.md", "modified"], ["docs/ROADMAP.md", "modified"],
-        ["docs/ide.md", "modified"]]
+        ["docs/ide.md", "modified"], ["infographic/machine.html", "modified"]]
 
 
 class Fixture(unittest.TestCase):
@@ -203,7 +203,9 @@ class DecideTests(Fixture):
     def test_any_other_change_asks(self) -> None:
         self.type()
         for files in (DOCS + [["tools/x.py", "added"]], [["release-notes/v0.6.0.md", "added"]],
-                      [["README.md", "removed"]], [["README.md", "renamed"]], []):
+                      [["README.md", "removed"]], [["README.md", "renamed"]], [],
+                      DOCS + [["infographic/index.html", "modified"]],
+                      DOCS[:-1] + [[rg.PAGE, "removed"]], DOCS[:-1] + [[rg.PAGE, "renamed"]]):
             with self.subTest(files):
                 self.files = files
                 self.assertEqual(self.decide()[0], "ask")

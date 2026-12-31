@@ -139,8 +139,10 @@ REQUIRED = {
               "requests.", "include every section that an added step above produced",
               "Then stop and ask: the operator reads the draft before the Commit step."],
     "README and ROADMAP": ["README.md", "docs/ROADMAP.md", "## 0.<y+1>",
-                           "the same issue counts as the notes"],
-    "Commit": ["git add release-notes/v0.y.0.md README.md docs/ROADMAP.md",
+                           "the same issue counts as the notes",
+                           "The documents this release may update are `README.md`, `docs/ROADMAP.md`, `docs/ide.md` "
+                           "and `infographic/machine.html`."],
+    "Commit": ["git add release-notes/v0.y.0.md README.md docs/ROADMAP.md docs/ide.md infographic/machine.html`",
                "write the message to a file and run `git commit -F <file>`, in the release "
                "worktree.",
                "If there is nothing to commit because the work is already committed, go on to the gate."],
@@ -150,7 +152,8 @@ REQUIRED = {
              "Edit nothing in the worktree while it runs.",
              "Run `mise run local-check` only when both hold: `git status --short` and "
              "`git diff --name-only origin/main...HEAD` together list nothing but "
-             "`release-notes/v0.y.0.md`, `README.md`, `docs/ROADMAP.md` and `docs/ide.md`; and main's CI, "
+             "`release-notes/v0.y.0.md`, `README.md`, `docs/ROADMAP.md`, `docs/ide.md` and "
+             "`infographic/machine.html`; and main's CI, "
              "read as in the CI step on the SHA `git merge-base HEAD origin/main` prints, is "
              "green. Otherwise run `mise run check`."],
     "Consumer check": ["from the live checkout", CONSUMER_CHECK, "sync_rules.py --verify --project <path>",

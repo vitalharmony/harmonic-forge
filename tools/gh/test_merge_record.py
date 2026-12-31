@@ -361,13 +361,60 @@ class GatedIssueTests(Base):
         self.assertState(self.verdict(files=files), "success", "release documents only")
 
     def test_the_release_documents_are_the_release_approvals_own(self):
-        self.assertEqual(m.RELEASE_DOCS, m.merge_grant.release_grant.DOCS)
+        """A file added to the approval cannot be freed of its report here unseen, or the reverse."""
+        approval = m.merge_grant.release_grant
+        self.assertEqual((*m.RELEASE_DOCS, approval.PAGE), approval.DOCS)
 
     def test_any_other_file_needs_a_report(self):
         for other in ("mise.toml", "docs/README.md", "tools/release-notes/x.py",
                       {"filename": "release-notes/x.md", "previous_filename": "tools/x.py"}):
             with self.subTest(other=other):
                 self.assertState(self.verdict(files=("README.md", other)), "pending", "no Lane 3 PASS")
+
+    PAGE = "infographic/machine.html"
+    RELEASE_FILES = ("release-notes/v0.5.0.md", "README.md", "docs/ROADMAP.md", "docs/ide.md", PAGE)
+
+    def release(self, number: int = 1, **kw) -> dict:
+        return merge_grant(number, **{"key": f"F{PR}", "by": "release-0.5", "head": self.head, **kw})
+
+    def test_the_page_is_a_release_document_under_the_releases_own_grant(self):
+        """harmonic-forge#2327, with a BATCH grant beside it or none."""
+        for batch in ([], [merge_grant(2, f"F{PR}")]):
+            with self.subTest(batch=bool(batch)):
+                self.gh.grants, self.gh.pr_comments = [], [self.release(), *batch]
+                self.assertState(self.verdict(files=self.RELEASE_FILES), "success", "release documents only")
+
+    def test_the_page_needs_a_report_on_any_other_pr(self):
+        issue, pr = merge_grant(1000), merge_grant(1, f"F{PR}")
+        for grants, pr_comments in (([], []), ([issue], []), ([], [pr]), ([issue], [pr])):
+            for files in ((self.PAGE,), (self.PAGE, "README.md")):
+                with self.subTest(issue=bool(grants), pr=bool(pr_comments), files=files):
+                    self.gh.grants, self.gh.pr_comments = grants, pr_comments
+                    self.assertState(self.verdict(files=files), "pending", "no Lane 3 PASS")
+
+    def test_a_release_grant_that_does_not_count_leaves_the_page_its_report(self):
+        broken = comment(2, m.merge_grant.heading(f"F{PR}") + "\n\nno marker")
+        for name, on_pr in (("another head", [self.release(head=self.rebased)]),
+                            ("expired", [self.release(hours=-1)]),
+                            ("edited", [self.release(updated="2026-12-27T11:00:00Z")]),
+                            ("ended", [self.release(), grant_ended(2, f"F{PR}", "release-0.5")]),
+                            ("another account's", [self.release(login=FORGED)]),
+                            ("a newer unreadable record", [self.release(), broken])):
+            with self.subTest(name):
+                self.gh.pr_comments = on_pr
+                self.assertState(self.verdict(files=(self.PAGE,)), "pending", "no Lane 3 PASS")
+        for key in (f"F{ISSUE}", f"F{PR}"):
+            with self.subTest("on the issue", key=key):
+                self.gh.pr_comments = []
+                self.gh.grants = [merge_grant(1000), self.release(1001, key=key)]
+                self.assertState(self.verdict(files=(self.PAGE,)), "pending", "no Lane 3 PASS")
+
+    def test_a_release_grant_frees_the_page_and_nothing_else(self):
+        self.gh.pr_comments = [self.release()]
+        for files in ((self.PAGE, "tools/x.py"), (self.PAGE, "infographic/index.html"),
+                      ({"filename": self.PAGE, "previous_filename": "infographic/index.html"},)):
+            with self.subTest(files=files):
+                self.assertState(self.verdict(files=files), "pending", "no Lane 3 PASS")
 
     def test_a_part_of_the_file_list_is_a_failed_read(self):
         self.assertState(self.verdict(files=("README.md",), changed=2), "failure", "the PR's files (1 of 2)")

@@ -101,6 +101,28 @@ class CoversTests(unittest.TestCase):
         self.refused("batch grant ended at", ended(1), ended(2, "release-0.5"))
         self.refused("release-0.5 grant ended at", ended(1), ended(2, "release-0.5"))
 
+    def test_only_a_release_grant_is_a_release_grant(self):
+        """harmonic-forge#2327: the question `covers` cannot answer."""
+        release = grant(1, "release-0.5", head=HEAD)
+        unreadable = comment(3, g.heading(KEY) + "\n\nno marker")
+        for want, name, comments in (
+                (True, "alone", [release]),
+                (True, "beside a live batch grant", [release, grant(2)]),
+                (True, "beside an ended batch grant", [release, ended(2)]),
+                (True, "beside another version's ended grant", [ended(1, "release-0.4"), {**release, "id": 2}]),
+                (True, "newer than an unreadable record", [unreadable, {**release, "id": 4}]),
+                (False, "none", []),
+                (False, "a batch grant only", [grant(1)]),
+                (False, "another head", [grant(1, "release-0.5", head=OTHER)]),
+                (False, "expired", [grant(1, "release-0.5", PAST, HEAD)]),
+                (False, "an older live one", [release, grant(2, "release-0.5", PAST, HEAD)]),
+                (False, "edited", [grant(1, "release-0.5", head=HEAD, updated="2026-12-27T11:00:00Z")]),
+                (False, "ended", [release, ended(2, "release-0.5")]),
+                (False, "a newer unreadable record", [release, unreadable]),
+                (False, "another key", [comment(1, g.grant_body("F70", "release-0.5", GRANTED, EXPIRES, HEAD))])):
+            with self.subTest(name):
+                self.assertIs(g.release_covers(comments, KEY, HEAD, NOW), want)
+
     def test_another_keys_grant_does_not_count(self):
         other = comment(1, g.grant_body("F70", g.BATCH, GRANTED, EXPIRES))
         self.refused(g.NO_RECORD, other)
