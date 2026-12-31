@@ -306,6 +306,13 @@ listed. A letter that is not this checkout's repo is not refused; outside
 Lane 3, it reads the other repo's note.
 <!-- /R-0472 -->
 
+<!-- R-0489 -->
+A resume note holds one `## Current state` section, rewritten in full at each
+save and never appended to, in about 8,000 characters at most. It keeps
+"Waiting on Marc", carried forward and checked live. Dropped history worth
+keeping goes to a separate file marked superseded, for searching only.
+<!-- /R-0489 -->
+
 ## `SCAN` — the operator allows one bounded gh scan
 
 <!-- R-0427 -->
