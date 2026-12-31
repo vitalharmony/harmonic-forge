@@ -55,9 +55,11 @@ numbered SemVer milestones, independent of CymaGraph's series
 numbered release; `Later` is only an intake tray (R-0485). Filing into any
 open milestone that is not the current release owes no handoff
 and requires `--deferral-trigger` and `--deferral-owner`, posted as the R-0352
-deferral comment. A filing into a future numbered release may instead keep
-its handoff owed with `--parked-with-handoff "<reason>"`, which that handoff
-carries as its `--milestone-ack` (harmonic-forge#1749). Release theses: [`docs/ROADMAP.md`](ROADMAP.md).
+deferral comment. Only when the operator asks for the handoff early does a
+filing into a future numbered release keep it owed, with
+`--parked-with-handoff "<reason>"`, which that handoff carries as its
+`--milestone-ack` (harmonic-forge#1749). Either way the issue stays out of the
+queue until its release is current (R-0404). Release theses: [`docs/ROADMAP.md`](ROADMAP.md).
 
 **Board:** Projects v2 board #3, "ai-platform Backlog", owner `vitalharmony`.
 `tools/gh/gh_issue.py` needs `--project-owner`/`--project-number` passed

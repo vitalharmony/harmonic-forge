@@ -56,6 +56,19 @@ class OneDefinition(unittest.TestCase):
         self.assertTrue(gh_issue.is_parking_milestone("Later", titles))
         self.assertEqual(_belt(titles), "0.4")
 
+    def test_active_titles_keeps_its_three_states(self):
+        """harmonic-forge#2301: a set, an empty set for no list, None for unresolved."""
+        token = release_milestone.CURRENT_RELEASE
+        for entries, titles, want in (
+                ((token,), ["3.10", "3.9", "Later"], {"3.9"}),
+                ((token, "Platform"), ["3.9", "Platform"], {"3.9", "Platform"}),
+                ((token, "Platform"), ["Later"], {"Platform"}),
+                (("Platform",), ["3.9"], {"Platform"}),
+                ((), ["3.9"], frozenset()),
+                ((token,), ["Later"], None)):
+            with self.subTest(entries=entries, titles=titles):
+                self.assertEqual(release_milestone.active_titles(entries, titles), want)
+
 
 if __name__ == "__main__":
     unittest.main()

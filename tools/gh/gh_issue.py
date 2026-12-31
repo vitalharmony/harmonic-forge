@@ -244,7 +244,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--parked-with-handoff", default=None, metavar="TEXT",
-        help="harmonic-forge#1749: file into a future numbered release (a parking "
+        help="harmonic-forge#1749: only when the operator asks for the handoff "
+             "early; otherwise use the deferral pair. File into a future numbered "
+             "release (a parking "
              "milestone, never 'Later') with its Lane 1 handoff still owed. The "
              "handoff follows, carrying this reason as l1-post's milestone ack. Posts "
              "no R-0352 deferral. Refused with the deferral pair, "
@@ -610,7 +612,8 @@ def _check_milestone(filing: _Filing) -> None:
             f"--milestone {args.milestone!r} is a parking milestone on "
             f"{args.repo} (not the current release). Pick one route: "
             f"--deferral-trigger and --deferral-owner (R-0352), which replace "
-            f"the handoff obligation (harmonic-forge#1382), or "
+            f"the handoff obligation (harmonic-forge#1382), or, only when the "
+            f"operator asks for the handoff early, "
             f"--parked-with-handoff \"<reason>\", which keeps it owed "
             f"(harmonic-forge#1749).")
     if open_to_refuse() and any(filing.deferral_given) and not parking:

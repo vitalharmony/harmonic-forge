@@ -12,3 +12,7 @@ nothing is moved or filed without that.
    the trigger, so read each issue's deferral comment by number. Parked
    handoffs: the `{{next}}` items in the snapshot from {{step:Refinement pass}}, each read by
    number.
+
+Once the release is current, Lane 1 writes the handoff of each of its issues in
+that snapshot that has none, epics left out, and gives a task-list entry to each
+of those and to each open `tooling-exception` issue that already has a handoff.
