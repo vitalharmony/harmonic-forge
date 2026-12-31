@@ -88,7 +88,7 @@ is wired, runs, and says nothing while looking healthy.
 | 5 | Missing frontmatter | yes |
 | 6 | `MEMORY.md` load cap (200 lines / 25 KB, warn at 80%) | yes |
 | 7 | Staleness: dead `mise run` tasks, script paths, `R-NNNN`, retired board fields | no — report-only |
-| 10 | A resume note that a `MEMORY.md` line calls `LATEST`: over 8,000 characters, or more than one `## Current state` section (R-0489) | no — report-only |
+| 10 | A resume note that a `MEMORY.md` line calls `LATEST`: over 8,000 characters, more than one `## Current state` section, or not readable from that line (R-0489) | no — report-only |
 
 ### Check 4 and the two naming conventions
 

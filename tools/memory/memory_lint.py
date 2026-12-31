@@ -347,12 +347,13 @@ def check_resume_notes(store: Path) -> list[str]:
     """R-0489, for each note that a `MEMORY.md` line calls LATEST, by link or by a path in backticks."""
     warnings: list[str] = []
     for line in _index_text(store).splitlines():
-        name = next((n for n in re.findall(r"[(`]([^()`]+\.md)[)`]", line) if "resume" in n), None)
-        if name is None or not re.search(r"\bLATEST\b", line):
+        if not re.search(r"\bLATEST\b", line):
             continue
+        name = next((n for n in re.findall(r"[(`]([^()`]+\.md)[)`]", line) if "resume" in n), "")
         try:
-            text = (store / name).read_text(encoding="utf-8")
+            text = (store / name).read_text(encoding="utf-8")  # no name reads the store itself, and fails
         except (OSError, ValueError):
+            warnings.append(f"{name or line[:60]}: called LATEST, but no resume note could be read from this line")
             continue
         if len(text) > MAX_RESUME_CHARS:
             warnings.append(f"{name}: {len(text)} characters, over the {MAX_RESUME_CHARS} a resume note gets")

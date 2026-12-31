@@ -445,13 +445,30 @@ class ResumeNotes(unittest.TestCase):
         self.plant("project_resume_old.md", length=9000, line="- [Note](%s) — superseded\n")
         self.assertEqual(lint.check_resume_notes(self.store), [])
 
+    def test_a_latest_line_whose_note_cannot_be_read_warns(self) -> None:
+        """A note the check never read must not look like a good one."""
+        index = self.store / "MEMORY.md"
+        before = index.read_text(encoding="utf-8")
+        not_utf8 = self.store.parent / "bad-resume.md"
+        not_utf8.write_bytes(b"\xff\xfe")
+        for name in (f"`{self.store.parent}/moved-resume.md`", "`~/no-such-folder/lane3-resume.md`",
+                     f"`{not_utf8}`", "lane3-resume.md"):
+            with self.subTest(name=name):
+                index.write_text(f"{before}- Note: {name} — LATEST\n", encoding="utf-8")
+                warnings = lint.check_resume_notes(self.store)
+                self.assertEqual(len(warnings), 1, warnings)
+                self.assertIn("no resume note could be read", warnings[0])
+
     def test_the_warning_never_changes_the_exit_code(self) -> None:
         self.plant("project_resume_long.md", length=9000)
+        index = self.store / "MEMORY.md"
+        index.write_text(index.read_text(encoding="utf-8") + "- Note: `/no/resume.md` — LATEST\n", encoding="utf-8")
         for args in ((), ("--gate",)):
             with self.subTest(args=args):
                 done = _run("--store", str(self.store), *args)
                 self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
                 self.assertIn("project_resume_long.md: 9000 characters", done.stdout)
+                self.assertIn("/no/resume.md: called LATEST", done.stdout)
 
 
 class ExitContract(unittest.TestCase):
