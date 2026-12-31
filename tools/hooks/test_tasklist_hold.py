@@ -30,6 +30,7 @@ import tasklist_hold as hold
 import tasklist_owed as owed
 
 SESSION = "sess-1126"
+REAL_FUTURE_MILESTONE = hold.future_milestone
 
 
 class Base(unittest.TestCase):
@@ -46,9 +47,9 @@ class Base(unittest.TestCase):
         self.tasks = self.tmp / "tasks" / SESSION
         self.tasks.mkdir(parents=True)
         # harmonic-forge#2000: no existing test reads a milestone from GitHub.
-        later = mock.patch.object(hold, "issue_in_later", return_value=False)
-        self.later = later.start()
-        self.addCleanup(later.stop)
+        future = mock.patch.object(hold, "future_milestone", return_value=None)
+        self.future = future.start()
+        self.addCleanup(future.stop)
 
     def entry(self, task_id, subject, status="in_progress", mtime=None, owner="lane1"):
         path = self.tasks / f"{task_id}.json"
@@ -1076,11 +1077,15 @@ class Park(Base):
         self.assertIn(self.DENIED, reason)
         self.assertIsNone(self.stored()["consumed_at"])
 
-    def test_parked_removal_makes_no_gh_call(self):
+    def test_parked_removal_makes_no_state_read(self):
+        """harmonic-forge#2301: only the milestone is read, and a failed read of it
+        still leaves the grant usable."""
         self.entry(1, self.SUBJECT)
         self.grant()
+        self.future.side_effect = RuntimeError("gh timed out")
         with mock.patch.object(subprocess, "run", side_effect=AssertionError("gh called")):
             self.assertEqual(hold.pretooluse_decide(self.update(1, "completed")), ("allow", ""))
+        self.assertIsNotNone(self.stored()["consumed_at"])
 
     def test_parked_other_account_key_completes(self):
         self.entry(1, "K12 — parked · waiting on nothing")
@@ -1208,8 +1213,8 @@ class OwnerField(Base):
         self.assertEqual(verdict, "allow")
 
 
-class LaterRefusal(Base):
-    """harmonic-forge#2000 (R-0404): no task entry for an open `Later` issue."""
+class FutureRefusal(Base):
+    """harmonic-forge#2000, #2301 (R-0404): no task entry for a future issue."""
 
     OWNER = {"owner": "lane1"}
 
@@ -1228,11 +1233,11 @@ class LaterRefusal(Base):
         return {"hook_event_name": "PreToolUse", "tool_name": "TaskUpdate",
                 "session_id": SESSION, "tool_input": tool_input}
 
-    def later_keys(self, *keys):
-        self.later.side_effect = lambda key: key in keys
+    def future_keys(self, *keys):
+        self.future.side_effect = lambda key, *_: ("3.5", "3.3") if key in keys else None
 
-    def test_a_task_create_naming_a_later_key_is_denied_and_its_marker_cleared(self):
-        self.later_keys("F1999")
+    def test_a_task_create_naming_a_future_key_is_denied_and_its_marker_cleared(self):
+        self.future_keys("F1999")
         self.assertTrue(owed.record("F1999", "discussion", session=SESSION))
         self.assertTrue(any(m.get("key") == "F1999" for m in owed.markers(SESSION)))
         verdict, reason = hold.pretooluse_decide(self.create("F1999 — filed · waiting on operator"))
@@ -1242,7 +1247,7 @@ class LaterRefusal(Base):
 
     def test_a_refusal_keeps_the_marker_an_existing_open_entry_owes(self):
         """Pass 1, survivor 1: an open entry for the key still owes its update."""
-        self.later_keys("F2")
+        self.future_keys("F2")
         self.entry(1, "F2 — handoff posted · waiting on operator", status="pending")
         self.assertTrue(owed.record("F2", "discussion", session=SESSION))
         verdict, _ = hold.pretooluse_decide(self.create("F2 — duplicate"))
@@ -1252,33 +1257,33 @@ class LaterRefusal(Base):
     def test_a_task_create_naming_an_active_key_is_allowed(self):
         verdict, _ = hold.pretooluse_decide(self.create("F2000 — handoff posted · waiting on nothing"))
         self.assertEqual(verdict, "allow")
-        self.later.assert_called_once_with("F2000")
+        self.future.assert_called_once_with("F2000")
 
     def test_a_failed_milestone_read_allows(self):
-        self.later.side_effect = RuntimeError("gh timed out")
+        self.future.side_effect = RuntimeError("gh timed out")
         verdict, _ = hold.pretooluse_decide(self.create("F1999 — filed · waiting on operator"))
         self.assertEqual(verdict, "allow")
 
-    def test_a_rename_to_a_later_key_is_denied_and_a_kept_key_is_never_read(self):
-        self.later_keys("F2")
+    def test_a_rename_to_a_future_key_is_denied_and_a_kept_key_is_never_read(self):
+        self.future_keys("F2")
         self.entry(1, "F1 — read thread", status="pending")
         self.entry(2, "F1 — review", status="pending")
         verdict, reason = hold.pretooluse_decide(self.edit(1, subject="F2 — read thread"))
         self.assertEqual(verdict, "deny")
         self.assertIn("R-0404", reason)
-        self.later.reset_mock()
+        self.future.reset_mock()
         verdict, _ = hold.pretooluse_decide(self.edit(2, subject="F1 — review the L2D"))
         self.assertEqual(verdict, "allow")
-        self.later.assert_not_called()
+        self.future.assert_not_called()
 
-    def test_a_keyless_entry_renamed_to_a_later_key_is_denied(self):
-        self.later_keys("F2")
+    def test_a_keyless_entry_renamed_to_a_future_key_is_denied(self):
+        self.future_keys("F2")
         self.entry(1, "memory fold", status="pending")
         verdict, _ = hold.pretooluse_decide(self.edit(1, subject="F2 — filed"))
         self.assertEqual(verdict, "deny")
 
-    def test_reopening_a_completed_later_entry_is_denied(self):
-        self.later_keys("F2")
+    def test_reopening_a_completed_future_entry_is_denied(self):
+        self.future_keys("F2")
         self.entry(1, "F2 — closed", status="completed")
         verdict, _ = hold.pretooluse_decide(self.edit(1, status="pending"))
         self.assertEqual(verdict, "deny")
@@ -1287,43 +1292,228 @@ class LaterRefusal(Base):
         self.assertEqual(hold.pretooluse_decide(self.create("memory fold"))[0], "allow")
         self.assertEqual(hold.pretooluse_decide(
             self.create("F1999 — closed", status="completed"))[0], "allow")
-        self.later.assert_not_called()
+        self.future.assert_not_called()
 
 
-class LaterRead(unittest.TestCase):
-    """harmonic-forge#2000: the real `issue_in_later`, with only `subprocess.run` patched."""
+class GhStub(Base):
+    """harmonic-forge#2301: the real `future_milestone`, over a stubbed `gh` and a
+    scratch `active_milestones`. `F` lists `@current-release`; `O` lists nothing."""
 
-    def run_with(self, stdout="", returncode=0, raises=None):
-        done = subprocess.CompletedProcess(args=[], returncode=returncode, stdout=stdout, stderr="")
-        effect = raises if raises is not None else None
-        with mock.patch.object(hold.subprocess, "run", return_value=done,
-                               side_effect=effect) as run:
-            try:
-                return hold.issue_in_later("F1999"), run
-            finally:
-                self.last_run = run
+    def setUp(self):
+        super().setUp()
+        real = mock.patch.object(hold, "future_milestone", REAL_FUTURE_MILESTONE)
+        real.start()
+        self.addCleanup(real.stop)
+        active = mock.patch.object(hold, "_active_entries",
+                                   side_effect=lambda repo: self.active[repo])
+        self.entries = active.start()
+        self.addCleanup(active.stop)
+        self.active = {"vitalharmony/harmonic-forge": ("@current-release",),
+                       "vitalharmony/openclaw-projects": ()}
+        self.issues = {"F33": "open\t3.3", "F35": "open\t3.5", "F36": "open\t3.5",
+                       "F1": "open\tLater", "F2": "open\t", "F3": "closed\t3.5",
+                       "O1": "open\tLater", "O35": "open\t3.5"}
+        self.open = ["3.5", "Later", "3.3"]
+        self.broken = set()
+        self.calls = []
+        run = mock.patch.object(hold.subprocess, "run", side_effect=self.gh)
+        run.start()
+        self.addCleanup(run.stop)
 
-    def test_open_later_is_true(self):
-        result, run = self.run_with("open\tLater\n")
-        self.assertTrue(result)
-        self.assertEqual(run.call_args.kwargs["timeout"], hold.LATER_TIMEOUT)
+    def gh(self, argv, **kw):
+        path, jq = argv[2], argv[4]
+        kind = ("milestones" if "/milestones" in path else
+                "state" if "updated_at" in jq else "issue")
+        self.calls.append((kind, path, kw["timeout"]))
+        if kind in self.broken:
+            raise subprocess.TimeoutExpired("gh", kw["timeout"])
+        if kind == "milestones":
+            out = json.dumps(self.open)
+        else:
+            letter = "O" if "openclaw" in path else "F"
+            out = self.issues[letter + path.rsplit("/", 1)[1]]
+            if kind == "state":
+                out = out.partition("\t")[0] + "\t2026-12-30T00:00:00Z"
+        return subprocess.CompletedProcess(argv, 0, out + "\n", "")
 
-    def test_an_active_or_closed_issue_is_false(self):
-        self.assertFalse(self.run_with("open\t0.4\n")[0])
-        self.assertFalse(self.run_with("closed\tLater\n")[0])
-        self.assertFalse(self.run_with("open\t\n")[0])
+    def create(self, key):
+        return hold.pretooluse_decide(FutureRefusal.create(f"{key} — filed · waiting on Lane 1"))
 
-    def test_unreadable_output_raises(self):
-        with self.assertRaises(RuntimeError):
-            self.run_with("garbage\n")
-        with self.assertRaises(RuntimeError):
-            self.run_with("open\tLater\n", returncode=1)
-        with self.assertRaises(RuntimeError):
-            self.run_with(raises=subprocess.TimeoutExpired("gh", hold.LATER_TIMEOUT))
+    def remove(self, key, status="deleted"):
+        self.entry(1, f"{key} — handoff posted · waiting on Lane 1", status="pending")
+        return hold.pretooluse_decide(self.update(1, status))[0]
 
-    def test_undecodable_output_fails_open(self):
-        """Pass 1, survivor 2: bytes that are not UTF-8 raise RuntimeError, never
-        UnicodeDecodeError, so the caller allows (AC3)."""
+    def owe(self, key):
+        self.assertTrue(owed.record(key, "handoff", session=SESSION))
+
+    def owes(self, key):
+        return any(m.get("key") == key for m in owed.markers(SESSION))
+
+
+class FutureIssues(GhStub):
+    def test_creation_follows_the_current_release(self):
+        """Acceptance 1."""
+        verdict, reason = self.create("F35")
+        self.assertEqual(verdict, "deny")
+        self.assertIn("open issue in 3.5, and the current release is 3.3", reason)
+        self.assertEqual(self.create("F33"), ("allow", ""))
+        for key in ("F2", "F3"):  # no milestone, closed
+            self.assertEqual(self.create(key), ("allow", ""), key)
+
+    def test_later_is_refused_in_every_repo_with_no_second_read(self):
+        for key in ("F1", "O1"):
+            self.calls.clear()
+            verdict, reason = self.create(key)
+            self.assertEqual(verdict, "deny", key)
+            self.assertIn("open issue in Later:", reason)
+            self.assertEqual([c[0] for c in self.calls], ["issue"])
+
+    def test_a_rename_and_a_reopen_are_refused(self):
+        self.entry(1, "memory fold", status="pending")
+        self.assertEqual(hold.pretooluse_decide(
+            FutureRefusal.edit(1, subject="F35 — read", metadata={"owner": "lane1"}))[0], "deny")
+        self.entry(2, "F35 — closed", status="completed")
+        self.assertEqual(hold.pretooluse_decide(FutureRefusal.edit(2, status="pending"))[0], "deny")
+
+    def test_stop_drops_a_future_marker_and_keeps_a_current_one(self):
+        """Acceptance 2."""
+        self.owe("F35")
+        self.assertEqual(hold.stop_decide(self.stop()), ("allow", ""))
+        self.assertFalse(self.owes("F35"))
+        self.owe("F35")
+        self.owe("F33")
+        verdict, reason = hold.stop_decide(self.stop())
+        self.assertEqual(verdict, "block")
+        self.assertIn("F33", reason)
+        self.assertNotIn("F35", reason)
+
+    def test_stop_keeps_the_marker_of_a_key_with_an_open_entry(self):
+        self.entry(1, "F35 — handoff posted · waiting on Lane 2", status="pending", owner="lane2")
+        self.owe("F35")
+        self.assertEqual(hold.stop_decide(self.stop())[0], "block")
+        self.assertTrue(self.owes("F35"))
+        self.assertEqual(self.calls, [])
+
+    def test_a_future_entry_leaves_without_park(self):
+        """Acceptance 3."""
+        import park_grant
+        for status in ("deleted", "completed"):
+            with self.subTest(status=status), \
+                    mock.patch.object(park_grant, "usable", return_value=True), \
+                    mock.patch.object(park_grant, "consume") as consume:
+                self.assertEqual(self.remove("F35", status), "allow")
+                consume.assert_not_called()
+            self.assertEqual(self.remove("F33", status), "deny")
+
+    def test_renaming_a_future_entry_away_stays_refused(self):
+        self.entry(1, "F35 — handoff posted", status="pending")
+        self.assertEqual(hold.pretooluse_decide(self.update(1, None, subject="other"))[0], "deny")
+
+    def test_a_removal_leaves_the_marker_until_the_entry_is_gone(self):
+        self.owe("F35")
+        self.assertEqual(self.remove("F35"), "allow")
+        self.assertTrue(self.owes("F35"))
+        self.assertEqual(hold.stop_decide(self.stop())[0], "block")  # the update failed
+        (self.tasks / "1.json").unlink()
+        self.assertEqual(hold.stop_decide(self.stop()), ("allow", ""))
+
+    def test_the_issue_comes_back_when_its_release_is_current(self):
+        """Acceptance 4."""
+        self.assertEqual(self.create("F35")[0], "deny")
+        self.open = ["3.5", "Later"]
+        self.assertEqual(self.create("F35"), ("allow", ""))
+        self.owe("F35")
+        self.assertEqual(hold.stop_decide(self.stop())[0], "block")
+
+    def assert_treated_as_current(self, key="F35"):
+        self.assertEqual(self.create(key)[0], "allow")
+        self.assertEqual(self.remove(key), "deny")
+        (self.tasks / "1.json").unlink()
+        self.owe(key)
+        self.assertEqual(hold.stop_decide(self.stop())[0], "block")
+        self.assertTrue(self.owes(key))
+
+    def test_a_failed_read_leaves_todays_rule(self):
+        """Acceptance 5."""
+        for kind in ("issue", "milestones"):
+            with self.subTest(kind=kind):
+                self.broken = {kind}
+                self.assert_treated_as_current()
+
+    def test_an_unreadable_manifest_leaves_todays_rule(self):
+        self.entries.side_effect = RuntimeError("cannot read projects.toml")
+        self.assert_treated_as_current()
+
+    def test_no_open_release_leaves_todays_rule(self):
+        self.open = ["Later"]
+        self.assert_treated_as_current()
+
+    def test_an_answer_of_another_shape_leaves_todays_rule(self):
+        for answer in ({"message": "x"}, [1], None):
+            with self.subTest(answer=answer):
+                self.open = answer
+                self.assert_treated_as_current()
+
+    def test_an_unread_task_list_clears_no_marker(self):
+        self.owe("F35")
+        with mock.patch.object(owed, "read_entries", side_effect=OSError("bad file")):
+            self.assertEqual(hold.stop_decide(self.stop())[0], "block")
+        with mock.patch.dict(os.environ, {owed.SHARED_LIST_ENV: "shared"}):
+            self.assertEqual(hold.stop_decide(self.stop())[0], "block")
+        self.assertTrue(self.owes("F35"))
+        self.assertEqual(self.calls, [])
+
+    def test_a_repo_that_lists_no_releases_has_only_later(self):
+        """Acceptance 6."""
+        self.assert_treated_as_current("O35")
+        self.assertNotIn("milestones", [c[0] for c in self.calls])
+
+    def test_the_worst_rename_and_removal_fit_the_hook_limit(self):
+        """Acceptance 7."""
+        self.entry(1, "F33 — read", status="pending")
+        self.issues["F34"] = "open\t3.3"
+        hold.pretooluse_decide(self.update(1, None, subject="F34 — read"))
+        self.assertEqual([c[0] for c in self.calls], ["issue", "milestones", "state"])
+        self.assertLessEqual(sum(c[2] for c in self.calls), 8)
+        self.calls.clear()
+        self.remove("F33")
+        self.assertEqual([c[0] for c in self.calls], ["issue", "milestones", "state"])
+        self.assertLessEqual(sum(c[2] for c in self.calls), 8)
+
+    def test_one_stop_reads_each_repo_once_and_ends_at_its_deadline(self):
+        for key in ("F35", "F36"):
+            self.owe(key)
+        self.assertEqual(hold.stop_decide(self.stop())[0], "allow")
+        self.assertEqual(sorted(c[0] for c in self.calls), ["issue", "issue", "milestones"])
+        self.calls.clear()
+        clock = [100.0]
+
+        def slow(argv, **kw):
+            clock[0] += kw["timeout"]
+            return self.gh(argv, **kw)
+        for number in range(50, 60):
+            self.issues[f"F{number}"] = "open\t3.5"
+            self.owe(f"F{number}")
+        with mock.patch.object(hold.subprocess, "run", side_effect=slow), \
+                mock.patch.object(hold.time, "monotonic", side_effect=lambda: clock[0]):
+            self.assertEqual(hold.stop_decide(self.stop())[0], "block")
+        self.assertLessEqual(sum(c[2] for c in self.calls), hold.STOP_READS_SECONDS)
+        self.assertEqual(hold.STOP_READS_SECONDS, 6)
+        self.assertEqual(len(owed.markers(SESSION)), 8)  # two were reached
+
+    def test_a_failed_milestones_read_is_not_repeated_in_one_stop(self):
+        self.broken = {"milestones"}
+        self.owe("F35")
+        self.owe("F36")
+        self.assertEqual(hold.stop_decide(self.stop())[0], "block")
+        self.assertEqual([c[0] for c in self.calls].count("milestones"), 1)
+
+
+class MilestoneRead(unittest.TestCase):
+    """harmonic-forge#2000, #2301: `future_milestone`'s own reads."""
+
+    def test_undecodable_output_raises_a_runtime_error(self):
+        """harmonic-forge#2000 pass 1, survivor 2: never UnicodeDecodeError."""
         real = subprocess.run
 
         def bad_bytes(argv, **kw):
@@ -1332,18 +1522,28 @@ class LaterRead(unittest.TestCase):
 
         with mock.patch.object(hold.subprocess, "run", side_effect=bad_bytes):
             with self.assertRaises(RuntimeError):
-                hold.issue_in_later("F1999")
+                hold.future_milestone("F1999")
+
+    def test_a_failed_command_raises(self):
+        done = subprocess.CompletedProcess([], 1, "open\tLater\n", "HTTP 404")
+        with mock.patch.object(hold.subprocess, "run", return_value=done), \
+                self.assertRaisesRegex(RuntimeError, "exit 1 HTTP 404"):
+            hold.future_milestone("F1999")
 
     def test_another_accounts_milestone_is_never_read(self):
         """harmonic-forge#2033 AC2."""
         for key in ("K8", "P8"):
             with self.subTest(key=key), mock.patch.object(hold.subprocess, "run") as run, \
                     self.assertRaisesRegex(RuntimeError, "another account"):
-                hold.issue_in_later(key)
+                hold.future_milestone(key)
             run.assert_not_called()
 
-    def test_both_reads_fit_under_the_hook_timeout(self):
-        self.assertLess(hold.LATER_TIMEOUT + hold.GH_TIMEOUT, 10)
+    def test_the_active_entries_come_from_projects_toml(self):
+        self.assertEqual(hold._active_entries("VitalHarmony/Harmonic-Forge"), ("@current-release",))
+        self.assertEqual(hold._active_entries("vitalharmony/openclaw-projects"), ())
+        with mock.patch.dict(os.environ, {"FORGE_PROJECTS_MANIFEST": "/nonexistent/projects.toml"}), \
+                self.assertRaisesRegex(RuntimeError, "projects.toml"):
+            hold._active_entries("vitalharmony/harmonic-forge")
 
 
 class PayloadOnLag(Base):

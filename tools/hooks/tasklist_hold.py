@@ -30,10 +30,11 @@ is this lane's own.
    issue is open, its last entry cannot be completed or deleted
    (`pretooluse_decide`). After `gh issue close`, the entry is first updated
    to `<KEY> — closed` (with the merge SHA when there is one), so the operator
-   sees the close, and only then completed. Exception: the operator's
-   `PARK <KEY>` line (`rules/lane-shorthand.md`) lets this session remove
-   that open issue's last entry once, within an hour, when no update is owed
-   for it.
+   sees the close, and only then completed. Two exceptions. A future issue's
+   last entry (rule 8) can be completed or deleted at any time. And the
+   operator's `PARK <KEY>` line (`rules/lane-shorthand.md`) lets this session
+   remove a current issue's last entry once, within an hour, when no update is
+   owed for it.
 2. Every lane post, merge, PR or close on an issue owes its entry an update
    naming that action (`tasklist_owed.py` records it; `stop_decide` refuses to
    end the turn while the marker remains). One marker per key, the latest
@@ -61,10 +62,14 @@ is this lane's own.
 5. The belt watch is never listed.
 6. Only operator-owned items carry a `YOU:` prefix.
 7. The list is updated inside the action that changes it.
-8. A task entry is never created for an open issue in `Later` (R-0404,
-   harmonic-forge#2000): TaskCreate, or a TaskUpdate that newly names the key,
-   is refused, and that key's owed marker is cleared. A failed milestone read
-   allows.
+8. A task entry is never created for a future issue (R-0404,
+   harmonic-forge#2301): an open issue in `Later`, or in a milestone that is not
+   one of its repo's `active_milestones` in `projects.toml`. TaskCreate, or a
+   TaskUpdate that newly names the key, is refused, and that key's owed marker is
+   cleared. Stop clears the marker of a future issue that has no open entry, so
+   a post on one never asks for an entry. A repo that lists no
+   `active_milestones` has only `Later`. The issue gets its entry once its
+   release is current.
 
 Rules 3 and 5-7, and rule 4's "at most one", are not enforced by these
 hooks; they live here so the rule has one home.
@@ -75,8 +80,9 @@ Claude Code lane sessions only: a session with no `LANE` is not subject to
 either hook. Codex lanes keep R-0376's record. In PreToolUse an unreadable
 task file, a failed GitHub read, or a sibling lock or pending-removal record
 that cannot be used denies, with the reason (reforge epoch 3). The one
-exception is `issue_in_later` (rule 8): its failed read allows, because the
-hold above still covers the active case. A TaskUpdate
+exception is `future_milestone` (rule 8). When it cannot tell, the issue is
+treated as current: creating an entry is allowed, removing one goes through rule
+1, and at Stop the marker stays and blocks. A TaskUpdate
 that rewrites a subject to the same text still clears its marker: PostToolUse
 sees only the call, not the subject it replaced (epoch 4 residual). A key whose
 repo `projects.toml` puts on another account (`repos.cross_account`) is never read
@@ -97,6 +103,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -116,12 +123,14 @@ OWNER_RULE = ("metadata.owner must be one of " + ", ".join(OWNERS)
 # Well under the hooks' 10 s timeout (preclose pass 2, F): a read Claude Code
 # kills prints nothing, which would let the update through; a timeout here
 # raises and the caller denies.
-GH_TIMEOUT = 6
-# harmonic-forge#2000: the Later read's own timeout. A rename can make both
-# reads in one call (this one, then `issue_closed`), and LATER_TIMEOUT +
-# GH_TIMEOUT stays under the hooks' 10 s registration timeout.
-LATER_TIMEOUT = 2
-#: harmonic-forge#2000 (R-0404): the one milestone whose issues get no task entry.
+GH_TIMEOUT = 4
+# harmonic-forge#2301: the timeout of each of `future_milestone`'s two reads. A
+# rename or a removal can make both and then `issue_closed`'s, so twice this plus
+# GH_TIMEOUT is at most 8 s: 2 s of the hooks' 10 s limit are left to the process.
+MILESTONE_TIMEOUT = 2
+#: harmonic-forge#2301: all of one Stop's milestone reads end within this many seconds.
+STOP_READS_SECONDS = 6
+#: harmonic-forge#2000 (R-0404): the intake milestone, never current in any repo.
 LATER_MILESTONE = "Later"
 
 
@@ -169,10 +178,55 @@ def read_issue(key: str, timeout: float) -> tuple[bool, str]:
     return state == "closed", updated_at
 
 
-def issue_in_later(key: str) -> bool:
-    """harmonic-forge#2000: True when `key`'s issue is open and in the `Later`
-    milestone. One read returns state and milestone together. Raises
-    RuntimeError when that cannot be established; the caller allows (AC3)."""
+def _gh_read(path: str, jq: str, deadline: float | None) -> str:
+    """One `gh api` read's stdout, within MILESTONE_TIMEOUT and `deadline`
+    (`time.monotonic`). Raises RuntimeError on any failure."""
+    timeout = float(MILESTONE_TIMEOUT)
+    if deadline is not None:
+        timeout = min(timeout, deadline - time.monotonic())
+        if timeout <= 0:
+            raise RuntimeError(f"reading {path}: no time left in this hook call")
+    try:
+        done = subprocess.run(["gh", "api", path, "--jq", jq], capture_output=True,
+                              text=True, errors="replace", timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeError(f"reading {path}: {exc}") from exc
+    if done.returncode:
+        raise RuntimeError(f"reading {path}: exit {done.returncode} {done.stderr.strip()[:200]}")
+    return done.stdout
+
+
+def _active_entries(repo: str) -> tuple[str, ...]:
+    """`repo`'s `active_milestones` in `projects.toml`, () when it lists none."""
+    try:
+        import manifest  # (`repos` puts tools/onboard on the path)
+        return next((p.active_milestones for p in manifest.load()
+                     if p.repo and p.repo.lower() == repo.lower()), ())
+    except Exception as exc:  # not every error of the loader's names the file
+        raise RuntimeError(f"cannot read projects.toml: {exc}") from exc
+
+
+def _open_milestones(repo: str, deadline: float | None) -> list[str]:
+    """The titles of `repo`'s open milestones, from one read."""
+    out = _gh_read(f"repos/{repo}/milestones?state=open&per_page=100", "[.[].title]", deadline)
+    try:
+        titles = json.loads(out)
+    except ValueError as exc:
+        raise RuntimeError(f"reading {repo}'s milestones: {exc}") from exc
+    if not isinstance(titles, list) or not all(isinstance(t, str) for t in titles):
+        raise RuntimeError(f"reading {repo}'s milestones: not a list of titles")
+    return titles
+
+
+def future_milestone(key: str, deadline: float | None = None,
+                     milestones: dict[str, list[str] | RuntimeError] | None = None,
+                     ) -> tuple[str, str | None] | None:
+    """harmonic-forge#2301: `(milestone, current release)` when `key`'s issue is a
+    future issue (rule 8), None when it is not. The current release is None when it
+    was not read (`Later`) or none is open. Raises RuntimeError when it cannot be
+    established; each caller then does what it does for a current issue.
+    `milestones` holds each repo's answer, a failed read included, so one Stop
+    reads each repo once."""
     prefix, number = key[0], key[1:]
     if repos.cross_account(prefix):
         raise RuntimeError(f"{key} is on another account; its milestone is "
@@ -180,45 +234,64 @@ def issue_in_later(key: str) -> bool:
     repo = _repo_for(prefix)
     if not repo:
         raise RuntimeError(f"no repo maps to prefix {prefix}")
-    try:
-        done = subprocess.run(["gh", "api", f"repos/{repo}/issues/{number}", "--jq",
-                               '.state + "\\t" + (.milestone.title // "")'],
-                              capture_output=True, text=True, errors="replace",
-                              timeout=LATER_TIMEOUT)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise RuntimeError(f"reading {repo}#{number}: {exc}") from exc
-    line = done.stdout.rstrip("\n")
+    line = _gh_read(f"repos/{repo}/issues/{number}",
+                    '.state + "\\t" + (.milestone.title // "")', deadline).rstrip("\n")
     state, sep, title = line.partition("\t")
-    if done.returncode or not sep or state not in ("open", "closed"):
-        raise RuntimeError(f"reading {repo}#{number}: exit {done.returncode} "
-                           f"{(done.stderr or line).strip()[:200]}")
-    return state == "open" and title == LATER_MILESTONE
+    if not sep or state not in ("open", "closed"):
+        raise RuntimeError(f"reading {repo}#{number}: {line.strip()[:200]}")
+    if state == "closed" or not title:
+        return None
+    if title == LATER_MILESTONE:
+        return title, None
+    entries = _active_entries(repo)
+    if not entries:
+        return None
+    known = {} if milestones is None else milestones
+    if repo not in known:
+        try:
+            known[repo] = _open_milestones(repo, deadline)
+        except RuntimeError as exc:
+            known[repo] = exc
+    titles = known[repo]
+    if isinstance(titles, RuntimeError):
+        raise titles
+    gh_dir = str(Path(__file__).resolve().parents[1] / "gh")
+    if gh_dir not in sys.path:
+        sys.path.insert(0, gh_dir)
+    import release_milestone  # (only a milestoned issue needs it)
+    active = release_milestone.active_titles(entries, titles)
+    if active is None:
+        raise RuntimeError(f"{repo} has no open release, so which one is current is not known")
+    return None if title in active else (title, release_milestone.current_release(titles))
 
 
-def _later_decide(session: str, key: str | None) -> tuple[str, str]:
-    """harmonic-forge#2000 (R-0404): refuse an entry that names an open `Later`
-    issue. A failed read allows (AC3: the existing hold covers the active case).
-    The refusal clears that key's owed marker, or Stop would ask for the entry
-    this refusal forbids, but only when the session holds no open entry for the
-    key: an existing entry still owes its update (pass 1, survivor 1). An
-    unreadable task file keeps the marker."""
+def _future_decide(session: str, key: str | None) -> tuple[str, str]:
+    """harmonic-forge#2301 (R-0404): refuse an entry that names a future issue. A
+    failed read allows (the hold covers the current case). The refusal clears that
+    key's owed marker, or Stop would ask for the entry this refusal forbids, but
+    only when the session holds no open entry for the key: an existing entry still
+    owes its update (harmonic-forge#2000 pass 1, survivor 1). An unreadable task
+    file keeps the marker."""
     if not key:
         return "allow", ""
     try:
-        later = issue_in_later(key)
+        future = future_milestone(key)
     except RuntimeError as exc:
         _note(f"{key}'s milestone could not be read ({exc}); allowing (fail open)")
         return "allow", ""
-    if not later:
+    if future is None:
         return "allow", ""
     try:
         if not owed.open_entries(owed.read_entries(session), key):
             owed.clear(session, key)
     except OSError:
         pass
-    return "deny", (f"{key} is an open issue in Later: a Later issue never appears as a next "
-                    "action or as \"waiting on\" (R-0404), so it gets no task-list entry. "
-                    "Report its filing link in chat instead (tools/hooks/tasklist_hold.py).")
+    milestone, current = future
+    return "deny", (f"{key} is an open issue in {milestone}"
+                    + (f", and the current release is {current}" if current else "")
+                    + ": an issue outside the current release never appears as a next action or "
+                    "as \"waiting on\" (R-0404), so it gets no task-list entry. Report its "
+                    "filing link in chat instead (tools/hooks/tasklist_hold.py).")
 
 
 def _note(text: str) -> None:
@@ -236,7 +309,8 @@ def pretooluse_decide(payload: dict) -> tuple[str, str]:
     is allowed only when that issue is closed and the STORED entry already
     reads `<KEY> — closed`, so the close was shown first. Renaming within the
     same key, or any update that leaves another open entry for the key, is
-    always allowed."""
+    always allowed. A future issue's last entry may be completed or deleted
+    (rule 8, harmonic-forge#2301)."""
     if not os.environ.get("LANE"):
         return "allow", ""
     tool_input = payload.get("tool_input") or {}
@@ -254,7 +328,7 @@ def pretooluse_decide(payload: dict) -> tuple[str, str]:
         if verdict[0] == "deny":
             return verdict
         if (tool_input.get("status") or "pending") in owed.OPEN_STATUSES:
-            return _later_decide(session, owed.entry_key(dict(tool_input)))
+            return _future_decide(session, owed.entry_key(dict(tool_input)))
         return "allow", ""
     if store is None or not task_id:
         return "allow", ""
@@ -274,12 +348,12 @@ def pretooluse_decide(payload: dict) -> tuple[str, str]:
     # harmonic-forge#2000: here, before the early returns below, so a reopened
     # completed entry and a keyless entry renamed to a key are both read. An open
     # entry that keeps its key is never re-read.
-    later_applied = _applied(target, tool_input)
-    new_key = owed.entry_key(later_applied)
-    if (later_applied.get("status") in owed.OPEN_STATUSES and new_key is not None
+    new_entry = _applied(target, tool_input)
+    new_key = owed.entry_key(new_entry)
+    if (new_entry.get("status") in owed.OPEN_STATUSES and new_key is not None
             and (target.get("status") not in owed.OPEN_STATUSES
                  or owed.entry_key(target) != new_key)):
-        verdict = _later_decide(session, new_key)
+        verdict = _future_decide(session, new_key)
         if verdict[0] == "deny":
             return verdict
     if target.get("status") not in owed.OPEN_STATUSES:
@@ -298,6 +372,10 @@ def pretooluse_decide(payload: dict) -> tuple[str, str]:
     if any(str(e.get("id")) != task_id and e.get("status") in owed.OPEN_STATUSES
            and owed.entry_key(e) == key for e in entries):
         return _sibling_decide(session, task_id, key)
+    # harmonic-forge#2301: before PARK, so no grant is spent. The owed marker is
+    # left: this update may still fail, and Stop drops it once the entry is gone.
+    if applied.get("status") in ("completed", "deleted") and _is_future(key):
+        return "allow", ""
     parked = _park_decide(session, key, applied.get("status"))
     if parked is not None:
         return parked
@@ -365,7 +443,8 @@ def _owner_decide(entry: dict) -> tuple[str, str]:
 def _park_decide(session: str, key: str, status) -> tuple[str, str] | None:
     """harmonic-forge#1281: the operator's `PARK <KEY>` grant lets this call
     remove `key`'s last open entry once. None falls through to the rule-1 path
-    unchanged. Runs before any GitHub read, so a parked removal needs none.
+    unchanged. Runs after `future_milestone`'s reads and before the state read, so
+    a parked removal needs neither to succeed.
 
     Only a completion or deletion is a removal PARK covers; a rename away
     from the key also reaches here and is left to the existing path, grant
@@ -473,11 +552,13 @@ def stop_decide(payload: dict) -> tuple[str, str]:
         return "allow", ""
     found = owed.markers(session)
     finished = owed.completed_markers(session)
+    listed = owed.task_store(session)[0] is not None  # a shared list is never read
     try:
         entries = owed.read_entries(session)
     except OSError as exc:
         _note(f"task list unreadable at Stop ({exc}); rule 4 not checked")
         entries, finished = [], []  # an unread list never clears a completed marker
+        listed = False
     active = [e for e in entries if e.get("status") == "in_progress"]
     # Pass-1 cluster PATCH (mechanism A): the owed section is the only new code on
     # this path, so its fault drops only its own section; the in_progress and
@@ -497,6 +578,8 @@ def stop_decide(payload: dict) -> tuple[str, str]:
     if operator_queue.yielding(payload):
         return "allow", ""
     undeleted = _undeleted(session, finished, entries)
+    if listed:  # without the list, every key looks as if it had no entry
+        found = _drop_future(session, found, entries)
     if not found and not undeleted and not active and not owed_now:
         return "allow", ""
     # harmonic-forge#1445 pass 1 (sticky-wicket PATCH): one block names every
@@ -534,6 +617,33 @@ def stop_decide(payload: dict) -> tuple[str, str]:
                         "this turn takes the owner that acts on it (`operator`, `lane2`, `lane3`, "
                         "`ci`, or `bg` with its `bg_ref`) and a `waiting on` in its subject.")
     return "block", "\n\n".join(sections)
+
+
+def _is_future(key: str, deadline: float | None = None,
+               milestones: dict[str, list[str] | RuntimeError] | None = None) -> bool:
+    """Whether `key` is a future issue. Not known is False: the caller goes on as
+    for a current issue."""
+    try:
+        return future_milestone(key, deadline, milestones) is not None
+    except Exception as exc:  # any fault here leaves today's rule in force
+        _note(f"{key}'s milestone could not be read ({exc}); treating it as current")
+        return False
+
+
+def _drop_future(session: str, found: list[dict], entries: list[dict]) -> list[dict]:
+    """harmonic-forge#2301: the markers still owed, after clearing each one whose
+    key has no open entry and whose issue is a future issue. One deadline covers
+    every read; a key not reached, or not read, keeps its marker."""
+    deadline = time.monotonic() + STOP_READS_SECONDS
+    milestones: dict[str, list[str] | RuntimeError] = {}
+    kept = []
+    for marker in found:
+        key = str(marker.get("key") or "")
+        if key and not owed.open_entries(entries, key) and _is_future(key, deadline, milestones):
+            owed.clear(session, key)
+        else:
+            kept.append(marker)
+    return kept
 
 
 def _undeleted(session: str, finished: list[dict], entries: list[dict]) -> list[dict]:

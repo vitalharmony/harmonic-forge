@@ -329,6 +329,10 @@ REQUIRED = {
                               "never above 11",
                               "~/.claude/state/belt/candidates/deferrals/",
                               "Parked handoffs",
+                              "Once the release is current, Lane 1 writes the handoff of each of "
+                              "its issues in that snapshot that has none, epics left out, and "
+                              "gives a task-list entry to each of those and to each open "
+                              "`tooling-exception` issue that already has a handoff.",
                               "`completed` in the snapshot from the Notes source step, and read by number any that "
                               "it lacks."],
     "Back to main": ["git fetch origin", "git merge --ff-only origin/main",

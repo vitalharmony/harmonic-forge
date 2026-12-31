@@ -155,7 +155,7 @@ class AnotherAccountsNewLetter(Case):
         with self.assertRaisesRegex(RuntimeError, "Z4 is on the someone account"):
             hold.read_issue("Z4", 1)
         with self.assertRaisesRegex(RuntimeError, "Z4 is on another account"):
-            hold.issue_in_later("Z4")
+            hold.future_milestone("Z4")
 
     def test_the_refusal_names_the_rename_way_out(self) -> None:
         refusal = self.update(1, status="completed") or ""

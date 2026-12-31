@@ -256,13 +256,14 @@ also go in their own `operator-directive` block, checked the same way
 <!-- R-0421 -->
 The hook writes one grant (`tools/hooks/park_grant.py`, 1h TTL) only for an
 operator-typed first line passing R-0117 in a LANE-set session, bound to that
-session and that key. It lets the session complete or delete that open
-issue's last task-list entry once, which R-0413 otherwise holds until the
-issue closes; the hold consumes it, makes no GitHub read for it, and denies
-while an entry update is still owed for the key, keeping the grant. Parking
-writes nothing to GitHub. The issue comes back by the session's own next
-post, merge, PR or close on the key (Stop then requires an entry carrying
-it), or by the belt once its milestone is active. A grant spent on a
+session and that key. It is for an open issue in the current release: a
+future issue's entry (`tools/hooks/tasklist_hold.py` rule 8) leaves without
+it. It lets the session complete or delete the issue's last task-list entry
+once, which R-0413 otherwise holds until the issue closes; the hold consumes
+it, reads only the issue's milestone, and denies while an entry update is
+still owed for the key, keeping the grant. Parking writes nothing to GitHub.
+The issue comes back by the session's own next post, merge, PR or close on
+the key (Stop then requires an entry carrying it), or by the belt. A grant spent on a
 TaskUpdate that then fails is gone; type `PARK <KEY>` again. The grant file
 is an audit trail, not proof against a session that can write the grant
 store.

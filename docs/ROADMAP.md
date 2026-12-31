@@ -14,7 +14,7 @@ version-shaped milestone has no `## <version>` section here
 | Version source | The annotated tag `vx.y.0`. No `VERSION` file, no per-commit bump. |
 | Coupling to CymaGraph | None. Forge's series is independent of hrse's (operator decision 184). |
 | Cadence | A thesis per release, a soft box of 3 to 4 weeks. Unfinished issues move to a numbered release the operator names at close. |
-| Parking | `Later` is an intake tray, only for an issue whose release cannot be told at filing. It never takes an epic, a child of an epic, or work the operator has approved. The filing says what is missing and who decides (`--deferral-trigger`, `--deferral-owner`, R-0352), and owes no handoff. It is reviewed at every release close. A filing into a future numbered release may instead keep its handoff owed with `--parked-with-handoff "<reason>"`, the handoff's `--milestone-ack` (harmonic-forge#1749). |
+| Parking | `Later` is an intake tray, only for an issue whose release cannot be told at filing. It never takes an epic, a child of an epic, or work the operator has approved. The filing says what is missing and who decides (`--deferral-trigger`, `--deferral-owner`, R-0352), and owes no handoff. It is reviewed at every release close. A filing into a future numbered release uses the same pair. Only when the operator asks for the handoff early does it keep the handoff owed, with `--parked-with-handoff "<reason>"`, the handoff's `--milestone-ack` (harmonic-forge#1749). |
 
 ## Capabilities
 

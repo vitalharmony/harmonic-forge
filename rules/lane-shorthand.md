@@ -296,13 +296,13 @@ Mechanism: `rules/lane-tooling-reference.md` § `FORCE`, returned when you type 
 ## `PARK` — the operator lets an open issue leave a lane's task list
 
 Grammar: **`PARK` + issue key, optionally `:` + reason**, e.g. `PARK H2621`
-or `PARK H2621: moved to 3.2`, as the prompt's first line, typed unindented
+or `PARK H2621: on pause`, as the prompt's first line, typed unindented
 and uppercase (FORCE's placement).
 
 Direction: operator → any LANE-set session.
 
-Meaning: the session may complete or delete that open issue's last
-task-list entry once, which R-0413 otherwise holds until the issue closes.
+Meaning: the session may complete or delete that current-release issue's
+last task-list entry once, which R-0413 otherwise holds until it closes.
 The hook writes the one-hour grant only for an operator-typed first line
 passing R-0117 in a LANE-set session, bound to that session and that key.
 

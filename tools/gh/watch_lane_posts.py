@@ -368,7 +368,7 @@ def _account_of(repo: str) -> str:
 #: manifest edit. Any other title is kept as written.
 #: harmonic-forge#1382 C1: resolved by `release_milestone.current_release`, the
 #: definition R-0404 and the filing gate use, so the three never disagree.
-CURRENT_RELEASE = "@current-release"
+CURRENT_RELEASE = release_milestone.CURRENT_RELEASE
 #: repo -> the resolved release title (None: no open X.Y milestone), or the
 #: `_RELEASE_READ_FAILED` marker. Failures are kept too (named change N2), so an
 #: outage costs one read per tick, not one per candidate. Cleared at each tick's
@@ -410,23 +410,18 @@ def _active_milestones(repo: str) -> frozenset[str] | None:
     then holds back every milestoned candidate for that tick (preclose pass 2:
     reading "no filtering" there dispatched out-of-release work for one tick).
     `@current-release` (harmonic-forge#1489) resolves through
-    `_current_release`; a failed resolution is None, the same fail-closed path."""
+    `_current_release`; a failed resolution is None, the same fail-closed path.
+    `release_milestone.active_titles` builds the set, for this and the task-list hold."""
     try:
         for project in onboard_manifest.load():
             if project.repo and project.repo.lower() == (repo or "").lower():
-                titles = set(project.active_milestones)
-                if CURRENT_RELEASE in titles:
-                    titles.discard(CURRENT_RELEASE)
+                release: object = None
+                if CURRENT_RELEASE in project.active_milestones:
                     release = _current_release(repo)
                     if release is _RELEASE_READ_FAILED:
                         return None
-                    if release is not None:
-                        titles.add(str(release))
-                    elif not titles:
-                        # Nothing resolved and no literal left: an empty set would read
-                        # as "no filtering" at discover_queue, so hold instead (pass 1).
-                        return None
-                return frozenset(titles)
+                return release_milestone.active_titles(
+                    project.active_milestones, [] if release is None else [str(release)])
     except Exception as exc:  # reported; the caller fails closed
         print(f"[watch_lane_posts] projects.toml unreadable, holding milestoned candidates: {exc}",
               file=sys.stderr)
