@@ -86,6 +86,8 @@ regenerate; tools/registry/test_effects.py fails when the two differ.
 | `install_lane_hooks.py` | --repo | shared-state | gap: writes hook wrappers and sets core.hooksPath |
 | `lane-queue-run` | run | shared-state | gap: saves the queue state file and drives a Codex session |
 | `lane1` | launch | shared-state | gap: refreshes the lane checkout's branch |
+| `lane1_rebase.py` | --continue | external-publish | gap: no dry run: refuses without the conflict state file a --keep-conflict run wrote, and runs the repo's full check before its push |
+| `lane1_rebase.py` | --abort | shared-state | gap: no dry run: drops only the conflict its own state file names, and refuses once the result is pushed |
 | `lane1_rebase.py` | run | external-publish | precheck: `--check` |
 | `lane2` | launch | shared-state | gap: refreshes the lane worktree |
 | `lane3` | launch | shared-state | gap: refreshes the lane worktree |

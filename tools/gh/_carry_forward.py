@@ -288,6 +288,18 @@ def check_not_tooling_exception(labels: set[str] | None) -> list[Refusal]:
     return []
 
 
+def check_not_hand_resolved(issue: int, sha: str, cwd) -> list[Refusal]:
+    """harmonic-forge#2303: `lane1_rebase.py` records the heads it made with a
+    hand-resolved conflict. Lane 3 never gated that resolution, and the replay
+    in `check_patch_identity` cannot see one confined to a JSON version key."""
+    sys.path.insert(0, str(_HERE.parent / "lane"))
+    import lane1_rebase
+    if any(clr.same_sha(sha, head) for head in lane1_rebase.resolved_heads(str(cwd or "."), issue)):
+        return [Refusal(f"{sha[:12]} was made with a conflict resolved by hand, so no PASS carries onto it: "
+                        "post ready-for-l3 and a fresh AE")]
+    return []
+
+
 def declared_generated(cwd) -> set[str]:
     """`[project.protocol] rebase_regenerate` paths, read as `lane1-rebase` reads them."""
     sys.path.insert(0, str(_HERE.parent / "lane"))
@@ -321,6 +333,7 @@ def validate(repo: str, issue: int, pass_comment_id: int, from_sha: str, sha: st
         if excluded is None:
             excluded = declared_generated(cwd)
         refusals += check_patch_identity(from_sha, sha, git, cwd, excluded)
+        refusals += check_not_hand_resolved(issue, sha, cwd)
     refusals += check_ci(repo, sha, run)
     refusals += check_not_tooling_exception(labels)
     return refusals

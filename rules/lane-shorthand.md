@@ -77,7 +77,7 @@ issue's own declared scope (`harmonic-forge/tools/gh/` only).
 An AE and its gate-readiness sweep are one atomic action: same turn, sweep
 strictly after, and the sweep is Lane 1's (R-0208). A `ready-for-l3` after a
 FAIL carries that authorization forward onto the new SHA (R-0209). A Lane 1
-request for work on a branch (rebase or fix) is posted with
+request for work on a branch is posted with
 `--kind rework --rework-kind`, never as a discussion, which no lane's queue reads.
 
 Reference: `harmonic-forge/rules/lane-tooling-reference.md` § Derived lane states

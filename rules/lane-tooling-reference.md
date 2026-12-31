@@ -37,7 +37,7 @@ number or prose, so the display string stays free to be reworded.
 | `gate.executable` | `authorized, gate executable` | AE + sweep, or that pair carried forward (R-0209) |
 | `gate.pass` | `gated` | Lane 3 passed |
 | `gate.fail` | `FAIL, Lane 1 owes the rework` | Lane 3 failed; Lane 1 reviews it (R-0207), and its belt carries it, so no operator trigger |
-| `l1.rework` | `L1 asked for rework, back to L2 → Fix H<N>` | Lane 1 asked Lane 2 for more work on the branch — a rebase, a correction. The trigger Lane 2 acts on; `gate.fail` renders none since harmonic-forge#1099 (hrse#1609) |
+| `l1.rework` | `L1 asked for rework, back to L2 → Fix H<N>` | Lane 1 asked Lane 2 for more work on the branch — a correction, or what a rebase needs beyond the rebase (R-0390). The trigger Lane 2 acts on; `gate.fail` renders none since harmonic-forge#1099 (hrse#1609) |
 | `unknown` | `unknown` | the fail-loud default |
 
 <!-- R-0331 -->
@@ -97,8 +97,10 @@ tabulates another issue's footers as evidence, and reading the raw body put a
 with `--kind rework` and `--rework-kind correction|rebase|relay`, never as ordinary discussion.**
 `relay` (harmonic-forge#1354) is a step the handoff planned that only Lane 1 can
 enable (a push, a CI render), with no change asked of the work; it counts as no
-sticky-wicket round and raises no route floor. `rebase` (harmonic-forge#1359) asks
-for no change to the work either and is no sticky-wicket round. `_Markers.newest()`
+sticky-wicket round and raises no route floor. `rebase` is only for a branch that
+needs more than a rebase, which Lane 1 does itself, conflicts included (R-0390):
+its `**Beyond the rebase:**` lead line names what, and it is no sticky-wicket
+round either (harmonic-forge#1359). `_Markers.newest()`
 excludes `discussion` by design — on its own it is Lane 1 talking, not a lane
 transition — so a rebase request posted that way left the row still naming
 Lane 3 while Lane 2 owed the work and nobody had been told (hrse#1609; observed

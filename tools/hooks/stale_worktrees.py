@@ -47,11 +47,12 @@ ROOT_ENV = "STALE_WORKTREE_ROOT"
 #: None when instance.toml `projects_root` is unset (harmonic-forge#1529).
 DEFAULT_ROOT = roots.under_projects(".worktrees")
 STALE_SCAN_BUDGET_S = 15.0
-#: harmonic-forge#1677: R-0390's clean-rebase tool, resolved from this checkout.
+#: harmonic-forge#1677: R-0390's rebase tool, resolved from this checkout.
 LANE1_REBASE = Path(__file__).resolve().parents[2] / "tools" / "lane" / "lane1_rebase.py"
-#: harmonic-forge#1677 pass 1: the only place "rework" appears, per lane1_rebase.py:15-55.
-REWORK_CLAUSE = ("Post a rebase rework only when that run exits 2 (a conflict: name the "
-                 "conflicting paths) or 3 (the local branch cannot be moved: name the two SHAs).")
+#: harmonic-forge#1677 pass 1: the only place "rework" appears, per lane1_rebase.py's docstring.
+REWORK_CLAUSE = ("On exit 2 (a conflict) Lane 1 resolves it: rerun with `--keep-conflict` first and "
+                 "follow what it prints. Post a rebase rework only when the branch needs work outside "
+                 "the conflicting files, or on exit 3 (the local branch cannot be moved: name the two SHAs).")
 
 
 def _left(deadline: float) -> float:
@@ -262,7 +263,7 @@ def message(repo: str, main_sha: str, found: list[dict], timed_out: int) -> str 
     if timed_out:
         lines.append(f"{timed_out} worktree(s) were not checked before the time limit.")
     lines.append("Any queued post that cites one of these SHAs will be refused; dry-run every "
-                 "queued post before posting any of them. A clean rebase of a Lane 2 branch is "
+                 "queued post before posting any of them. The rebase of a Lane 2 branch is "
                  f"Lane 1's own action (R-0390): run `python3 {LANE1_REBASE} --check <repo-dir> "
                  f"<issue> <branch>`, then `python3 {LANE1_REBASE} <repo-dir> <issue> <branch>`. "
                  + REWORK_CLAUSE + " On any other non-zero exit (1, 4, 5 or 6) act on the named "
