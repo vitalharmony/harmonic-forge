@@ -232,6 +232,24 @@ class CommitStore(unittest.TestCase):
             undo()
             self.assertEqual((code, self.commits()), (2, 1), said)
 
+    def test_a_second_run_waits_for_the_first(self) -> None:
+        self.write("leak.md", KEY)
+        self.write("new.md", "x\n")
+        real, second = commit_store.git, []
+
+        def with_a_second_run(store: Path, *args: str) -> bytes:
+            if args[0] == "commit":
+                second.append(subprocess.Popen([sys.executable, commit_store.__file__, "--store", str(store)],
+                                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True))
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    second[0].wait(1)
+            return real(store, *args)
+        with mock.patch.object(commit_store, "git", with_a_second_run):
+            code, said = self.run_it()
+        again = second[0].communicate(timeout=30)[0]
+        self.assertEqual((code, second[0].returncode, self.last_commit()), (1, 1, ["new.md"]), said + again)
+        self.assertIn("LEFT OUT 'leak.md'", again)
+
     def test_a_renamed_note_is_committed(self) -> None:
         (self.store / "kept.md").rename(self.store / "moved.md")
         code, said = self.run_it()

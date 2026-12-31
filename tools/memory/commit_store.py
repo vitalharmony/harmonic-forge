@@ -12,16 +12,19 @@ keyword, address and long-string kinds were written for a one-line probe, and th
 of ordinary notes. A folder that is a git repository of its own is left out and named in the
 same way, because git would record only a pointer to it.
 
-What is scanned is what is committed, by object id, while sessions write files. The limit: another
-git process that stages a file between the scan and the commit gets it committed unscanned.
+What is scanned is what is committed, by object id, while sessions write files. A second run of
+this script waits for the first, by a lock on the store folder that ends with the process. The
+limit: a git process other than this script that stages a file between the scan and the commit
+gets it committed unscanned.
 
 Exit 0: committed, or nothing to commit. 1: a file was left out. 2: git refused, or the store is
-not a repository this may commit in. A lock that another git process holds is a refusal; it is
-never removed.
+not a repository this may commit in. Git's own `index.lock`, held by another process, is a refusal;
+it is never removed.
 """
 from __future__ import annotations
 
 import argparse
+import fcntl
 import os
 import subprocess
 import sys
@@ -97,7 +100,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--store", type=Path, help="this store instead of the configured one")
     args = parser.parse_args(argv)
     try:
-        return run(args.store or resolve_store())
+        store = args.store or resolve_store()
+        held = os.open(store, os.O_RDONLY)
+        try:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            return run(store)
+        finally:
+            os.close(held)
     except (Refused, OSError, subprocess.TimeoutExpired) as error:
         print(f"memory-commit: REFUSED: {error}", file=sys.stderr)
         return 2
