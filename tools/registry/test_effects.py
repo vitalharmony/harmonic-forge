@@ -296,8 +296,10 @@ class TestUnmatchedCall(unittest.TestCase):
             self.assertEqual(mode["class"], "shared-state", argv)
 
     def test_alias_resolves_to_its_target(self):
-        mode = effects.resolve_mode(REGISTRY, "tools/lane/lane1-rebase", ["repo", "1", "b"])
-        self.assertEqual(mode["name"], "run")
+        for argv in (["repo", "1", "b"], ["--continue", "repo", "1", "b"]):
+            mode = effects.resolve_mode(REGISTRY, "tools/lane/lane1-rebase", argv)
+            self.assertEqual(mode, effects.resolve_mode(REGISTRY, "tools/lane/lane1_rebase.py", argv))
+            self.assertEqual(mode["class"], "external-publish")
 
 
 class TestSchema(unittest.TestCase):

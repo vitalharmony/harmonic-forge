@@ -280,5 +280,79 @@ class RenderTests(RenderFixture):
         self.assertEqual(self.push_spy.call_count, 1)
 
 
+class KeptConflictRenderTests(RenderFixture):
+    """harmonic-forge#2303 step 16: a kept conflict beside a declared baseline."""
+
+    def setUp(self):
+        super().setUp()
+        self.order: list[str] = []
+        fetch = lane1_rebase.run_task
+
+        def task(prep, name, timeout=None):
+            self.order.append(name)
+            return subprocess.CompletedProcess([], 0, "", "") if name == "check" else fetch(prep, name)
+        for patch in (mock.patch.object(lane1_rebase, "gate_task", return_value="check"),
+                      mock.patch.object(lane1_rebase, "run_task", side_effect=task)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.on_branch({PNG: "branch\n", "notes.txt": "branch\n"}, "both change")
+        self.on_main({PNG: "main\n", "notes.txt": "main\n"})
+        code, _, err = self.tool("--keep-conflict")
+        self.assertEqual(code, 2, err)
+        self.assertNotIn(PNG, err)
+        prep = lane1_rebase.prep_path(str(self.repo), base.ISSUE)
+        (prep / "notes.txt").write_text("resolved\n")
+
+    def tool(self, flag):
+        with mock.patch.object(self, "run_main", lambda: lane1_rebase.main(
+                [flag, str(self.repo), str(base.ISSUE), BRANCH])):
+            return self.run_captured()
+
+    def assert_state_cleared(self):
+        self.assertFalse(lane1_rebase.state_path(str(self.repo), base.ISSUE).exists())
+        self.assertFalse(self.prep_left())
+
+    def test_the_render_runs_after_the_check_and_finishes(self):
+        code, out, err = self.tool("--continue")
+        self.assertEqual(code, 0, err)
+        head = self.origin_branch()
+        self.assertEqual((self.show(head), self.show(head, "notes.txt")), ("rendered", "resolved"))
+        self.assertEqual(self.order, ["check", "visual-baselines-fetch --run R1"])
+        self.assertIsNone(self.trailer(head))
+        self.assertIn(f"new={head}\n", out)
+        self.assertIn("render-run=R1", out)
+        self.assertIn("conflict-resolved=notes.txt\n", out)
+        self.assertEqual(self.local_branch(), head)
+        self.assert_state_cleared()
+
+    def test_a_rendered_resolution_after_a_pass_never_carries(self):
+        with mock.patch.object(lane1_rebase, "check_preconditions", return_value=self.branch_sha):
+            code, out, err = self.tool("--continue")
+        self.assertEqual(code, 0, err)
+        self.assertIn("carry-forward=no", out)
+        self.assertIn(self.origin_branch(), self.record()["resolved_shas"])
+        self.assertEqual(self.record()["rebased_shas"], [])
+
+    def test_a_failed_render_exits_6_and_clears_the_state(self):
+        self.conclusion = "failure"
+        code, _, err = self.tool("--continue")
+        self.assert_exit6_marked(code, err)
+        self.assert_state_cleared()
+
+    def test_a_run_killed_after_push_1_is_exit_6_not_a_finished_run(self):
+        def killed(lr, _repo, _issue, branch, prep, _cfg, _rendered, _new, _passed, old):
+            lr.push(prep, branch, old)
+            raise KeyboardInterrupt
+        with mock.patch.object(br, "render", side_effect=killed), self.assertRaises(KeyboardInterrupt):
+            self.tool("--continue")
+        local = self.local_branch()
+        code, out, err = self.tool("--continue")
+        self.assertEqual((code, out), (6, ""), err)
+        self.assertEqual(self.trailer(self.origin_branch()), "undispatched")
+        self.assertIn("Recover by hand", err)
+        self.assertEqual(self.local_branch(), local)
+        self.assert_state_cleared()
+
+
 if __name__ == "__main__":
     unittest.main()

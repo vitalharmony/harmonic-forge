@@ -1,4 +1,4 @@
-"""harmonic-forge#1018: Lane 1's own clean rebase of a Lane 2 branch.
+"""harmonic-forge#1018: Lane 1's own rebase of a Lane 2 branch.
 
 Every case runs against a temporary bare origin plus clones; nothing touches
 a real repo. The two network reads (newest lane marker, issue labels) are
@@ -105,6 +105,20 @@ class _Fixture(unittest.TestCase):
 
     def prep_left(self):
         return lane1_rebase.prep_path(str(self.repo), ISSUE).exists()
+
+    def read_bodies(self):
+        """Lift the marker stub: `self.bodies` is the issue's thread."""
+        self.marker.stop()
+        self.bodies = []
+        thread = lane1_rebase._thread()
+        for patcher in (mock.patch.object(thread, "comments",
+                                          side_effect=lambda *a: [_c(n, b) for n, b in enumerate(self.bodies)]),
+                        mock.patch.object(lane1_rebase, "repo_slug", return_value="o/r")):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def record(self):
+        return lane1_rebase.read_receipt(str(self.repo), ISSUE)
 
 class CheckPreflightTest(_Fixture):
     """harmonic-forge#1215 AC1: `--check` is a read-only, digest-bound preflight."""
@@ -440,14 +454,7 @@ class PassPreconditionTests(_Fixture):
 
     def setUp(self):
         super().setUp()
-        self.marker.stop()
-        self.bodies = []
-        thread = lane1_rebase._thread()
-        for patcher in (mock.patch.object(thread, "comments",
-                                          side_effect=lambda *a: [_c(n, b) for n, b in enumerate(self.bodies)]),
-                        mock.patch.object(lane1_rebase, "repo_slug", return_value="o/r")):
-            patcher.start()
-            self.addCleanup(patcher.stop)
+        self.read_bodies()
 
     def test_a_pass_on_head_rebases_and_pushes(self):
         self.bodies = [L2D, gate("PASS", self.branch_sha[:8], in_heading=True)]
@@ -657,13 +664,50 @@ class PassPreconditionTests(_Fixture):
         self.assertNotEqual(second, first)
         self.assertEqual(self.run_main(), 0)
         self.assertEqual(self.local_branch(), second)
-        self.assertIsNone(lane1_rebase.read_receipt(str(self.repo), ISSUE))
+        self.assertEqual(self.record()["rebased_shas"], [first, second])
 
-    def test_receipt_dropped_after_local_move(self):
-        self._crash_after_push()
-        self.assertIsNotNone(lane1_rebase.read_receipt(str(self.repo), ISSUE))
+    def test_the_record_outlives_the_local_move(self):
+        # harmonic-forge#2303 (hrse#3123): it was deleted here, and the second
+        # rebase of the same PASS then exited 4.
+        self.bodies = [L2D, gate("PASS", self.branch_sha)]
+        self.advance_main()
         self.assertEqual(self.run_main(), 0)
-        self.assertIsNone(lane1_rebase.read_receipt(str(self.repo), ISSUE))
+        first = self.origin_branch()
+        self.advance_main("main2.txt", "again\n")
+        self.assertEqual(self.run_main(), 0)
+        self.assertEqual(self.local_branch(), self.origin_branch())
+        self.assertEqual(self.record(), {"issue": ISSUE, "passed_sha": self.branch_sha,
+                                         "rebased_shas": [first, self.origin_branch()],
+                                         "resolved_shas": []})
+
+    def test_a_head_the_tool_did_not_make_still_exits_4(self):
+        self.bodies = [L2D, gate("PASS", self.branch_sha)]
+        self.advance_main()
+        self.assertEqual(self.run_main(), 0)
+        extra = commit(self.impl, "unpassed.txt", "x\n", "not gated")
+        sh(self.impl, "push", "-q", "origin", BRANCH)
+        self.advance_main("main2.txt", "again\n")
+        self.assertEqual(self.run_main(), 4)
+        self.assertEqual(self.origin_branch(), extra)
+
+    def test_a_run_with_no_pass_deletes_the_record(self):
+        self._crash_after_push()
+        self.bodies = [L2D, gate("PASS", self.branch_sha), REWORK, L2D]
+        self.assertEqual(self.run_main(), 0)
+        self.assertIsNone(self.record())
+
+    def test_a_new_pass_on_the_head_drops_the_old_record(self):
+        pushed = self._crash_after_push()
+        self.bodies = [L2D, gate("PASS", pushed)]
+        self.assertEqual(self.run_main(), 0)
+        self.assertIsNone(self.record())
+
+    def test_a_record_from_before_resolved_shas_is_read(self):
+        pushed = self._crash_after_push()
+        lane1_rebase.receipt_path(str(self.repo), ISSUE).write_text(json.dumps(
+            {"issue": ISSUE, "passed_sha": self.branch_sha, "rebased_shas": [pushed]}))
+        self.assertEqual(self.run_main(), 0)
+        self.assertEqual(self.local_branch(), pushed)
 
     # Sticky-wicket PATCH (F1034): receipt keyed by the PASS Head-SHA.
 
@@ -683,18 +727,18 @@ class PassPreconditionTests(_Fixture):
         self.assertEqual(self.run_main(), 0)
         self.assertEqual(self.local_branch(), second)
 
-    def test_f10_crash_between_local_move_and_receipt_drop_completes(self):
+    def test_f10_crash_between_local_move_and_record_settling_completes(self):
         self.bodies = [L2D, gate("PASS", self.branch_sha)]
         self.advance_main()
-        with mock.patch.object(lane1_rebase, "drop_receipt",
-                               side_effect=RuntimeError("crash before drop")):
+        with mock.patch.object(lane1_rebase, "_settle_record",
+                               side_effect=RuntimeError("crash before settling")):
             with self.assertRaises(RuntimeError):
                 self.run_main()
         pushed = self.origin_branch()
         self.assertEqual(self.local_branch(), pushed)
         self.assertEqual(self.run_main(), 0)
         self.assertEqual(self.local_branch(), pushed)
-        self.assertIsNone(lane1_rebase.read_receipt(str(self.repo), ISSUE))
+        self.assertEqual(self.record()["rebased_shas"], [pushed])
 
     def test_f11_receipt_names_other_passed_sha_exits_4(self):
         pushed = self._crash_after_push()
@@ -1309,7 +1353,7 @@ class VersionConflictTests(_ConflictFixture):
         real_git = lane1_rebase.git
 
         def failing_rebase(cwd, *args, **kwargs):
-            if args == ("rebase", "origin/main"):
+            if args[:3] == lane1_rebase._REBASE and args[3:] != ("--continue",):
                 return subprocess.CompletedProcess(args, 1, "", "could not start")
             return real_git(cwd, *args, **kwargs)
 
@@ -1576,6 +1620,443 @@ class RegenerateTests(_ConflictFixture):
         code, _, err = self.run_captured()
         self.assertEqual(code, 3, err)
         self.assertEqual(self.origin_branch(), pushed)
+
+
+class KeptConflictTests(_ConflictFixture):
+    """harmonic-forge#2303: `--keep-conflict`, `--continue` and `--abort`."""
+
+    def setUp(self):
+        super().setUp()
+        self.checks = []
+        self.on_check = lambda prep: 0
+        self.declared = {}
+        for patcher in (
+                mock.patch.object(lane1_rebase, "gate_task", side_effect=lambda _r: self.gate),
+                mock.patch.object(lane1_rebase, "regenerate_config",
+                                  side_effect=lambda _r: (dict(self.declared), "prov" if self.declared else None)),
+                mock.patch.object(lane1_rebase, "run_task", side_effect=self._task)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.gate = "check"
+        self.prep = lane1_rebase.prep_path(str(self.repo), ISSUE)
+        self.state = lane1_rebase.state_path(str(self.repo), ISSUE)
+
+    def _task(self, prep, name, timeout=None):
+        self.checks.append(name)
+        if name == "gen":
+            _generate(prep)
+        code = self.on_check(prep) if name == "check" else 0
+        return subprocess.CompletedProcess([], code, "", "the check says no" if code else "")
+
+    def tool(self, *flag):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = lane1_rebase.main([*flag, str(self.repo), str(ISSUE), BRANCH])
+        return code, out.getvalue(), err.getvalue()
+
+    def conflict(self, name="feature.txt"):
+        """One file both sides changed, stopped and kept."""
+        self.on_branch({name: "branch\n"}, "branch edits")
+        self.on_main({name: "main\n"})
+        return self.keep()
+
+    def keep(self):
+        code, out, err = self.tool("--keep-conflict")
+        self.assertEqual((code, out), (2, ""), err)
+        return err
+
+    def resolve(self, name="feature.txt", content="both\n"):
+        (self.prep / name).write_text(content)
+
+    def assert_kept(self, code, err, expected=1, says=""):
+        """Refused: origin unchanged, the state file and prep worktree still there."""
+        self.assertEqual(code, expected, err)
+        self.assertIn(says, err)
+        self.assertEqual(self.origin_branch(), self.branch_sha)
+        self.assertEqual(self.local_branch(), self.branch_sha)
+        self.assertTrue(self.state.exists())
+        self.assertTrue(self.prep.exists())
+
+    def assert_finished(self, result):
+        code, out, err = result
+        self.assertEqual(code, 0, err)
+        new = self.origin_branch()
+        self.assertIn(f"new={new}\n", out)
+        self.assertEqual(self.local_branch(), new)
+        self.assertEqual(sh(self.impl, "rev-parse", "HEAD"), new)
+        self.assertNotEqual(new, self.branch_sha)
+        self.assertFalse(self.prep.exists())
+        self.assertFalse(self.state.exists())
+        return out
+
+    def on_origin(self, name):
+        return sh(self.origin, "show", f"refs/heads/{BRANCH}:{name}")
+
+    # ---- the whole path
+
+    def test_a_kept_conflict_is_resolved_checked_and_pushed(self):
+        err = self.conflict()
+        self.assertIn("  feature.txt\n", err)
+        self.assertIn("--continue", err)
+        self.assertIn("background", err)
+        self.assert_kept(2, err, 2)
+        self.resolve()
+        out = self.assert_finished(self.tool("--continue"))
+        self.assertIn("conflict-resolved=feature.txt\n", out)
+        self.assertNotIn("main-moved", out)
+        self.assertEqual(self.on_origin("feature.txt"), "both")
+        self.assertEqual(self.checks, ["check"])
+
+    def test_two_stops_are_two_exits_2(self):
+        self.on_branch({"feature.txt": "one\n"}, "first")
+        self.on_branch({"second file.txt": "branch\n"}, "second")
+        self.on_main({"feature.txt": "main\n", "second file.txt": "main\n"})
+        self.keep()
+        self.resolve()
+        code, _out, err = self.tool("--continue")
+        self.assert_kept(code, err, 2, "  second file.txt\n")
+        self.assertNotIn("  feature.txt\n", err)
+        self.assertEqual(self.checks, [])
+        self.resolve("second file.txt")
+        out = self.assert_finished(self.tool("--continue"))
+        self.assertIn("conflict-resolved=feature.txt,second file.txt\n", out)
+
+    def test_a_run_that_meets_no_conflict_is_a_plain_run(self):
+        self.on_branch({"feature.txt": "branch\n"}, "feature")
+        self.on_main({"main.txt": "m\n"})
+        code, out, err = self.tool("--keep-conflict")
+        self.assertEqual((code, self.checks), (0, []), err)
+        self.assertIn(f"new={self.origin_branch()}", out)
+        self.assertFalse(self.prep.exists())
+
+    def test_a_plain_run_aborts_and_names_the_kept_form(self):
+        self.on_branch({"feature.txt": "branch\n"}, "branch edits")
+        self.on_main({"feature.txt": "main\n"})
+        code, _out, err = self.run_captured()
+        self.assert_refused(code, err)
+        self.assertIn(f"--keep-conflict {self.repo} {ISSUE} {BRANCH}", err)
+        self.assertFalse(self.state.exists())
+
+    def test_a_recorded_resolution_is_never_reused(self):
+        sh(self.repo, "config", "rerere.enabled", "true")
+        self.conflict()
+        self.assertIn("<<<<<<<", (self.prep / "feature.txt").read_text())
+        self.resolve()
+        self.assert_finished(self.tool("--continue"))
+        cache = Path(sh(self.repo, "rev-parse", "--absolute-git-dir"), "rr-cache")
+        self.assertEqual(list(cache.glob("*")) if cache.exists() else [], [])
+
+    # ---- the resolution
+
+    def test_a_leftover_marker_refuses(self):
+        self.conflict()
+        for body in ("<<<<<<< HEAD\nboth\n", "both\n=======\n", "both\n>>>>>>> x\n"):
+            with self.subTest(body=body):
+                self.resolve(content=body)
+                code, _out, err = self.tool("--continue")
+                self.assert_kept(code, err, says="feature.txt: conflict marker on line")
+        self.resolve()
+        self.assert_finished(self.tool("--continue"))
+
+    def test_marker_text_of_one_sides_own_is_not_a_marker(self):
+        own = "Title\n=======\nbranch\n"
+        self.on_branch({"feature.txt": own}, "a heading")
+        self.on_main({"feature.txt": "main\n"})
+        self.keep()
+        self.resolve(content=own + "main\n")
+        self.assert_finished(self.tool("--continue"))
+
+    def test_a_change_outside_the_conflict_refuses(self):
+        self.conflict()
+        self.resolve()
+
+        def staged():
+            (self.prep / "base.txt").write_text("edited\n")
+            sh(self.prep, "add", "base.txt")
+
+        for what, change, name in (
+                ("unstaged", lambda: (self.prep / "base.txt").write_text("edited\n"), "base.txt"),
+                ("staged", staged, "base.txt"),
+                ("new", lambda: (self.prep / "new file.txt").write_text("n\n"), "new file.txt")):
+            with self.subTest(what=what):
+                change()
+                code, _out, err = self.tool("--continue")
+                self.assert_kept(code, err, says=f"  {name}\n")
+                sh(self.prep, "checkout", "HEAD", "--", "base.txt")
+                (self.prep / "new file.txt").unlink(missing_ok=True)
+        self.assert_finished(self.tool("--continue"))
+
+    def test_a_delete_modify_conflict_waits_for_a_decision(self):
+        for verb, left in (("add", True), ("rm", False)):
+            with self.subTest(verb=verb):
+                name = f"{verb}.txt"
+                self.on_main({name: "v1\n"})
+                sh(self.impl, "fetch", "-q", "origin")
+                sh(self.impl, "reset", "-q", "--hard", "origin/main")
+                sh(self.impl, "push", "-q", "-f", "origin", f"HEAD:{BRANCH}")
+                self.on_branch({name: "v2\n"}, "branch edits")
+                sh(self.other, "pull", "-q", "origin", "main")
+                sh(self.other, "rm", "-q", name)
+                sh(self.other, "commit", "-q", "-m", "main deletes")
+                sh(self.other, "push", "-q", "origin", "main")
+                self.assertIn(f"git add {name}", self.keep())
+                code, _out, err = self.tool("--continue")
+                self.assert_kept(code, err, says=f"decide with `git add {name}` or `git rm {name}`")
+                sh(self.prep, verb, name)
+                self.assertEqual(self.tool("--continue")[0], 0)
+                names = sh(self.origin, "ls-tree", "--name-only", f"refs/heads/{BRANCH}").split()
+                self.assertEqual(name in names, left)
+
+    def test_a_binary_conflict_waits_for_a_decision(self):
+        def put(cwd, data):
+            Path(cwd, "logo.bin").write_bytes(data)
+            sh(cwd, "add", "logo.bin")
+            sh(cwd, "commit", "-q", "-m", "logo")
+
+        put(self.impl, b"a\0branch\n")
+        sh(self.impl, "push", "-q", "origin", BRANCH)
+        self.branch_sha = self.local_branch()
+        sh(self.other, "pull", "-q", "origin", "main")
+        put(self.other, b"a\0main\n")
+        sh(self.other, "push", "-q", "origin", "main")
+        self.keep()
+        code, _out, err = self.tool("--continue")
+        self.assert_kept(code, err, says="git add logo.bin")
+        (self.prep / "logo.bin").write_bytes(b"a\0both\n")
+        sh(self.prep, "add", "logo.bin")
+        self.assert_finished(self.tool("--continue"))
+
+    # ---- the check
+
+    def test_a_failing_check_is_kept_and_run_again(self):
+        self.conflict()
+        self.resolve()
+        self.on_check = lambda prep: 1
+        code, _out, err = self.tool("--continue")
+        self.assert_kept(code, err, 2, "the check says no")
+        self.on_check = lambda prep: 0
+        self.assert_finished(self.tool("--continue"))
+        self.assertEqual(self.checks, ["check", "check"])
+
+    def test_a_check_that_edits_a_tracked_file_refuses(self):
+        self.conflict()
+        self.resolve()
+        self.on_check = lambda prep: (prep / "base.txt").write_text("rewritten\n") and 0
+        code, _out, err = self.tool("--continue")
+        self.assert_kept(code, err, says="base.txt")
+
+    def test_no_gate_task_pushes_nothing(self):
+        self.conflict()
+        self.resolve()
+        self.gate = None
+        code, _out, err = self.tool("--continue")
+        self.assert_kept(code, err, says="gate_task")
+
+    def test_a_gate_opened_during_the_check_stops_the_push(self):
+        self.conflict()
+        self.resolve()
+
+        def opens(_prep):
+            git_dir = sh(self.impl, "rev-parse", "--absolute-git-dir")
+            Path(git_dir, "LANE3_ACTIVE").write_text("")
+            return 0
+        self.on_check = opens
+        code, _out, err = self.tool("--continue")
+        self.assert_kept(code, err, says="a Lane 3 gate is open")
+
+    def test_a_local_branch_that_cannot_follow_is_found_before_the_push(self):
+        self.conflict()
+        self.resolve()
+        (self.impl / "base.txt").write_text("dirty\n")
+        code, _out, err = self.tool("--continue")
+        self.assert_kept(code, err, 3, "is dirty")
+        self.assertEqual(self.checks, [])
+        sh(self.impl, "checkout", "--", "base.txt")
+        local = commit(self.impl, "local.txt", "l\n", "unpushed")
+        code, _out, err = self.tool("--continue")
+        self.assertEqual(code, 3, err)
+        self.assertEqual((self.origin_branch(), self.local_branch()), (self.branch_sha, local))
+
+    def test_a_moved_origin_branch_refuses(self):
+        self.conflict()
+        self.resolve()
+        moved = commit(self.impl, "more.txt", "m\n", "lane 2 pushes")
+        sh(self.impl, "push", "-q", "origin", BRANCH)
+        code, _out, err = self.tool("--continue")
+        self.assertEqual(code, 1, err)
+        self.assertIn(str(self.prep), err)
+        self.assertEqual(self.origin_branch(), moved)
+        self.assertEqual((self.prep / "feature.txt").read_text(), "both\n")
+
+    def test_a_moved_main_is_reported_after_the_push(self):
+        self.conflict()
+        self.resolve()
+        self.on_check = lambda prep: self.on_main({"later.txt": "l\n"}) or 0
+        out = self.assert_finished(self.tool("--continue"))
+        main = sh(self.origin, "rev-parse", "refs/heads/main")
+        self.assertIn(f"main-moved={main}\n", out)
+
+    # ---- what a kept conflict refuses, and how it ends
+
+    def test_every_other_run_refuses_while_a_conflict_is_kept(self):
+        self.conflict()
+        self.resolve()
+        for flag in ((), ("--check",), ("--keep-conflict",)):
+            with self.subTest(flag=flag):
+                code, out, err = self.tool(*flag)
+                self.assert_kept(code, out + err, says="--continue")
+                self.assertIn("--abort", out + err)
+                self.assertEqual((self.prep / "feature.txt").read_text(), "both\n")
+
+    def test_abort_leaves_everything_as_it_was(self):
+        def seen():
+            git_dir = Path(sh(self.repo, "rev-parse", "--absolute-git-dir"))
+            return (self.origin_branch(), self.local_branch(), sh(self.repo, "worktree", "list"),
+                    sorted(p.name for p in git_dir.glob("lane1-rebase*")),
+                    sorted(p.name for p in (git_dir / "worktrees").iterdir()))
+        self.on_branch({"feature.txt": "branch\n"}, "branch edits")
+        self.on_main({"feature.txt": "main\n"})
+        before = seen()
+        self.keep()
+        self.resolve()
+        self.assertNotEqual(seen(), before)
+        self.assertEqual(self.tool("--abort")[0], 0)
+        self.assertEqual(seen(), before)
+        self.assertFalse(self.prep.exists())
+        code, out, _err = self.tool("--abort")
+        self.assertEqual(code, 0)
+        self.assertIn("nothing to abort", out)
+
+    def test_a_crash_after_the_push_finishes_without_a_second_push(self):
+        self.conflict()
+        self.resolve()
+        with mock.patch.object(lane1_rebase, "move_local_ref", side_effect=RuntimeError("crash")):
+            with self.assertRaises(RuntimeError):
+                self.tool("--continue")
+        pushed = self.origin_branch()
+        self.assertNotEqual(pushed, self.branch_sha)
+        code, _out, err = self.tool("--abort")
+        self.assertEqual(code, 1)
+        self.assertIn(f"already pushed at `{pushed}`; run --continue", err)
+        with mock.patch.object(lane1_rebase, "push", side_effect=AssertionError("pushed again")):
+            self.assert_finished(self.tool("--continue"))
+        self.assertEqual((self.origin_branch(), self.checks), (pushed, ["check"]))
+
+    def test_a_refused_push_is_pushed_by_the_next_continue(self):
+        self.conflict()
+        self.resolve()
+        with mock.patch.object(lane1_rebase, "push", side_effect=lane1_rebase.Exit(5, "hook")):
+            code, _out, err = self.tool("--continue")
+        self.assert_kept(code, err, 5)
+        self.assert_finished(self.tool("--continue"))
+        self.assertEqual(self.checks, ["check"])
+
+    def test_a_kept_rebase_finished_by_hand_refuses(self):
+        self.conflict()
+        self.resolve()
+        sh(self.prep, "add", "feature.txt")
+        sh(self.prep, "-c", "core.editor=true", "rebase", "--continue")
+        code, _out, err = self.tool("--continue")
+        self.assert_kept(code, err, says=str(self.prep))
+
+    def test_continue_with_nothing_kept_or_another_branch_refuses(self):
+        self.assertEqual(self.tool("--continue")[0], 1)
+        self.conflict()
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = lane1_rebase.main(["--continue", str(self.repo), str(ISSUE), "feat/7-other"])
+        self.assert_kept(code, err.getvalue(), says=BRANCH)
+
+    def test_an_unreadable_state_can_only_be_aborted(self):
+        self.conflict()
+        self.state.write_text("{")
+        code, _out, err = self.tool("--continue")
+        self.assert_kept(code, err, says="unreadable")
+        self.assertEqual(self.tool("--abort")[0], 0)
+        self.assertFalse(self.prep.exists() or self.state.exists())
+
+    # ---- generated files
+
+    def test_a_hand_resolution_rebuilds_every_generated_file(self):
+        self.declared = {"gen.txt": "gen"}
+        self.on_branch({"src1.txt": "branch\n", "gen.txt": "stale\n"}, "feature")
+        self.on_main({"src1.txt": "main\n", "src2.txt": "b\n"})
+        self.keep()
+        self.resolve("src1.txt")
+        out = self.assert_finished(self.tool("--continue"))
+        self.assertIn("regenerated=gen.txt\n", out)
+        self.assertEqual(self.on_origin("gen.txt"), "src1.txt\nsrc2.txt")
+        self.assertEqual(self.checks, ["prov", "gen", "check"])
+
+    def test_nothing_resolved_by_hand_rebuilds_only_what_conflicted(self):
+        self.declared = {"gen.txt": "gen", "other.txt": "other"}
+        self.on_branch({"src1.txt": "a\n", "gen.txt": "src1.txt\n"}, "feature")
+        self.on_main({"src2.txt": "b\n", "gen.txt": "src2.txt\n"})
+        code, _out, err = self.tool("--keep-conflict")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.checks, ["prov", "gen"])
+
+    def test_a_failed_regeneration_is_kept_and_run_again(self):
+        self.declared = {"gen.txt": "gen"}
+        self.conflict()
+        self.resolve()
+        real = lane1_rebase._regenerate
+        with mock.patch.object(lane1_rebase, "_regenerate", side_effect=lane1_rebase.Exit(2, "boom")):
+            code, _out, err = self.tool("--continue")
+        self.assert_kept(code, err, 2, "boom")
+        self.assertIs(lane1_rebase._regenerate, real)
+        self.assert_finished(self.tool("--continue"))
+
+    def test_a_generated_file_beside_a_hand_conflict_is_not_a_hand_path(self):
+        self.declared = {"gen.txt": "gen"}
+        self.on_branch({"src1.txt": "branch\n", "gen.txt": "src1.txt\n"}, "feature")
+        self.on_main({"src1.txt": "main\n", "gen.txt": "x\n"})
+        self.assertNotIn("gen.txt", self.keep())
+        self.resolve("src1.txt")
+        self.assertIn("conflict-resolved=src1.txt\n", self.assert_finished(self.tool("--continue")))
+
+    # ---- the PASS
+
+    def test_a_hand_resolved_head_never_carries(self):
+        self.on_branch({PKG: pkg("2.9.41")}, "bump")
+        self.read_bodies()
+        passed = self.branch_sha
+        self.bodies = [L2D, gate("PASS", passed)]
+        self.on_main({PKG: pkg("2.9.42")})
+        self.keep()
+        self.resolve(PKG, pkg("2.9.43"))
+        out = self.assert_finished(self.tool("--continue"))
+        resolved = self.origin_branch()
+        self.assertIn("carry-forward=no\n", out)
+        self.assertEqual(self.record(), {"issue": ISSUE, "passed_sha": passed,
+                                         "rebased_shas": [], "resolved_shas": [resolved]})
+        # A clean rebase of that head does not carry either.
+        self.on_main({"main2.txt": "m\n"})
+        code, out, err = self.tool()
+        self.assertEqual(code, 0, err)
+        self.assertIn("carry-forward=no\n", out)
+        self.assertEqual(self.record()["resolved_shas"], [resolved, self.origin_branch()])
+        # Nor with a Lane 3 spec, not a PASS, as the newest marker.
+        self.bodies.append(SPEC)
+        self.on_main({"main3.txt": "m\n"})
+        code, out, err = self.tool()
+        self.assertEqual(code, 0, err)
+        self.assertIn("carry-forward=no\n", out)
+        self.assertEqual(self.record()["resolved_shas"][-1], self.origin_branch())
+        # A new PASS on the head starts over.
+        self.bodies.append(gate("PASS", self.origin_branch()))
+        self.on_main({"main4.txt": "m\n"})
+        code, out, err = self.tool()
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("carry-forward", out)
+        self.assertEqual((self.record()["rebased_shas"], self.record()["resolved_shas"]),
+                         ([self.origin_branch()], []))
+
+    def test_a_resolution_with_no_pass_leaves_no_record(self):
+        self.conflict()
+        self.resolve()
+        self.assertNotIn("carry-forward", self.assert_finished(self.tool("--continue")))
+        self.assertIsNone(self.record())
 
 
 class RegenerateConfigTests(unittest.TestCase):

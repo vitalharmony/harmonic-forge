@@ -179,8 +179,18 @@ class Decision3RefusalText(GateCase):
                 mock.patch.object(sys, "argv", [str(FORGE / "tools/lane/lane1_rebase.py")]):
             lane1_rebase.main(printed[2:])
         self.assertNotIn("usage:", err.getvalue())  # parsed: never the usage refusal
+        # harmonic-forge#2303: the same run, stopping at a conflict instead of aborting.
+        kept = self.decide(f"python3 tools/lane/lane1_rebase.py --keep-conflict {self.repo} 1291 main")
+        self.assertIn(f"lane1_rebase.py --check {self.repo} 1291 main\n", kept)
         via_mise = self.decide(f"mise run lane1-rebase {self.repo} 1291 main")
         self.assertIn(f"lane1_rebase.py --check {self.repo} 1291 main\n", via_mise)
+
+
+    def test_a_kept_conflict_is_continued_or_dropped_without_a_check(self) -> None:
+        """harmonic-forge#2303: `--check` refuses while a conflict is kept, so it cannot be their precheck."""
+        for mode in ("--continue", "--abort"):
+            with self.subTest(mode=mode):
+                self.assertIsNone(self.decide(f"python3 tools/lane/lane1_rebase.py {mode} {self.repo} 1291 main"))
 
 
 class Decision5Override(GateCase):

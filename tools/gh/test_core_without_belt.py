@@ -253,6 +253,7 @@ def carry_forward_validate_reads_labels() -> object:
                                     check_no_newer_gate_report=lambda *a: [],
                                     check_repo=lambda *a: [], fetch=lambda *a: [],
                                     check_head=lambda *a: [], check_patch_identity=lambda *a: [],
+                                    check_not_hand_resolved=lambda *a: [],
                                     check_ci=lambda *a: []):
             out.append([str(r) for r in _carry_forward.validate(
                 "o/r", 7, 1, "a" * 40, "b" * 40, "feat/7-x", comments=[], excluded=set())])

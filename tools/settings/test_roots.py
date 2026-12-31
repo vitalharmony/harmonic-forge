@@ -563,6 +563,7 @@ class TC8ConsumerTable(RootsCase):
 
     def test_row_lane1_rebase(self) -> None:
         repo = str(self.tmp / "acme")
+        subprocess.run(["git", "init", "-q", repo], check=True)  # a kept conflict is looked up in its git dir
         check = ("import lane1_rebase as l\n"
                  "l.remote_sha = lambda repo, ref: 'b' * 40 if ref.endswith('/main') else 'a' * 40\n"
                  "def pre(*a, **k):\n"

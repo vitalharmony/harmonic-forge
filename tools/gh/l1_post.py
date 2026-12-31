@@ -2208,6 +2208,35 @@ STICKY_CHECKED_KINDS = ("rework", "handoff", "ready-for-l3", "ae", "sweep", "ae-
 REWORK_KINDS = ("correction", "rebase", "relay")
 
 
+#: What a `rebase` rework asks for besides the rebase (harmonic-forge#2303).
+_BEYOND_REBASE = re.compile(
+    r"(?im)^[ \t]*\**[ \t]*Beyond the rebase[ \t]*\**[ \t]*:[ \t]*\**[ \t]*(?P<text>\S.*)$")
+_NO_REASON = re.compile(r"^`?(?:none|n/a|nothing|<[^<>]*>)`?\.?$", re.IGNORECASE)
+
+
+def rebase_check_command(branch: str, issue: int | None = None) -> str:
+    """The `lane1_rebase.py --check` call for `branch`, run by Lane 1 itself.
+    The issue is the branch's own number when the caller has none."""
+    common = run("git", "rev-parse", "--path-format=absolute", "--git-common-dir")
+    folder = str(Path(common.stdout.strip()).parent) if common.returncode == 0 else "<repo folder>"
+    numbered = re.match(r"(?:feat|fix)/(\d+)-", branch)
+    number = str(issue or (numbered.group(1) if numbered else "<issue>"))
+    tool = Path(__file__).resolve().parents[1] / "lane" / "lane1_rebase.py"
+    return shlex.join(["python3", str(tool), "--check", folder, number, branch])
+
+
+def validate_rebase_reason(body: str, issue: int, branch: str) -> None:
+    """Lane 1 does its own rebases, conflicts included (R-0390), so a `rebase`
+    rework says what the branch needs that only Lane 2 can do."""
+    match = _BEYOND_REBASE.search(lead_region(body))
+    value = match.group("text").strip().strip("*").strip() if match else ""
+    if not is_substantive(value) or _NO_REASON.match(value):
+        fail(f"a rebase rework on #{issue} has no filled `**Beyond the rebase:** <what else is needed>` lead "
+             "line (harmonic-forge#2303). Lane 1 does the rebase itself, conflicts included:\n  "
+             f"{rebase_check_command(branch, issue)}\n"
+             "Post this rework only when the branch needs work outside the conflicting files, and say what")
+
+
 def validate_sticky_wicket(repo: str, issue: int, *, kind: str | None = None,
                            sha: str | None = None, rework_kind: str | None = None) -> None:
     """harmonic-forge#997: a rework after two consecutive non-PASS gate results
@@ -3273,9 +3302,10 @@ def cheap_static_checks(sha: str, branch: str) -> None:
     if run("git", "merge-base", "--is-ancestor", main_sha, sha).returncode:
         fail(
             f"attested SHA is not based on current origin/main ({main_sha[:12]}) "
-            f"-- main moved since {branch!r} was rebased. Ask Lane 2 to rebase "
-            f"onto {main_sha[:12]} and post ready-for-l3 in the same action as "
-            f"confirming it, so this cannot drift again."
+            f"-- main moved since {branch!r} was rebased. Lane 1 rebases it "
+            f"itself, conflicts included (R-0390): run\n  {rebase_check_command(branch)}\n"
+            f"then the same command without --check, and post ready-for-l3 on "
+            f"the `new=` SHA in the same action, so this cannot drift again."
         )
     # harmonic-forge#1066: a head still marked Render-Pending carries main's stale
     # baselines. Head only (`-1`); the raw message goes through gate_ci's one
@@ -5051,6 +5081,8 @@ def main() -> None:
         if args.rework_kind == "correction":
             steps.append(lambda: validate_correction_amendment(repo, args.issue, labels_once(),
                                                               args.amendment))
+        if args.rework_kind == "rebase":
+            steps.append(lambda: validate_rebase_reason(body, args.issue, args.branch))
     if args.kind in STICKY_CHECKED_KINDS:
         steps.append(lambda: validate_sticky_wicket(repo, args.issue, kind=args.kind, sha=sha,
                                        rework_kind=args.rework_kind))

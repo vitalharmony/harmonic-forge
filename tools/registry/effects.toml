@@ -75,7 +75,7 @@ path = "tools/gh/_carry_forward.py"
   match = ["check"]
   class = "local-write"
   note = "cache: fetches remote-tracking refs (rule step 2)"
-  cite = ["tools/gh/_carry_forward.py:373", "tools/gh/_carry_forward.py:308", "tools/gh/_carry_forward.py:200"]
+  cite = ["tools/gh/_carry_forward.py:386", "tools/gh/_carry_forward.py:320", "tools/gh/_carry_forward.py:200"]
 
 [[tool]]
 path = "tools/gh/belt_report.py"
@@ -1030,28 +1030,41 @@ mise_tasks = [{task = "lane1-rebase", prefix = []}]
   match = ["--check"]
   class = "local-write"
   note = "preflight receipt (rule step 3); ls-remote, no fetch"
-  cite = ["tools/lane/lane1_rebase.py:893", "tools/lane/lane1_rebase.py:838-839"]
+  cite = ["tools/lane/lane1_rebase.py:1367", "tools/lane/lane1_rebase.py:1305-1306"]
+  [[tool.mode]]
+  name = "--continue"
+  match = ["--continue"]
+  class = "external-publish"
+  provenance = "no-body"
+  gap = "no dry run: refuses without the conflict state file a --keep-conflict run wrote, and runs the repo's full check before its push"
+  cite = ["tools/lane/lane1_rebase.py:1148-1149", "tools/lane/lane1_rebase.py:1162", "tools/lane/lane1_rebase.py:1119"]
+  [[tool.mode]]
+  name = "--abort"
+  match = ["--abort"]
+  class = "shared-state"
+  gap = "no dry run: drops only the conflict its own state file names, and refuses once the result is pushed"
+  cite = ["tools/lane/lane1_rebase.py:1182-1183", "tools/lane/lane1_rebase.py:1199"]
   [[tool.mode]]
   name = "run"
   match = []
   class = "external-publish"
   precheck = "--check"
-  examples = {match = [["repo", "1", "branch"], ["repo", "1", "branch", "--check"]], precheck = [["--check", "repo", "1", "branch"]], not_match = [["--help"]]}
+  examples = {match = [["repo", "1", "branch"], ["repo", "1", "branch", "--check"], ["--keep-conflict", "repo", "1", "branch"]], precheck = [["--check", "repo", "1", "branch"]], not_match = [["--help"], ["--continue", "repo", "1", "branch"], ["--abort", "repo", "1", "branch"]]}
   binds = ["origin_branch_sha", "origin_main_sha", "args"]
-  binds_cite = "tools/lane/lane1_rebase.py:897-898"
-  precheck_form = {strip = [], add = ["--check"], add_at = 0}
+  binds_cite = "tools/lane/lane1_rebase.py:1371-1372"
+  precheck_form = {strip = ["--keep-conflict"], add = ["--check"], add_at = 0, exclude = ["--continue", "--abort"]}
   bind_args = {origin_branch_sha = "#2", origin_main_sha = "main", git_dir = "#0"}
   provenance = "no-body"
   receipt_writer = true
   backstop = "tools/lane/lane1_rebase.py"
   prefix = false
   note = "a lease-guarded push; the worktree it removes is its own"
-  cite = ["tools/lane/lane1_rebase.py:561", "tools/lane/lane1_rebase.py:694", "tools/lane/lane1_rebase.py:708"]
+  cite = ["tools/lane/lane1_rebase.py:649", "tools/lane/lane1_rebase.py:849", "tools/lane/lane1_rebase.py:857"]
   validates = [
-    {class = "receipt", cite = "tools/lane/lane1_rebase.py:893"},
-    {class = "receipt", cite = "tools/lane/lane1_rebase.py:899"},
-    {class = "freshness", cite = "tools/lane/lane1_rebase.py:792-798"},
-    {class = "freshness", cite = "tools/lane/lane1_rebase.py:897-898"},
+    {class = "receipt", cite = "tools/lane/lane1_rebase.py:1367"},
+    {class = "receipt", cite = "tools/lane/lane1_rebase.py:1373"},
+    {class = "freshness", cite = "tools/lane/lane1_rebase.py:1259-1265"},
+    {class = "freshness", cite = "tools/lane/lane1_rebase.py:1371-1372"},
   ]
 
 [[tool]]

@@ -121,8 +121,8 @@ class StaleScan(Fixture):
         self.assertIn(f"`main` of {REPO} moved to fffffffff", text)
 
     def test_1e_the_message_names_lane1_rebase_not_a_default_rework(self):
-        """harmonic-forge#1677: the closing advice routes a clean rebase to R-0390's
-        lane1-rebase, and keeps a rework for exit 2/3 only. Sticky-wicket patch: the
+        """harmonic-forge#1677: the closing advice routes a rebase to R-0390's
+        lane1-rebase; harmonic-forge#2303: a conflict too. Sticky-wicket patch: the
         closing line is compared whole, against a path built independently of the hook."""
         found = [{"dir": "hrse2-x-impl", "branch": "feat/x", "head": "abcdef123", "label": "no PR"}]
         text = sw.message(REPO, "f" * 40, found, 0)
@@ -134,11 +134,12 @@ class StaleScan(Fixture):
         self.assertEqual(
             text.splitlines()[-1],
             "Any queued post that cites one of these SHAs will be refused; dry-run every "
-            "queued post before posting any of them. A clean rebase of a Lane 2 branch is "
+            "queued post before posting any of them. The rebase of a Lane 2 branch is "
             f"Lane 1's own action (R-0390): run `python3 {tool} --check <repo-dir> "
             f"<issue> <branch>`, then `python3 {tool} <repo-dir> <issue> <branch>`. "
-            "Post a rebase rework only when that run exits 2 (a conflict: name the "
-            "conflicting paths) or 3 (the local branch cannot be moved: name the two SHAs). "
+            "On exit 2 (a conflict) Lane 1 resolves it: rerun with `--keep-conflict` first and "
+            "follow what it prints. Post a rebase rework only when the branch needs work outside "
+            "the conflicting files, or on exit 3 (the local branch cannot be moved: name the two SHAs). "
             "On any other non-zero exit (1, 4, 5 or 6) act on the named reason. "
             "`lane1-rebase` accepts Lane 2 branches only and exits 4 on a tooling-exception "
             "issue, so such a branch is rebased by whichever lane implements it.")
@@ -150,7 +151,7 @@ class StaleScan(Fixture):
             ["python3", str(tool), "--check", "<repo-dir>", "<issue>", "<branch>"],
             ["python3", str(tool), "<repo-dir>", "<issue>", "<branch>"],
         ])
-        self.assertIn("[--check] <repo-dir> <issue> <branch>", tool.read_text())
+        self.assertRegex(tool.read_text(), r"\[--check [^\]]*\]\s+<repo-dir> <issue> <branch>")
 
     def test_1d_a_git_error_on_the_head_check_is_an_error_not_behind(self):
         """Pass 2, survivor 4: rev-parse exits 128 for a broken repo, 1 for a missing

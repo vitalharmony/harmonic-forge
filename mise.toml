@@ -430,13 +430,17 @@ description = "Run the platform-owned Lane 1 posting transport suite; wired into
 run = "python3 tools/gh/run_lane1_transport_tests.py"
 
 [tasks.lane1-rebase]
-description = "Lane 1: rebase a clean Lane 2 branch onto origin/main in a disposable prep worktree, push with a lease, and move the local branch (harmonic-forge#1018, R-0390). Exit 0 prints new=<sha> for ready-for-l3; 2 a conflict outside the declared generated files and visual baselines, 3 local ref not movable, 4 precondition, 5 pre-push hook refused, 6 pushed but CI-rendered visual baselines still pending or origin's head carries Render-Pending (harmonic-forge#1058; no resume: follow the printed manual-recovery recipe; prints render-run=<id> on a rendered exit 0)."
+description = "Lane 1: rebase a Lane 2 branch onto origin/main in a disposable prep worktree, push with a lease, and move the local branch (harmonic-forge#1018, R-0390). A conflict is Lane 1's to resolve: --keep-conflict keeps it, --continue checks and pushes the resolution, --abort drops it (harmonic-forge#2303). Exit 0 prints new=<sha> for ready-for-l3; 2 a conflict outside the declared generated files and visual baselines, 3 local ref not movable, 4 precondition, 5 pre-push hook refused, 6 pushed but CI-rendered visual baselines still pending or origin's head carries Render-Pending (harmonic-forge#1058; no resume: follow the printed manual-recovery recipe; prints render-run=<id> on a rendered exit 0)."
 usage = '''
 arg "<repo_dir>" help="The repo's main checkout"
 arg "<issue>" help="Issue number"
 arg "<branch>" help="The Lane 2 branch"
+flag "--check" help="The read-only preflight a run needs first."
+flag "--keep-conflict" help="Stop at a conflict and keep it in the prep worktree."
+flag "--continue" help="Finish a kept conflict: check, then push. Run it in the background."
+flag "--abort" help="Drop the kept conflict and everything resolved in it."
 '''
-run = 'python3 "${HARMONIC_FORGE_ROOT:-$HOME/harmonic-forge}/tools/lane/lane1_rebase.py" "$usage_repo_dir" "$usage_issue" "$usage_branch"'
+run = 'python3 "${HARMONIC_FORGE_ROOT:-$HOME/harmonic-forge}/tools/lane/lane1_rebase.py" ${usage_check:+--check} ${usage_keep_conflict:+--keep-conflict} ${usage_continue:+--continue} ${usage_abort:+--abort} "$usage_repo_dir" "$usage_issue" "$usage_branch"'
 
 [tasks.l2-post]
 description = "Post a receipt-backed Lane 2 status comment, with a mandatory post/fetch/diff self-check (tools/gh/l2_post.py, harmonic-forge#371). The only sanctioned raw-GitHub-post transport under LANE=2 -- see tools/hooks/block_lane2_status_claims.py. The script owns the flag surface (harmonic-forge#1117)."

@@ -53,6 +53,65 @@ class ReworkKindFlag(unittest.TestCase):
                                  "--rework-kind", "rebase"))
 
 
+class RebaseReason(unittest.TestCase):
+    """harmonic-forge#2303: Lane 1 rebases a branch itself, so a rebase rework
+    says what else the branch needs."""
+
+    def _refusal(self, lead, branch="feat/7-thing"):
+        body = f"## Rework: F7 — a title\n\n**Finding:** x\n{lead}\n**Next:** Lane 2\n\n### Detail\ntext\n"
+        try:
+            l1_post.validate_rebase_reason(body, 7, branch)
+        except SystemExit as stop:
+            return str(stop.code)
+        return None
+
+    def test_a_missing_or_empty_reason_is_refused(self):
+        for value in ("", "**Beyond the rebase:**", "**Beyond the rebase:** none", "**Beyond the rebase:** N/A",
+                      "**Beyond the rebase:** `nothing`.", "**Beyond the rebase:** <what else is needed>",
+                      "### Evidence\n**Beyond the rebase:** below the lead"):
+            with self.subTest(value=value):
+                self.assertIn("Beyond the rebase", self._refusal(value) or "accepted")
+
+    def test_the_refusal_prints_the_filled_in_command(self):
+        folder = ROOT.parents[1]
+        said = self._refusal("")
+        self.assertIn(f"python3 {folder}/tools/lane/lane1_rebase.py --check ", said)
+        self.assertIn(" 7 feat/7-thing\n", said)
+
+    def test_a_stated_reason_passes(self):
+        self.assertIsNone(self._refusal("**Beyond the rebase:** main renamed the table this branch reads"))
+
+    def test_only_a_rebase_rework_is_asked(self):
+        asked = []
+        for kind in l1_post.REWORK_KINDS:
+            argv = ["l1_post.py", "--repo", "vitalharmony/harmonic-forge", "--issue", "7", "--sha", "a" * 40,
+                    "--branch", "feat/7-thing", "--file", __file__, "--kind", "rework",
+                    "--rework-kind", kind, "--dry-run"]
+
+            def collect(steps):
+                for step in steps:
+                    if "validate_rebase_reason" in step.__code__.co_names:
+                        asked.append(kind)
+                raise SystemExit("collected")
+            with mock.patch.object(sys, "argv", argv), mock.patch.object(l1_post, "_collect", collect), \
+                 mock.patch.object(l1_post, "resolve_sha", side_effect=lambda sha: sha), \
+                 mock.patch.object(l1_post, "run", side_effect=AssertionError("a call ran")):
+                with self.assertRaises(SystemExit):
+                    l1_post.main()
+        self.assertEqual(asked, ["rebase"])
+
+    def test_a_stale_base_names_lane_1s_own_command(self):
+        def run(*args, **_kwargs):
+            stale = args[:3] == ("git", "merge-base", "--is-ancestor")
+            return l1_post.subprocess.CompletedProcess(args, int(stale), "/work/repo/.git\n", "")
+        with mock.patch.object(l1_post, "resolve_sha", return_value="a" * 40), \
+             mock.patch.object(l1_post, "refresh_main", return_value="b" * 40), \
+             mock.patch.object(l1_post, "run", side_effect=run), self.assertRaises(SystemExit) as stop:
+            l1_post.cheap_static_checks("a" * 40, "feat/7-thing")
+        self.assertIn("lane1_rebase.py --check /work/repo 7 feat/7-thing", str(stop.exception.code))
+        self.assertNotIn("Lane 2", str(stop.exception.code))
+
+
 class ReworkFooter(unittest.TestCase):
     def _body(self, kind, **kwargs):
         captured = {}

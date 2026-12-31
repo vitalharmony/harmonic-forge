@@ -411,3 +411,13 @@ Cumulative since the last baseline: 1513 (entry above) plus harmonic-forge#2056 
 the grant hooks run and what it refuses, in place of a call no session may make, and R-0118 covers every
 route to batch_auth.py. Every grant section in this file cites R-0117, so it stays beside them.
 """
+
+[[increase]]
+date = "2026-12-30"
+files = [".claude/rules/lane-shorthand.md"]
+bytes = 1583
+why = """
+Cumulative since the last baseline: 1599 (entry above) less harmonic-forge#2303 (16): the rework sentence
+drops "(rebase or fix)", since a plain rebase is now Lane 1's own. That rule, R-0390, is in universal-lane1.md,
+which is not always loaded.
+"""

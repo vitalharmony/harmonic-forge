@@ -781,7 +781,8 @@ id = "R-0089"
 file = "rules/universal-lane1.md"
 anchor = "role-boundary-never-implements"
 statement = "Lane 1 writes the handoff and reviews Lane 2's work; it does not edit production source files directly, including an obvious one-line fix."
-text_sha = "0144570ce2987d50"
+text_sha = "3d2a8a1db4997232"
+excepted_by = "R-0390"
 hooks = []
 
 [[rule]]
@@ -2208,8 +2209,8 @@ hooks = [{ script = "scripts/l1_post.py", events = ["l1-post --kind sweep", "l1-
 id = "R-0337"
 file = "rules/lane-tooling-reference.md"
 anchor = "kind-rework"
-statement = "A Lane 1 comment asking Lane 2 for more work on an existing branch is posted with --kind rework and --rework-kind correction|rebase|relay, never as ordinary discussion (relay: a planned step only Lane 1 can enable, no sticky-wicket round, no route floor; rebase: no sticky-wicket round either); it renders the Fix H<N> trigger under a distinct l1.rework key; a gate FAIL renders no trigger, since Lane 2 takes work only from Lane 1 (R-0207)."
-text_sha = "2adc113d45a17939"
+statement = "A Lane 1 comment asking Lane 2 for more work on an existing branch is posted with --kind rework and --rework-kind correction|rebase|relay, never as ordinary discussion (relay: a planned step only Lane 1 can enable, no sticky-wicket round, no route floor; rebase: only for what a branch needs beyond the rebase Lane 1 does itself, no sticky-wicket round either); it renders the Fix H<N> trigger under a distinct l1.rework key; a gate FAIL renders no trigger, since Lane 2 takes work only from Lane 1 (R-0207)."
+text_sha = "5d848adade25e693"
 hooks = [{ script = "scripts/l1_post.py", events = ["l1-post --kind rework"], wired_in = "hrse" }]
 
 [[rule]]
@@ -2646,8 +2647,9 @@ hooks = []
 id = "R-0390"
 file = "rules/universal-lane1.md"
 anchor = "doc-only-merges-wait"
-statement = "A clean rebase of a Lane 2 branch onto current origin/main is Lane 1's own action via mise run lane1-rebase, including a branch whose newest lane comment is a Lane 3 PASS on its current head, a Lane 3 spec (l3.spec, unless a gate report of any shape, edited or not, other than a granting Lane 3 PASS stands since the last unedited L2D, Lane 1 rework or granting PASS with no retest naming it), or an unedited Lane 3 non-PASS gate report followed by an intact, unedited l1-post --kind retest naming it (l1.retest, harmonic-forge#1694) (any other gate result exits 4, an edited one only a rework answers; a discussion is no transition unless it is a gate report); exit 0 means ready-for-l3 on the printed SHA in the same action, exit 2 or 3 a --kind rework --rework-kind rebase (a conflict on a package.json version line is exit 2; a re-run after a crash that followed a regeneration or a rendered baseline exits 3), 4 or 5 the named reason, never --no-verify; an AE on the old SHA carries only once a Lane 3 PASS or FAIL report gated under it sits before the ready-for-l3 (an AE no gate ran under, any AE before a retest, an auto-AE or standing-grant AE needs a fresh one). When the newest gate report is a PASS and lane1-rebase exits 0, post --kind carry-forward instead of ready-for-l3 (harmonic-forge#1036): a pending/absent CI refusal means wait and re-post, any substantive refusal sends it to Lane 3 via ready-for-l3 and a fresh AE; run `_carry_forward.py check` immediately before gh pr merge on a carried branch: exit 4 (origin/main moved, head still the gated change) means lane1-rebase then a new carry-forward, exit 3 a CI wait, any other non-zero ready-for-l3."
-text_sha = "28956418aaa17f79"
+statement = "Lane 1 does every rebase of a Lane 2 branch onto current origin/main, conflicts included, via lane1_rebase.py; a --kind rework --rework-kind rebase is only for a result that needs more than a rebase, named on its Beyond the rebase line; on a conflict (exit 2) --keep-conflict keeps it in the prep worktree, --continue (in the background) checks and pushes the resolution, --abort drops it. This includes a branch whose newest lane comment is a Lane 3 PASS on its current head, a Lane 3 spec (l3.spec, unless a gate report of any shape, edited or not, other than a granting Lane 3 PASS stands since the last unedited L2D, Lane 1 rework or granting PASS with no retest naming it), or an unedited Lane 3 non-PASS gate report followed by an intact, unedited l1-post --kind retest naming it (l1.retest, harmonic-forge#1694) (any other gate result exits 4, an edited one only a rework answers; a discussion is no transition unless it is a gate report); exit 0 means ready-for-l3 on the printed SHA in the same action, exit 3 that rework naming the two SHAs (except after a crash that followed a regeneration or a rendered baseline), 4 or 5 the named reason, never --no-verify; an AE on the old SHA carries only once a Lane 3 PASS or FAIL report gated under it sits before the ready-for-l3 (an AE no gate ran under, any AE before a retest, an auto-AE or standing-grant AE needs a fresh one). When the newest gate report is a PASS and lane1-rebase exits 0, post --kind carry-forward instead of ready-for-l3 (harmonic-forge#1036), except that a hand-resolved head never carries (ready-for-l3 and a fresh AE): a pending/absent CI refusal means wait and re-post, any substantive refusal sends it to Lane 3 via ready-for-l3 and a fresh AE; run `_carry_forward.py check` immediately before gh pr merge on a carried branch: exit 4 (origin/main moved, head still the gated change) means lane1-rebase then a new carry-forward, exit 3 a CI wait, any other non-zero ready-for-l3."
+text_sha = "25408a4c10423c74"
+exception_to = ["R-0089"]
 hooks = []
 
 [[rule]]
@@ -2750,8 +2752,8 @@ hooks = []
 id = "R-0401"
 file = "rules/universal-lane1.md"
 anchor = "post-merge-deploy"
-statement = "After a clean Lane 1 review of an `L2D`, Lane 1 rebases if needed (a conflict-free rebase only; a conflicted one goes to R-0390's rework), pushes the reviewed L2D's SHA or that clean rebase of it, opens the PR for it and posts `ready-for-l3` in one pass, with the PR number in the post. It never asks first."
-text_sha = "403276185dd977e2"
+statement = "After a clean Lane 1 review of an `L2D`, Lane 1 rebases if needed (R-0390), pushes the reviewed L2D's SHA or that rebase of it, opens the PR for it and posts `ready-for-l3` in one pass, with the PR number in the post. It never asks first."
+text_sha = "818924032610d6eb"
 hooks = []
 
 [[rule]]

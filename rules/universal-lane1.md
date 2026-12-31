@@ -45,6 +45,7 @@ A ready item in Lane 1's own task list that existing rules already authorize Lan
 Lane 1 writes the handoff and reviews Lane 2's implementation. It does
 not edit production source files directly, including an "obvious"
 one-line fix. This keeps a second set of eyes on each application change.
+Exception: a rebase conflict (R-0390).
 <!-- /R-0089 -->
 <!-- R-0428 -->
 The operator never runs a `mise run` command, including a launcher's
@@ -287,7 +288,7 @@ new hook (as opposed to editing one already registered), say so in the close
 comment and restart the affected sessions; do not report the hook as deployed.
 <!-- /R-0369 -->
 <!-- R-0401 -->
-After a clean Lane 1 review of an `L2D`, Lane 1 rebases if needed (a conflict-free rebase only; a conflicted one goes to R-0390's rework), pushes the reviewed L2D's SHA or that clean rebase of it, opens the PR for it and posts `ready-for-l3` in one pass, with the PR number in the post. It never asks first (operator ruling 2026-10-16).
+After a clean Lane 1 review of an `L2D`, Lane 1 rebases if needed (R-0390), pushes the reviewed L2D's SHA or that rebase of it, opens the PR for it and posts `ready-for-l3` in one pass, with the PR number in the post. It never asks first (operator ruling 2026-10-16).
 <!-- /R-0401 -->
 <!-- R-0402 -->
 `/sprint-plan`, `milestone_summary`, `drift_check` and `publish` run only when the operator asks in that message. No protocol step requires them.
@@ -373,38 +374,42 @@ the ordering above actually removes it.
 <!-- /R-0338 -->
 
 <!-- R-0390 -->
-**A clean rebase of a Lane 2 branch onto current `origin/main` is Lane 1's own
-action** (harmonic-forge#1018): run `mise run lane1-rebase -- <repo-dir>
-<issue> <branch>`. It also applies to a branch whose newest lane comment is
-a Lane 3 PASS on its current head (harmonic-forge#1034), a Lane 3 spec
-(`l3.spec`, with or without Lane 1's AE and sweep after it, unless a gate
-report of any shape, edited or not, other than a granting Lane 3 PASS stands
-since the last unedited L2D, Lane 1 rework or granting PASS with no retest naming it), or an
-unedited Lane 3 non-PASS gate report followed by an intact, unedited
-`l1-post --kind retest` naming it (`l1.retest`, harmonic-forge#1694); any
-other gate result exits 4 (an edited one only a rework answers), and a
-discussion is no transition unless it is a gate report. On exit 0, post `ready-for-l3` on the printed SHA in the
-same action (R-0338). On exit 2 or 3, post `--kind rework --rework-kind rebase` naming the
-conflicting paths or the two SHAs. A conflict on a `package.json` version line
-is exit 2. A re-run after a crash that followed a regeneration or a rendered
-baseline exits 3 (reset the local branch to `origin/<branch>`). On 4 or 5, act on the named reason; never
-`--no-verify`. An AE on the old SHA carries forward under R-0209 only once a
-Lane 3 PASS or FAIL report on a SHA gated under it sits between the AE and the
-`ready-for-l3` (harmonic-forge#1694): an AE no gate has run under (the
-`l3.spec` case) and any AE before a `retest` need a fresh AE at the new SHA, as
-does an auto-AE or standing-grant AE.
-When the issue's newest gate report is a PASS and `lane1-rebase` exits 0,
-post `--kind carry-forward` instead of `ready-for-l3`, in the same action
-(harmonic-forge#1036). A `pending` or `absent` CI refusal (exit 3) means wait
-in the background (R-0376) and re-post. Any substantive refusal (not the
-gated change, non-PASS, a newer gate report, red CI, a missing or edited body hash)
-sends it to Lane 3 through `ready-for-l3` and a fresh AE. Immediately before
-`gh pr merge` on a branch whose PASS was carried forward, run
-`python3 tools/gh/_carry_forward.py check --repo R --issue N --branch B`.
-Exit 4 means `origin/main` moved past the carried head while the head is still
-the gated change: run `lane1-rebase`, then post a new carry-forward, never
-`ready-for-l3`. Exit 3 is a CI wait. Any other non-zero exit means the PASS
-does not cover the head, and the branch goes to Lane 3 through `ready-for-l3`.
+**Lane 1 does every rebase of a Lane 2 branch onto `origin/main`, conflicts
+included**: run `python3 ~/harmonic-forge/tools/lane/lane1_rebase.py --check
+<repo-dir> <issue> <branch>`, then the same without `--check`. If Lane 1 can
+state the resolution, Lane 1 does it. `--kind rework --rework-kind rebase` is
+only for a result that needs more than a rebase (new code, changed behavior, a
+multi-step fix), named on its `**Beyond the rebase:**` line.
+On a conflict (exit 2), rerun with `--keep-conflict` and edit only the files it
+lists in the prep worktree. `--continue` checks the resolution, runs the repo's
+full check and pushes: run `--continue` in the background (R-0376). `--abort`
+drops every resolution, also how to redo a wrong one. A removed prep worktree
+or a kill inside `--continue` can lose one; if origin's branch moved, copy it
+out by hand.
+The newest lane comment must be an `L2D`, a Lane 3 PASS on the current head, a
+Lane 3 spec (unless a gate report of any shape, edited or not, other than a
+granting PASS stands since the last unedited L2D, Lane 1 rework or granting
+PASS with no retest naming it), or an unedited non-PASS gate report then an
+intact, unedited `l1-post --kind retest` naming it. Any other gate result exits
+4 (an edited one only a rework answers); a discussion counts only if it is a
+gate report.
+On exit 0, post `ready-for-l3` on the printed SHA in the same action (R-0338).
+On exit 3, post that rework naming the two SHAs, except after a crash that
+followed a regeneration or a rendered baseline (reset the local branch to
+`origin/<branch>`). On 4 or 5, act on the named reason; never `--no-verify`. An
+AE on the old SHA carries under R-0209 only once a Lane 3 PASS or FAIL report
+gated under it sits between it and the `ready-for-l3`; otherwise, and for any
+AE before a `retest`, auto-AE or standing-grant AE, the new SHA needs a fresh
+one.
+When the newest gate report is a PASS, exit 0 takes `--kind carry-forward`
+instead. A hand-resolved head after a PASS never carries: post `ready-for-l3`
+and a fresh AE; R-0209's carry does not apply. A `pending` or `absent` CI
+refusal (exit 3) means wait and re-post. Any substantive refusal takes
+`ready-for-l3` and a fresh AE. Before `gh pr merge` on a carried branch, run
+`python3 tools/gh/_carry_forward.py check --repo R --issue N --branch B`. Exit
+4 means `origin/main` moved past the carried head: rebase, then post a new
+carry-forward, never `ready-for-l3`. Exit 3 is a CI wait. On any other non-zero
+exit, post `ready-for-l3`.
 <!-- /R-0390 -->
 
 The structural half of this belongs in the project — a generated schema block

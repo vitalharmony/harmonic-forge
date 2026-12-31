@@ -179,6 +179,26 @@ class CarryForwardValidateTests(_Fixture):
     def test_hrse2405_shape_version_only_difference_is_accepted(self):
         self.assertEqual(self.validate(self.rebase()), [])
 
+    def test_a_hand_resolved_head_is_refused_though_the_replay_accepts_it(self):
+        """harmonic-forge#2303: a version-line conflict resolved by hand."""
+        sha = self.rebase()
+        lane1_rebase.write_receipt(str(self.repo), ISSUE, self.from_sha, self.from_sha, sha, resolved=True)
+        refusals = self.validate(sha)
+        self.assertRefused(refusals, "resolved by hand")
+        self.assertEqual([r.wait for r in refusals], [False])
+
+    def test_a_recorded_clean_rebase_or_another_issues_record_is_accepted(self):
+        sha = self.rebase()
+        lane1_rebase.write_receipt(str(self.repo), ISSUE, self.from_sha, self.from_sha, sha)
+        self.assertEqual(self.validate(sha), [])
+        lane1_rebase.write_receipt(str(self.repo), ISSUE + 1, self.from_sha, self.from_sha, sha, resolved=True)
+        self.assertEqual(self.validate(sha), [])
+
+    def test_an_unreadable_record_is_a_refusal_not_a_crash(self):
+        with tempfile.TemporaryDirectory() as no_repo:
+            refusals = cf.check_not_hand_resolved(ISSUE, "a" * 40, no_repo)
+        self.assertRefused(refusals, "cannot read lane1-rebase's record")
+
     def test_one_changed_code_line_is_refused(self):
         sha = self.rebase({"app.py": APP.replace("1", "3"), "frontend/package.json": PKG % "1.0.2"})
         self.assertRefused(self.validate(sha), "is not the gated change")
