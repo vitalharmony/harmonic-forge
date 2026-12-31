@@ -1,6 +1,7 @@
 """harmonic-forge#1216: the blind-repeat record/block pair."""
 from __future__ import annotations
 
+import functools
 import io
 import json
 import os
@@ -416,6 +417,110 @@ class Issue1608Budget(Base):
     def test_a_matching_live_record_still_refuses(self):
         self.record_failure("make x")
         self.assertIsNotNone(self.refused("make x"))
+
+
+class NamedFiles(Base):
+    """harmonic-forge#2323: the key covers the files a command names."""
+
+    def setUp(self):
+        super().setUp()
+        self.body = self.root / "body.md"  # outside the repo
+        self.body.write_text("one")
+
+    def assert_only_a_change_clears(self, command, change):
+        self.record_failure(command)
+        self.assertIsNotNone(self.refused(command), command)
+        change()
+        self.assertIsNone(self.refused(command), command)
+
+    def test_editing_a_named_file_outside_the_repo_clears(self):  # AC1, AC2
+        self.assert_only_a_change_clears(f"tool --file {self.body}",
+                                         lambda: self.body.write_text("two"))
+
+    def test_every_way_of_writing_the_path_is_seen(self):  # AC1, AC2
+        with mock.patch.dict(os.environ, {"HOME": str(self.root)}):
+            for i, shape in enumerate((f"--file={self.body}", f"--file='{self.body}'",
+                                       f'--file="{self.body}"', f"'--file={self.body}'",
+                                       f"--file '{self.body}'", f'--file "{self.body}"',
+                                       "--file ~/body.md", "--file=~/body.md",
+                                       "--file ../body.md")):
+                with self.subTest(shape=shape):
+                    self.assert_only_a_change_clears(
+                        f"tool {shape}", lambda: self.body.write_text(f"edit {i}"))
+
+    def test_the_last_of_several_named_files_is_seen(self):
+        other = self.root / "other.md"
+        other.write_text("one")
+        self.assert_only_a_change_clears(f"tool {self.body} {other}",
+                                         lambda: other.write_text("two"))
+
+    def test_a_named_file_that_git_ignores_is_seen(self):
+        (self.repo / ".git" / "info" / "exclude").write_text("out.log\n")
+        (self.repo / "out.log").write_text("one")
+        self.assert_only_a_change_clears("tool out.log",
+                                         lambda: (self.repo / "out.log").write_text("two"))
+
+    def test_creating_the_missing_file_clears(self):  # AC3
+        missing = self.root / "missing.md"
+        self.assert_only_a_change_clears(f"tool {missing}", lambda: missing.write_text("x"))
+
+    def test_creating_the_missing_folder_clears(self):  # AC3, the "absent" marker
+        missing = self.root / "missing"
+        self.assert_only_a_change_clears(f"tool {missing}", missing.mkdir)
+
+    def test_removing_a_named_file_clears(self):
+        self.assert_only_a_change_clears(f"tool {self.body}", self.body.unlink)
+
+    def test_a_slow_named_file_stops_inside_the_budget_and_allows(self):  # AC4
+        command = f"tool {self.body}"
+        self.record_failure(command)
+
+        class Slow(io.BytesIO):  # 40 chunks at 0.1 s each: 4 s if read whole
+            left = 40
+
+            def read(self, size=-1):
+                Slow.left -= 1
+                time.sleep(0.1)
+                return b"x" if Slow.left >= 0 else b""
+
+        start = time.monotonic()
+        with mock.patch.object(R, "_open_for_hash", side_effect=lambda path: Slow()), \
+             mock.patch.object(R, "state_key", functools.partial(R.state_key, budget=1.0)):
+            self.assertIsNone(self.refused(command))
+        self.assertLess(time.monotonic() - start, 2.5)
+
+    def test_the_budget_is_checked_before_each_named_word(self):  # AC4
+        clock = iter([0.0] * 5)  # the start and the four git reads, then out of time
+        with mock.patch.object(R.time, "monotonic", side_effect=lambda: next(clock, 100.0)), \
+             mock.patch.object(R, "_git", side_effect=lambda cwd, *a, **kw: b"" if a[0] == "ls-files" else b"x"), \
+             mock.patch.object(R.os.path, "isfile", side_effect=AssertionError("read on")):
+            self.assertIsNone(R.state_key("tool", str(self.repo)))
+
+    def test_a_named_file_unreadable_at_the_retry_allows(self):  # AC4
+        command = f"tool {self.body}"
+        self.record_failure(command)
+        self.assertIsNotNone(self.refused(command))
+        with mock.patch.object(R, "_open_for_hash", side_effect=PermissionError):
+            self.assertIsNone(self.refused(command))
+            self.assertIsNone(R.state_key(command, str(self.repo)))  # no key, not a shorter one
+
+    def test_an_unclosed_quote_is_still_refused(self):
+        command = f"tool --note 'it is {self.body}"
+        self.assert_only_a_change_clears(command, lambda: self.body.write_text("two"))
+
+    def test_folders_devices_and_plain_words_are_still_refused(self):
+        folder = self.root / "folder"
+        folder.mkdir()
+        command = f"tool {folder} /dev/null word = -- '' --x="
+        self.record_failure(command)
+        (folder / "new").write_text("x")  # a folder's content is not an input here
+        (self.repo / "word").mkdir()  # nor is a plain word that names no file
+        self.assertIsNotNone(self.refused(command))
+
+    def test_the_words_a_command_names(self):
+        with mock.patch.dict(os.environ, {"HOME": "/h"}):
+            self.assertEqual(R._named_words("a  'b' --c=\"d=e\" -f=~/g NAME=x '' --h= >i\nj;"),
+                             ["a", "b", "d=e", "/h/g", "NAME=x", ">i", "j;"])
 
 
 class Wired(unittest.TestCase):
