@@ -20,9 +20,11 @@ A missing or unreadable marker means "owed: no marker". It prints one line,
 `memory-fold owed: <trigger>`, for the first trigger that fires, and nothing
 otherwise. The check always exits 0: a check that tells Lane 1 about owed work must
 never break the hook that runs it. `--record` exits 1 and writes nothing when
-a measurement fails, or when a promoted rule failed again and no open issue is
-named for its most common kind that no hook caught (`fold_enforcement.py`,
-harmonic-forge#2171).
+a measurement fails, or when a promoted rule failed again and its most common
+kind that no hook caught has neither an open issue (`--enforcement`) nor a
+counted reason for building no gate (`--no-gate`), or when `--no-gate` is given
+and there is no such kind (`fold_enforcement.py`, harmonic-forge#2171,
+harmonic-forge#2338).
 """
 from __future__ import annotations
 
@@ -258,16 +260,19 @@ def failure_events(lines: list[str], offset: int) -> dict[str, dict[tuple, set]]
     return events
 
 
-def enforcement_problem(lines: list[str], marker: dict | None, given: str | None) -> str | None:
+def enforcement_problem(lines: list[str], marker: dict | None, given: str | None,
+                        no_gate: str | None = None) -> str | None:
     """Why `--record` must refuse, or None (harmonic-forge#2171)."""
+    unasked = None if no_gate is None else (
+        f"--no-gate {no_gate!r} answers a question --record did not ask; record without it")
     if marker is None or log_replaced(lines, marker):
-        return None
+        return unasked
     events = failure_events(lines, marker["failures_offset"])
     if not any(len(units) >= RECURRENCE_THRESHOLD for units in events.values()):
-        return None  # no rule failed again: the registry is not needed
+        return unasked  # no rule failed again: the registry is not needed
     import fold_enforcement  # never on the check's path
     kind = fold_enforcement.required(events, fold_enforcement.promoted_rules())
-    return fold_enforcement.problem(kind, given) if kind else None
+    return fold_enforcement.problem(kind, given, no_gate) if kind else unasked
 
 
 def owed(store: Path, repo: Path, now: datetime, marker: dict | None) -> list[tuple[str, str]]:
@@ -311,9 +316,13 @@ def main(argv: list[str] | None = None) -> int:
                         help="Repo whose always-loaded surface is measured (default: cwd).")
     parser.add_argument("--record", action="store_true",
                         help="Record the post-fold snapshot; run at the end of a fold.")
-    parser.add_argument("--enforcement", metavar="TOOL/CLASS=KEY",
+    answer = parser.add_mutually_exclusive_group()
+    answer.add_argument("--enforcement", metavar="TOOL/CLASS=KEY",
                         help="With --record: the open issue for the kind no hook caught that --record asked about, "
                              "such as bash-string/shell=F1234.")
+    answer.add_argument("--no-gate", metavar="TOOL/CLASS=REASON",
+                        help="With --record: why no gate is worth building for that kind, with the count that "
+                             "shows it. It holds for this fold only.")
     parser.add_argument("--marker", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     try:
@@ -324,12 +333,14 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 marker = read_marker(args.marker)
                 lines = _read_failure_log(store)  # an unreadable log records nothing
-                why = enforcement_problem(lines, marker, args.enforcement)
+                why = enforcement_problem(lines, marker, args.enforcement, args.no_gate)
                 if not why and read_marker(args.marker) != marker:
                     why = "another session recorded a fold meanwhile; run --record again"
                 if why:
                     print(f"fold_due: not recorded: {why}", file=sys.stderr)
                     return 1
+                if args.no_gate is not None:  # before the write: a reason that cannot be printed records nothing
+                    print(f"no gate: {args.no_gate}")
                 print(f"memory-fold recorded: {record(store, repo, now, args.marker, lines)}")
             except Exception as exc:  # any failure: nothing written, exit 1
                 print(f"fold_due: not recorded: {exc!r}", file=sys.stderr)

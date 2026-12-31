@@ -1,5 +1,6 @@
 """A fold owed for a repeated, promoted rule records only with an open issue
-named for its most common kind that no hook caught (harmonic-forge#2171).
+named for its most common kind that no hook caught (harmonic-forge#2171), or
+with the count that shows no gate is worth building (harmonic-forge#2338).
 
 Every test uses a temp store, repo and marker. `RealReader` runs the real issue
 reader against a stand-in `gh`; the others use a stand-in reader.
@@ -74,6 +75,7 @@ class Refuses(Base):
         self.assertIn(f"{RULE} failed again; its most common kind that no hook caught is "
                       "bash-string/shell, 2 times", out)
         self.assertIn("--enforcement bash-string/shell=<KEY>", out)
+        self.assertIn("--no-gate 'bash-string/shell=<", out)
         self.assertEqual(self.reads, [])
 
     def test_an_issue_that_is_not_open(self) -> None:
@@ -161,6 +163,65 @@ class Records(Base):
             self.records("--enforcement", "bash-string/shell=F1234")
         self.assertEqual(fold_due.read_marker(self.marker)["failures_offset"], 2)
         self.assertEqual(self.run_it("--record")[0], 1)
+
+
+class NoGate(Base):
+    """A count that shows the gate is not worth building (harmonic-forge#2338)."""
+
+    REASON = "bash-string/shell=13 of 120 failures (x=y) could be seen"
+
+    def test_a_counted_reason_records_and_is_printed(self) -> None:
+        self.log(failure(), failure())
+        code, out = self.run_it("--record", "--no-gate", self.REASON)
+        self.assertEqual(code, 0, out)
+        self.assertNotEqual(self.marker.read_bytes(), self.before)
+        self.assertIn(f"no gate: {self.REASON}\n", out)
+        self.assertEqual(self.reads, [])
+
+    def test_another_kind(self) -> None:
+        self.log(failure(), failure())
+        for given in ("bash-string/args=13 of 120", "shell=13 of 120", "13 of 120", ""):
+            with self.subTest(given=given):
+                self.assertIn("does not name that kind", self.refused("--no-gate", given))
+
+    def test_a_reason_without_a_count(self) -> None:
+        self.log(failure(), failure())
+        for reason in ("", "  ", "rarely seen"):
+            with self.subTest(reason=reason):
+                self.assertIn("must give the count", self.refused("--no-gate", f"bash-string/shell={reason}"))
+
+    def test_an_answer_when_no_kind_is_asked_about(self) -> None:
+        for name, rows in {"no failure": [], "one failure": [failure()],
+                           "no kind qualifies": [failure(), failure(cls="args")]}.items():
+            with self.subTest(name):
+                self.log(*rows)
+                self.assertIn("did not ask", self.refused("--no-gate", self.REASON))
+        self.marker.unlink()
+        code, out = self.run_it("--record", "--no-gate", self.REASON)
+        self.assertEqual((code, self.marker.exists()), (1, False), out)
+
+    def test_a_reason_that_cannot_be_printed_records_nothing(self) -> None:
+        self.log(failure(), failure())
+        err = io.StringIO()
+        with redirect_stdout(io.TextIOWrapper(io.BytesIO(), encoding="ascii")), redirect_stderr(err):
+            code = fold_due.main(["--store", str(self.store), "--repo", str(self.repo), "--marker", str(self.marker),
+                                  "--record", "--no-gate", f"{self.REASON} \u2014 rare"])
+        self.assertEqual((code, self.marker.read_bytes()), (1, self.before))
+        self.assertIn("not recorded: UnicodeEncodeError", err.getvalue())
+
+    def test_both_answers_at_once(self) -> None:
+        self.log(failure(), failure())
+        with self.assertRaises(SystemExit) as stopped:
+            self.run_it("--record", "--no-gate", self.REASON, "--enforcement", "bash-string/shell=F1234")
+        self.assertEqual(stopped.exception.code, 2)
+        self.assertEqual(self.marker.read_bytes(), self.before)
+
+    def test_the_same_kind_is_asked_about_after_two_more(self) -> None:
+        self.log(failure(), failure())
+        self.records("--no-gate", self.REASON)
+        self.before = self.marker.read_bytes()
+        self.log(*[failure()] * 4)
+        self.assertIn("bash-string/shell, 2 times", self.refused())
 
 
 class HookCaught(Base):
