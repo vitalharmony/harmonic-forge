@@ -4,7 +4,17 @@ and justified adoptions, so the measures trend to zero. Until the
 follow-on skill ships it is this checklist. Ask for its lines,
 `SCAN F open-issues: <reason>` and `SCAN H open-issues: <reason>`, with the
 others in {{step:Milestone empty}}:
-1. Under the operator's `SCAN F open-issues` line, run exactly one
+1. Once the tag is on `origin`, and before the scans, run the thread
+   collector in the background and wait for it to finish:
+   `systemctl --user start forge-thread-extract.service`. The review counts
+   a check that caught nothing only when the collector ran after the tag. It
+   goes before the scans because it takes about 11 minutes, and a snapshot
+   is stale after 15. It exits 1 when any one repo failed, and the end of
+   `~/Harmonic_Projects/logs/forge-thread-extract.log` names those repos. Go
+   on either way: if a reviewed repo is among them, report its numbers as
+   the review gives them, `unavailable` or partial.
+
+   Then, under the operator's `SCAN F open-issues` line, run exactly one
    unprojected scan:
    `python3 tools/gh/bounded_scan.py --repo F --scope open-issues`. Then
    the same with `--repo H`, under the H line. Each prints its snapshot's

@@ -310,7 +310,13 @@ REQUIRED = {
     "Refinement pass": ["never blocks the tag",
                         "Ask for its lines, `SCAN F open-issues: <reason>` and `SCAN H open-issues: "
                         "<reason>`, with the others in the Milestone empty step",
-                        "Under the operator's `SCAN F open-issues` line, run exactly one "
+                        "Once the tag is on `origin`, and before the scans, run the thread collector in "
+                        "the background and wait for it to finish: "
+                        "`systemctl --user start forge-thread-extract.service`. The review counts a check "
+                        "that caught nothing only when the collector ran after the tag.",
+                        "Go on either way: if a reviewed repo is among them, report its numbers as the "
+                        "review gives them, `unavailable` or partial.",
+                        "Then, under the operator's `SCAN F open-issues` line, run exactly one "
                         f"unprojected scan: `{SCAN}`. Then the same with `--repo H`, under the H line.",
                         "The F snapshot is the one the Open the next release step reads.",
                         "Directly after the scans, because a snapshot is stale after 15 minutes",
