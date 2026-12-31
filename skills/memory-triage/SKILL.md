@@ -193,6 +193,12 @@ behind the current task, mention it once, then:
    under R-0039, and runs the same command with
    `--enforcement <tool>/<class>=<KEY>`, such as
    `--enforcement bash-string/shell=F1234`. A closed issue is refused.
+   When a count of real past failures shows that a gate would not be worth
+   building, file nothing and run it with
+   `--no-gate '<tool>/<class>=<reason with that count>'` (harmonic-forge#2338).
+   Write the reason and its count where step 3 put the lint counts: the
+   promotion issue, or the fold's write-up. It holds for one fold: two more
+   failures of that kind and the question comes back.
 
 ## What this skill does not do
 
