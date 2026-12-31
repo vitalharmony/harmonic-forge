@@ -27,6 +27,10 @@ reads in each worktree, and two kinds of GET.
   and the message says how many worktrees were not checked.
 
 Any error is one stderr line and no stdout: the hook never fails.
+
+Size analysis: one responsibility, telling the merging session which worktrees
+its merge left behind. It belongs together because the scan, its one deadline
+and the message that reports what the deadline cut off share the same state.
 """
 from __future__ import annotations
 

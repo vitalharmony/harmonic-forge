@@ -1118,17 +1118,24 @@ def _push_kept(repo_dir: str, issue: int, branch: str, prep: Path, state: dict,
     if not state["rebaselined"]:
         push(prep, branch, old)
         return None
-    try:
+    with _exit_6_drops(repo_dir, issue, prep):
         final, render_run = baseline_render.render(
             sys.modules[__name__], repo_dir, issue, branch, prep,
             baseline_render.config(sys.modules[__name__], repo_dir), state["head"], new, passed, old)
-    except Exit as exc:
-        if exc.code == 6:  # already pushed: there is nothing left to continue
-            _drop_kept(repo_dir, issue, prep)
-        raise
     state["new"] = final
     _replace_json(state_path(repo_dir, issue), state)
     return render_run
+
+
+@contextlib.contextmanager
+def _exit_6_drops(repo_dir: str, issue: int, prep: Path):
+    """Exit 6 means already pushed: there is nothing left to continue."""
+    try:
+        yield
+    except Exit as exc:
+        if exc.code == 6:
+            _drop_kept(repo_dir, issue, prep)
+        raise
 
 
 def _drop_kept(repo_dir: str, issue: int, prep: Path) -> None:
@@ -1170,6 +1177,9 @@ def continue_kept(repo_dir: str, issue: int, branch: str) -> tuple[dict, str | N
                 state.update(phase="pushing", new=new, passed=passed)
                 _replace_json(state_path(repo_dir, issue), state)
             render_run = _push_kept(repo_dir, issue, branch, prep, state, passed)
+        else:  # a run killed while its baselines rendered left origin at a marker
+            with _exit_6_drops(repo_dir, issue, prep):
+                baseline_render.refuse_marked_head(sys.modules[__name__], repo_dir, branch, state["new"])
         move_local_ref(repo_dir, branch, state["new"], rebased_from=old)
         _settle_record(repo_dir, issue, passed, old, state["new"])
         _drop_kept(repo_dir, issue, prep)
