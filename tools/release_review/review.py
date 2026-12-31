@@ -190,7 +190,7 @@ def build(ranges: list[Range], past: list[ledger.Past], limits: dict[str, float]
         ledger.carry(mine, previous)
         compared[repo] = ledger.diff_rows(mine, previous, limits)
         if "open" in compared[repo]:  # a baseline stays one
-            compared[repo]["open"] = sorted({*compared[repo]["open"], *cuts.open_ids(declined, repo)})
+            compared[repo]["open"] = cuts.open_ids(declined, repo, compared[repo]["open"])
         kept += mine
     written = {"schema": 1, "repos": repos, "rows": kept}
     ledger.check(written)

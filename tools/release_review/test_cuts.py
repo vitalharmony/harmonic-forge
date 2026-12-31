@@ -62,6 +62,12 @@ class DeclineTests(Case):
                 self.assertIs(cuts.admits(self.entry(), verdict, signal), admitted)
         self.assertTrue(cuts.admits(None, "fix", None))
 
+    def later(self) -> None:
+        """The next review, with the entries carried to it as `review.py` carries them."""
+        entries = cuts.load(self.new)
+        self.new = review_folder(self.root, "forge-v0.3.0", 3, [measure.row("rule", "R-0001", FORGE, {})])
+        cuts.save(self.new, entries)
+
     def test_a_signal_of_zero_is_doubled_by_any_number_above_it(self) -> None:
         self.propose("decline", signal="0")
         self.assertFalse(cuts.admits(self.entry(), "fix", 0))
@@ -69,24 +75,45 @@ class DeclineTests(Case):
 
     def test_a_reworded_second_decline_is_permanent_until_the_operator_reopens_it(self) -> None:
         self.propose("decline")
-        self.propose("decline", verdict="retire", change="other words")
+        self.later()
+        self.propose("decline", change="other words")
         self.assertEqual((self.entry()["times"], self.entry()["permanent"]), (2, True))
         for verdict in ("fix", "retire", "keep"):
             self.assertFalse(cuts.admits(self.entry(), verdict, 100))
         self.assertEqual(self.call("reopen", "--id", RULE, "--repo", FORGE)[0], 0)
-        self.assertTrue(cuts.admits(self.entry(), "fix", 10))
+        self.assertEqual((self.entry()["times"], self.entry()["permanent"]), (0, False))
+        self.assertTrue(cuts.admits(self.entry(), "fix", 10))  # the verdict it holds
         self.assertEqual(self.call("reopen", "--id", "rule:R-9", "--repo", FORGE)[0], 2)
+
+    def test_the_same_answer_given_twice_in_one_review_is_one_decline(self) -> None:
+        self.propose("decline")
+        self.call("decline", "--id", RULE, "--repo", FORGE, "--verdict", "fix", "--change", "x", "--signal", "12",
+                  "--reason", "it pays for itself")
+        self.assertEqual([self.entry()[key] for key in ("times", "permanent", "reason", "signal")],
+                         [1, False, "it pays for itself", 12])
+        self.propose("decline", verdict="retire")  # another verdict is another answer
+        self.assertTrue(self.entry()["permanent"])
 
     def test_a_lapse_is_no_decline_and_does_not_undo_one(self) -> None:
         self.propose("lapse")
         self.assertEqual((self.entry()["times"], self.entry()["reason"]), (0, cuts.NO_REASON))
         self.assertTrue(cuts.admits(self.entry(), "fix", 10))
         self.propose("decline")
-        self.propose("lapse")
-        self.assertEqual((self.entry()["times"], self.entry()["permanent"]), (1, False))
+        self.later()
+        declined = self.entry()
+        self.propose("lapse", verdict="retire")
+        self.assertEqual(self.entry(), declined)
+        self.assertFalse(cuts.admits(self.entry(), "fix", 10))
         self.propose("decline")
         self.propose("lapse")
         self.assertFalse(cuts.admits(self.entry(), "fix", 100))
+
+    def test_a_target_declined_for_good_is_not_open_though_it_was_once_approved(self) -> None:
+        self.propose("decline")
+        self.assertEqual(cuts.open_ids(cuts.load(self.new), FORGE, ["rule:R-2"]), [RULE, "rule:R-2"])
+        self.propose("decline", verdict="retire")
+        self.assertEqual(cuts.open_ids(cuts.load(self.new), FORGE, [RULE, "rule:R-2"]), ["rule:R-2"])
+        self.assertEqual(cuts.open_ids(cuts.load(self.new), HRSE, [RULE]), [RULE])
 
     def test_one_target_in_two_repos_is_two_entries(self) -> None:
         self.propose("decline")
@@ -125,8 +152,8 @@ class NewestTests(Case):
         before = (self.old / ledger.LEDGER).read_bytes()
         self.assertEqual([self.propose("decline", folder=self.old), self.propose("lapse", folder=self.old),
                           self.call("reopen", "--id", RULE, "--repo", FORGE, folder=self.old)[0],
-                          self.call("settle", "--id", RULE, "--verdict", "fix", "--status", "closed",
-                                    folder=self.old)[0]], [2, 2, 2, 2])
+                          self.call("settle", "--id", RULE, "--repo", FORGE, "--verdict", "fix",
+                                    "--status", "closed", folder=self.old)[0]], [2, 2, 2, 2])
         self.assertEqual([p.name for p in self.old.iterdir()], ["ledger.json"])
         self.assertEqual((self.old / ledger.LEDGER).read_bytes(), before)
 
@@ -136,31 +163,66 @@ class NewestTests(Case):
     def test_settle_reads_each_repos_own_newest_ledger(self) -> None:
         other = review_folder(self.root, "hrse-v3.0.0", 3, [measure.row("state", "belt", "host", {})], HRSE)
         settle = ("--verdict", "keep", "--status", "open")
-        self.assertEqual(self.call("settle", "--id", RULE, *settle)[0], 0)  # the newest that covers forge
-        self.assertEqual(self.call("settle", "--id", "state:belt", *settle)[0], 2)
-        self.assertEqual(self.call("settle", "--id", "state:belt", *settle, folder=other)[0], 0)
+        self.assertEqual(self.call("settle", "--id", RULE, "--repo", FORGE, *settle)[0], 0)  # the newest that covers forge
+        self.assertEqual(self.call("settle", "--id", "state:belt", "--repo", "host", *settle)[0], 2)
+        self.assertEqual(self.call("settle", "--id", "state:belt", "--repo", "host", *settle, folder=other)[0], 0)
         self.assertEqual(self.propose("decline"), 2)
         self.assertEqual(self.propose("decline", folder=other), 0)
 
 
 class SettleTests(Case):
+    def settle(self, status: str, row_id: str = RULE, verdict: str = "fix", folder: Path | None = None) -> int:
+        return self.call("settle", "--id", row_id, "--repo", FORGE, "--verdict", verdict, "--status", status,
+                         folder=folder)[0]
+
     def test_a_kept_row_is_closed_and_the_next_review_does_not_carry_it(self) -> None:
         def carried() -> list[str]:
             rows: list[dict] = []
             ledger.carry(rows, json.loads((self.new / ledger.LEDGER).read_text(encoding="utf-8"))["rows"])
             return [row["id"] for row in rows]
 
-        self.assertEqual(self.call("settle", "--id", RULE, "--verdict", "fix", "--status", "open")[0], 0)
+        self.assertEqual(self.settle("open"), 0)
         self.assertEqual(carried(), [RULE])
-        self.assertEqual(self.call("settle", "--id", RULE, "--verdict", "fix", "--status", "closed")[0], 0)
+        self.assertEqual(self.settle("closed"), 0)
         self.assertEqual(carried(), [])
-        self.assertEqual(self.call("settle", "--id", "rule:R-9", "--verdict", "fix", "--status", "open")[0], 2)
+        self.assertEqual(self.settle("open", "rule:R-9"), 2)
+
+    def test_a_yes_or_a_finished_target_ends_its_entry(self) -> None:
+        for command in ("decline", "lapse"):
+            for status in ("open", "closed"):
+                with self.subTest(command=command, status=status):
+                    self.propose(command)
+                    self.assertEqual((self.settle(status), cuts.load(self.new)), (0, []))
+        self.propose("lapse")
+        self.assertEqual((self.settle("closed", verdict="keep"), cuts.load(self.new)), (0, []))
+
+    def test_keeping_a_target_agrees_with_its_decline(self) -> None:
+        self.propose("decline")
+        self.assertEqual((self.settle("closed", verdict="keep"), self.entry()["times"]), (0, 1))
+
+    def test_a_permanent_target_is_not_settled_open_until_it_is_reopened(self) -> None:
+        self.propose("decline")
+        self.propose("decline", verdict="retire")
+        self.assertEqual((self.settle("open"), self.settle("closed"), self.entry()["permanent"]), (2, 0, True))
+        self.call("reopen", "--id", RULE, "--repo", FORGE)
+        self.assertEqual((self.settle("open"), self.entry()), (0, None))
+
+    def test_a_target_without_a_row_is_settled_by_its_entry(self) -> None:
+        note = ("--id", "memory:a_note.md", "--repo", "host", "--verdict", "retire")
+        self.call("decline", *note, "--change", "x")
+        self.assertEqual((self.call("settle", *note, "--status", "open")[0], cuts.load(self.new)), (0, []))
+        self.assertEqual(self.call("settle", *note, "--status", "closed")[0], 2)
+
+    def test_the_entry_ends_in_the_newest_review_of_all(self) -> None:
+        other = review_folder(self.root, "hrse-v3.0.0", 3, [], HRSE)
+        self.propose("decline", folder=other)
+        self.assertEqual((self.settle("closed"), cuts.load(other)), (0, []))
 
     def test_a_by_hand_ledger_is_refused(self) -> None:
         hand = self.root / "hand"
         hand.mkdir()
         (hand / ledger.LEDGER).write_text(json.dumps({"repo": FORGE, "sha": "c", "review_date": "2027-01-01"}))
-        self.assertEqual(self.call("settle", "--id", RULE, "--verdict", "fix", "--status", "open", folder=hand)[0], 2)
+        self.assertEqual(self.settle("open", folder=hand), 2)
 
 
 if __name__ == "__main__":

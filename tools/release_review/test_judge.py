@@ -40,8 +40,7 @@ class Case(CutsCase):
                 for kind, row_id in IDS.items() if kind not in ("memory", "review")]
         self.folder = review_folder(self.root, "forge-v0.3.0", 3, rows)
         self.new = self.folder  # where the inherited helpers write
-        self.out = self.root.parent / f"{self.root.name}-out"
-        self.addCleanup(lambda: [p.unlink() for p in self.out.glob("*")] and self.out.rmdir())
+        self.out = self.root / "briefs"
         self.diff(DIFF)
         self.denied = self.file("denied.txt", "Bash(gh issue list)\n")
 
@@ -102,6 +101,13 @@ class BriefTests(Case):
         declined = {path.name: len(json.loads(path.read_text(encoding="utf-8"))["declined"])
                     for path in self.out.glob("*.json")}
         self.assertEqual((declined.pop("code-measurements.json"), set(declined.values())), (1, {0}))
+
+    def test_a_judge_sees_a_decline_in_a_newer_review_of_another_repo(self) -> None:
+        self.new = review_folder(self.root, "hrse-v3.0.0", 4, [], "vitalharmony/hrse")
+        self.call("decline", "--id", IDS["work"], "--repo", FORGE, "--verdict", "fix", "--change", "x")
+        self.briefs()
+        shown = json.loads((self.out / "code-measurements.json").read_text(encoding="utf-8"))["declined"]
+        self.assertEqual([entry["id"] for entry in shown], [IDS["work"]])
 
     def test_a_module_gets_a_brief_on_a_baseline_and_without_one_nothing_is_written(self) -> None:
         self.diff(BASELINE)
@@ -189,23 +195,34 @@ class DecideTests(Case):
 
     def test_a_declined_item_is_suppressed_with_its_date_until_it_is_admitted(self) -> None:
         self.propose("decline")
-        day = self.entry()["date"]
+        day = self.entry()["date"][:10]
         for change, asked in (({"signal": 19}, False), ({"signal": 20}, True), ({"verdict": "retire"}, True)):
             with self.subTest(change):
                 shown = self.decide([self.item(RULE, change="other words", **change)])[1]
                 self.assertEqual(shown.startswith("1. "), asked)
                 self.assertIn(f"declined on {day} as fix: {cuts.NO_REASON}" if asked else f"fix, declined {day}", shown)
 
+    def test_a_decline_in_a_newer_review_of_another_repo_is_read(self) -> None:
+        self.new = review_folder(self.root, "hrse-v3.0.0", 4, [], "vitalharmony/hrse")
+        self.propose("decline")
+        self.assertTrue(self.decide([self.item(RULE)])[1].startswith("suppressed"))
+
     def test_items_that_do_not_fit_are_refused(self) -> None:
-        for items in ([self.item(RULE, verdict="cut")], [{"id": RULE}], {"id": RULE}):
+        for items in ([self.item(RULE, verdict="cut")], [self.item("R-0001")], [self.item(RULE, repo="harmonic-forge")], [{"id": RULE}], {"id": RULE}):
             with self.subTest(items):
                 self.assertEqual(self.decide(items)[0], 2)
         self.assertEqual(self.decide([self.item(RULE, evidence="a.py:3")])[0], 0)
 
 
+def outside(findings: int = 0, *verdicts: str, status: str = "ok") -> str:
+    return json.dumps({"status": status, "report": {"findings": [{"claim": "x"}] * findings, "assumptions": [
+        {"verdict": verdict} for verdict in verdicts]}}) + "\n"
+
+
 class StopTests(Case):
-    def stop(self, findings: object, number: int = 1, *extra: str) -> tuple[int, str]:
+    def stop(self, findings: object, number: int = 1, envelope: str | None = outside()) -> tuple[int, str]:
         path = self.file("findings.json", json.dumps(findings))
+        extra = [] if envelope is None or number > 1 else ["--envelope", str(self.file("envelope.jsonl", envelope))]
         code, shown = self.judge("stop", "--findings", str(path), "--round", str(number), *extra)
         return code, shown.splitlines()[0]
 
@@ -224,13 +241,22 @@ class StopTests(Case):
         called.assert_called_once_with(BLOCKING, {"good-faith"})
 
     def test_a_failed_outside_call_is_not_an_empty_round(self) -> None:
-        for text, code in (('{"status": "ok"}\n', 0), ('{"status": "invalid-report"}\n', 2), ("", 2),
-                           ('{"status": "ok"}\n{"status": "process-error"}\n', 2)):
+        for text, code in ((outside(), 0), (outside(status="invalid-report"), 2), ("", 2), ('{"status": "ok"}', 2),
+                           (outside() + outside(status="process-error"), 2), (None, 2)):
             with self.subTest(text):
-                self.assertEqual(self.stop([], 1, "--envelope", str(self.file("envelope.jsonl", text)))[0], code)
+                self.assertEqual(self.stop([], 1, text)[0], code)
         for bad in ({"status": "process-error"}, ["x"], [{"threat": []}]):
             self.assertEqual(self.stop(bad)[0], 2)
-        self.assertEqual(self.stop([], 0)[0], 2)
+        self.assertEqual(self.stop([], 0, None)[0], 2)
+
+    def test_a_list_shorter_than_what_the_outside_review_raised_is_refused(self) -> None:
+        for raised in (outside(2), outside(1, "confirmed", "refuted"), outside(0, "refuted", "uncheckable", "refuted")):
+            with self.subTest(raised):
+                self.assertEqual([self.stop([TRIVIAL] * count, 1, raised)[0] for count in (0, 1, 2, 3)], [2, 2, 0, 0])
+
+    def test_the_envelope_belongs_to_round_one(self) -> None:
+        path, envelope = self.file("findings.json", "[]"), self.file("envelope.jsonl", outside())
+        self.assertEqual(self.judge("stop", "--findings", str(path), "--round", "2", "--envelope", str(envelope))[0], 2)
 
 
 class SkillTests(unittest.TestCase):

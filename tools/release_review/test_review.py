@@ -424,12 +424,13 @@ class CommandTests(Case):
         self.guard_programs(*VERSIONS)
         self.assertEqual(self.run_review("--to", "v0.4.0")[0], 0)
         first = self.root / "forge-v0.4.0"
-        for repo, target, statuses in ((FORGE, "rule:R-0001", ["declined"]), (FORGE, "memory:note.md", ["lapsed"]),
-                                       ("host", "state:belt", ["declined"]), (HRSE, "rule:R-0002", ["declined"]),
-                                       (FORGE, "rule:R-0003", ["declined", "declined"])):
-            for status in statuses:
-                cuts.record(first, status, "2026-12-29", {"id": target, "repo": repo, "verdict": "fix", "change": "x",
-                                                          "reason": "y", "signal": None, "revisit": "z"})
+        for repo, target, status, *verdicts in (
+                (FORGE, "rule:R-0001", "declined", "fix"), (FORGE, "memory:note.md", "lapsed", "fix"),
+                ("host", "state:belt", "declined", "fix"), (HRSE, "rule:R-0002", "declined", "fix"),
+                (FORGE, "rule:R-0003", "declined", "fix", "retire")):
+            for verdict in verdicts:
+                cuts.record(first, status, {"id": target, "repo": repo, "verdict": verdict, "change": "x",
+                                            "reason": "y", "signal": None, "revisit": "z"})
         self.commit(self.forge, "v0.5.0")
         self.assertEqual(self.run_review("--to", "v0.5.0")[0], 0)
         compared = self.read("forge-v0.5.0", "diff.json")
@@ -443,7 +444,7 @@ class CommandTests(Case):
         self.commit(other, "v3.1.0")
         self.guard_programs(*VERSIONS)
         self.assertEqual(self.run_review("--to", "v0.4.0")[0], 0)
-        cuts.record(self.root / "forge-v0.4.0", "declined", "2026-12-29", {
+        cuts.record(self.root / "forge-v0.4.0", "declined", {
             "id": "rule:R-1", "repo": HRSE, "verdict": "fix", "change": "x", "reason": "y", "signal": 1, "revisit": "z"})
         self.assertEqual(self.run_review("--to", "v3.1.0", repos=(other,))[0], 0)
         self.assertNotIn("open", self.read("hrse-v3.1.0", "diff.json")[HRSE])

@@ -41,7 +41,7 @@ THREAT_MODEL = "good-faith"
 _TEXT = {"type": "string"}
 _ITEMS = {"type": "array", "items": {
     "type": "object", "required": ["id", "repo", "change", "signal", "verdict", "recommendation"],
-    "properties": {"id": _TEXT, "repo": _TEXT, "change": _TEXT, "signal": {"type": ["number", "null"]},
+    "properties": {"id": cuts._ENTRY["properties"]["id"], "repo": cuts._ENTRY["properties"]["repo"], "change": _TEXT, "signal": {"type": ["number", "null"]},
                    "verdict": {"type": "string", "enum": list(cuts.VERDICTS)}, "recommendation": _TEXT,
                    "when": {}, "routine": {}}, "additionalProperties": {}}}
 
@@ -173,7 +173,7 @@ def briefs(args: argparse.Namespace) -> list[str]:
         raise Refused(f"denied-tool list {args.denied}: {exc}") from None
     written = _json(folder / ledger.LEDGER)
     ledger.check(written)
-    entries, texts = cuts.load(folder), {}
+    entries, texts = cuts.load(cuts.newest(folder)[0]), {}
     for judge, mine in sorted(found.items()):
         measured = _measured(mine, written["rows"], entries)
         name = f"{judge}-measurements.json"
@@ -190,14 +190,14 @@ def _shown(item: dict, entry: dict | None) -> str:
     text = (f"[{when}] {item['verdict']} {item['id']} ({item['repo']}): {item['change']}. "
             f"Recommendation: {item['recommendation']}")
     if entry:
-        text += f" ({entry['status']} on {entry['date']} as {entry['verdict']}: {entry['reason']})"
+        text += f" ({entry['status']} on {entry['date'][:10]} as {entry['verdict']}: {entry['reason']})"
     return cuts.one_line(text)
 
 
 def decide(args: argparse.Namespace) -> list[str]:
     _cap("decisions", args.decisions)
     folder = args.folder.expanduser().resolve()
-    items, entries = _json(args.items), cuts.load(folder)
+    items, entries = _json(args.items), cuts.load(cuts.newest(folder)[0])
     if error := ledger.schema_error(items, _ITEMS, "items"):
         raise Refused(error)
     rose = {(_id(one), repo) for repo, compared in _diff(folder).items() for one in compared.get("rose", [])}
@@ -205,7 +205,7 @@ def decide(args: argparse.Namespace) -> list[str]:
     for item in items:
         entry = cuts.find(entries, item["id"], item["repo"])
         if not cuts.admits(entry, item["verdict"], item["signal"]):
-            suppressed.append(f"{item['id']} ({item['repo']}), {item['verdict']}, declined {entry['date']}")
+            suppressed.append(f"{item['id']} ({item['repo']}), {item['verdict']}, declined {entry['date'][:10]}")
         else:
             (routine if item.get("routine") is True else asked).append((item, _shown(item, entry)))
     asked.sort(key=lambda one: (one[0]["id"], one[0]["repo"]) not in rose)  # stable: the order given is kept
@@ -219,8 +219,8 @@ def decide(args: argparse.Namespace) -> list[str]:
     return lines or ["no decision"]
 
 
-def _require_ok(path: Path) -> None:
-    """A failed outside call is not a round without findings."""
+def _raised(path: Path) -> int:
+    """How many findings and refuted assumptions the outside review returned. A failed call is refused."""
     try:
         records = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
     except (OSError, ValueError) as exc:
@@ -228,15 +228,23 @@ def _require_ok(path: Path) -> None:
     bad = [one for one in records if not isinstance(one, dict) or one.get("status") != "ok"]
     if bad or not records:
         raise Refused(f"{path}: the outside review did not finish with status ok")
+    try:
+        return sum(len(one["report"]["findings"])
+                   + sum(said["verdict"] == "refuted" for said in one["report"]["assumptions"]) for one in records)
+    except (KeyError, TypeError) as exc:
+        raise Refused(f"{path} is not a verify report: {type(exc).__name__}: {exc}") from None
 
 
 def stop(args: argparse.Namespace) -> list[str]:
-    if args.envelope:
-        _require_ok(args.envelope)
+    if (args.round == 1) != bool(args.envelope):
+        raise Refused("round 1 needs the outside review's --envelope, and no later round takes one")
+    raised = _raised(args.envelope) if args.envelope else 0
     findings = _json(args.findings)
     if args.round < 1 or not isinstance(findings, list) or not all(
             isinstance(one, dict) and isinstance(one.get("threat"), (str, type(None))) for one in findings):
         raise Refused(f"{args.findings} must be a JSON list of findings, and --round 1 or more")
+    if len(findings) < raised:
+        raise Refused(f"the outside review raised {raised}, and {args.findings} holds {len(findings)}")
     model = preclose_passes.THREAT_MODELS[THREAT_MODEL]
     classes = [preclose_passes._classify(one, model) for one in findings]
     if all(found == "non-blocking" for found, _ in classes):

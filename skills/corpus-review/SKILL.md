@@ -65,7 +65,9 @@ out.
    `~/harmonic-forge/tools/lane/cross_family_call.sh --caller claude --families 2 --posture verify --brief <brief> --cwd <forge checkout> --model astra --out <work>/outside.jsonl`.
 3. Run each finding's reproduction yourself. Write the findings as a JSON list, each with its
    `repro` (`command`, `reproduced`, `exit_status`, `ran_at_sha`) and its `threat`
-   (`good-faith` or `hostile-author`). The outside review returns neither.
+   (`good-faith` or `hostile-author`). The outside review returns neither. Write one entry for
+   each outside finding and one for each refuted assumption, even when two describe the same thing:
+   a list with fewer entries is refused.
 4. `python3 tools/release_review/judge.py stop --findings <file> --round 1 --envelope <work>/outside.jsonl`.
    On `continue`, fix the list, check the fixes yourself as round 2, and run it again with
    `--round 2` and no `--envelope`. Never make a second call. Write its `stopped:` line in the
@@ -81,15 +83,19 @@ Routine items are one question. Then record every answer in `<review>`:
 
 | Answer | Command |
 |---|---|
-| Yes, on a row of the ledger | `python3 tools/release_review/cuts.py settle --folder <review> --id <id> --verdict <v> --status open`, and `--status closed` once it is done |
+| Yes, on a row of the ledger or a target declined or unanswered before | `python3 tools/release_review/cuts.py settle --folder <review> --id <id> --repo <repo> --verdict <v> --status open`, and `--status closed` once it is done |
 | Keep it as it is | the same with `--verdict keep --status closed` |
 | No | `python3 tools/release_review/cuts.py decline --folder <review> --id <id> --repo <repo> --verdict <v> --change "<line>" --signal <n> --reason "<why>"` |
 | No answer | the same with `lapse` in place of `decline` |
 | "Reopen it" | `python3 tools/release_review/cuts.py reopen --folder <review> --id <id> --repo <repo>` |
 
+Record answers one at a time, in one shell call joined by `&&`, and never while
+`mise run release-review` is running. Then read `cuts.md` and check that every no is in it.
+
 Leave `--signal` out when there is no number. A declined target comes back only when its signal
-has doubled or the verdict is a different one. A second decline is permanent, and only the
-operator's own word starts `reopen`. `cuts.md` in the review folder lists what is not being done,
+has doubled or the verdict is a different one. A decline in a second review, or of a
+second verdict, is permanent, and only the operator's own word starts `reopen`. Running `decline`
+again in the same review, for the same verdict, only corrects its words. `cuts.md` in the review folder lists what is not being done,
 and why. Record an answer while this review is the newest one: an older folder is refused,
 because the next review does not read it.
 
