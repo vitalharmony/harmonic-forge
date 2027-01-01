@@ -136,10 +136,10 @@ A `CronCreate`/`ScheduleWakeup` job armed for a scoped purpose is deleted in the
   branch.** Every project repo has `delete_branch_on_merge: true`, so each
   merge route deletes the branch, and GitHub closes the child instead of
   retargeting it (hrse#812). Before any merge, run `git fetch origin`, then
-  `git log --reverse --format=%h origin/main..origin/<branch>`, then
-  `git branch -r --contains` on the first commit printed. For each other
-  branch <child>, `gh pr list --head <child> --json number,baseRefName`
-  shows its PR: if its base is the branch being merged, retarget it first.
+  `git branch -r $(git log --format=--contains=%h origin/main..origin/<branch>)`.
+  For each other branch listed, without its `origin/`,
+  `gh pr list --head <child> --json number,baseRefName` shows its PR: if its
+  base is the branch being merged, retarget it first.
 <!-- /R-0087 -->
 <!-- R-0088 -->
 - `git checkout`/`checkout -b` does **not** branch-scope uncommitted
