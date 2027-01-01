@@ -200,7 +200,8 @@ class LiveWiring(unittest.TestCase):
                                  sorted((e, m, t, c) for e, _o, m, t, c in self.text(live)))
 
     def test_the_agents_hook(self):
-        ((event, _order, matcher, timeout, command),) = self.declared("core", "agent", "$HOME/harmonic-forge")
+        ((event, _order, matcher, timeout, command),) = [
+            row for side in self.sides for row in self.declared(side, "agent", "$HOME/harmonic-forge")]
         self.assertIsNone(timeout)
         block = (f'hooks:\n  {event}:\n    - matcher: "{matcher}"\n      hooks:\n'
                  f"        - type: command\n          command: {command}\n---\n")
@@ -288,6 +289,18 @@ class Complete(unittest.TestCase):
                      "tools/gone/mod/hooks/__pycache__/x.pyc"):
             self.add(path)
         self.assertEqual(self.found(), [])
+
+    def test_a_folder_that_holds_only_a_link_is_named(self):
+        self.add("elsewhere/hooks.json")
+        for link, target, unit in (("tools/thing/mod/hooks", self.root / "elsewhere", "tools/thing/mod"),
+                                   ("skills/new/SKILL.md", self.root / "gone.md", "skills/new")):
+            with self.subTest(link=link):
+                (self.root / link).parent.mkdir(parents=True)
+                (self.root / link).symlink_to(target)
+                found = self.found()
+                self.assertEqual(len(found), 1, found)
+                self.assertTrue(found[0].startswith(f"{unit}: undeclared"), found)
+                (self.root / link).unlink()
 
     def test_a_glob_that_matches_nothing(self):
         self.add("docs/b.md")

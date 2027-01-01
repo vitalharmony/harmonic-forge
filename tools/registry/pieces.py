@@ -277,11 +277,13 @@ def _entries(manifests: dict[str, dict], key: str) -> list[dict]:
 def _units(root: Path) -> dict[str, tuple]:
     """Every path that must be a piece or be listed as not one, with the kinds that may
     declare it. A skill or a mod is delivered as a folder, so the folder is the unit and
-    not each file in it. A folder that holds only Python's cache is what git leaves behind."""
+    not each file in it. A folder that holds only Python's cache is what git leaves behind;
+    one that holds a link is a piece, whatever the link leads to."""
     found = {}
     for folder, kinds in PIECE_FOLDERS.items():
         for path in root.glob(folder if folder.endswith("/mod") else f"{folder}/*"):
-            if path.is_dir() and not any(f.is_file() and "__pycache__" not in f.parts for f in path.rglob("*")):
+            if path.is_dir() and not any((f.is_file() or f.is_symlink()) and "__pycache__" not in f.parts
+                                         for f in path.rglob("*")):
                 continue
             found[path.relative_to(root).as_posix()] = kinds
     return {unit: found[unit] for unit in sorted(set(found) - set(PIECE_FOLDERS))}
