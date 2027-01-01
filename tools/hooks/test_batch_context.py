@@ -338,7 +338,7 @@ class AC3WiringTests(unittest.TestCase):
         # main passes the key on to _deny (harmonic-forge#1712: the text may be
         # the redirect deny, the key is still the verdict's).
         self.assertIn("), _acting", source)
-        self.assertIn("_deny(text, target_key=verdict[1])", source)
+        self.assertIn('_deny("block_missing_preclose_inspection", data, text, target_key=verdict[1])', source)
         self.assertIn("else verdict[0]", source)
 
 

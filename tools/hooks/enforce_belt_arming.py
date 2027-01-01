@@ -114,6 +114,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from shell_parse import command_segments, strict_segments, strip_invocation_prefix
+import refusal_record
 
 LANES = ("1", "2", "3")
 
@@ -907,17 +908,17 @@ def main() -> int:
         notes: list[str] = []
         reason = decide(payload, os.environ.get("LANE"), notes)
     except Exception as exc:  # fail open, visibly
-        print(json.dumps({"systemMessage":
-                          f"enforce_belt_arming: guard did not run ({type(exc).__name__}: {exc})"}))
+        refusal_record.emit("enforce_belt_arming", None, {
+            "systemMessage": f"enforce_belt_arming: guard did not run ({type(exc).__name__}: {exc})"})
         return 0
     if reason is None:
-        print(json.dumps({"systemMessage": " ".join(notes)} if notes else {}))
+        refusal_record.emit("enforce_belt_arming", payload, {"systemMessage": " ".join(notes)} if notes else {})
         return 0
-    print(json.dumps({"hookSpecificOutput": {
+    refusal_record.emit("enforce_belt_arming", payload, {"hookSpecificOutput": {
         "hookEventName": "PreToolUse",
         "permissionDecision": "deny",
         "permissionDecisionReason": reason,
-    }}))
+    }})
     return 0
 
 

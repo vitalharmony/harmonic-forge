@@ -18,31 +18,39 @@ timeout); tested in `test_hook_watchdog.py`.
 """
 from __future__ import annotations
 
-import json
 import os
 import sys
 import threading
 from typing import Callable
+
+# At load, never in `_fire`: an import that failed there would exit 0 with no
+# answer, which allows the call (harmonic-forge#1782).
+import refusal_record
 
 #: Below the 25 s registration timeout, above the hooks' 20 s internal deadline.
 SECONDS = 22.0
 
 #: Written if building the hook's own timeout message itself fails: a refusal
 #: hook that times out must still refuse.
-_FALLBACK = json.dumps({
+_FALLBACK = {
     "hookSpecificOutput": {
         "hookEventName": "PreToolUse",
         "permissionDecision": "deny",
         "permissionDecisionReason": "Blocked: the check ran out of time (harmonic-forge#1274).",
     },
-})
+}
 
 
 class Watchdog:
     """Fires `on_timeout` once after `seconds` unless `emit()` ran first, then
-    exits the process. `on_timeout` prints the deny; it must not exit itself."""
+    exits the process. `on_timeout` prints the deny; it must not exit itself.
 
-    def __init__(self, seconds: float, on_timeout: Callable[[], None]) -> None:
+    `guard` is the hook's permanent name. The hook sets `payload` once it has
+    read stdin; both go on the record of a fallback refusal."""
+
+    def __init__(self, seconds: float, on_timeout: Callable[[], None], *, guard: str) -> None:
+        self.guard = guard
+        self.payload: object = None
         self._on_timeout = on_timeout
         self._lock = threading.Lock()
         self._done = False
@@ -61,7 +69,7 @@ class Watchdog:
             try:
                 self._on_timeout()
             except BaseException:  # the deny must still be written
-                print(_FALLBACK)
+                refusal_record.emit(self.guard, self.payload, _FALLBACK)
             finally:
                 sys.stdout.flush()
                 os._exit(0)

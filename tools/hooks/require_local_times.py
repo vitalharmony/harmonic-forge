@@ -55,6 +55,7 @@ sys.path.insert(0, str(HERE.parent / "settings"))
 import instance
 import operator_queue
 from require_probed_operator_commands import turn_texts
+import refusal_record
 
 ISSUE = "harmonic-forge#1951"
 
@@ -206,7 +207,7 @@ def main() -> int:
         return 0
     # harmonic-forge#2140: waiting operator input lets a lane's turn end.
     if verdict == "block" and not operator_queue.yielding(payload):
-        print(json.dumps({"decision": "block", "reason": reason}))
+        refusal_record.emit("require_local_times", payload, {"decision": "block", "reason": reason})
     return 0
 
 

@@ -146,6 +146,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import gh_argv_adapters
 import shell_parse
+import refusal_record
 
 #: How deep `$(...)` bodies are re-parsed; deeper nesting is not read.
 MAX_DEPTH = 4
@@ -947,7 +948,7 @@ def main() -> None:
         return
     shorter = unpiped(command, data.get("cwd")) if _claude_code() else None
     if shorter:
-        print(json.dumps({
+        refusal_record.emit("block_gate_and_write_same_command", data, {
             "hookSpecificOutput": {
                 "hookEventName": "PreToolUse",
                 "updatedInput": {**data["tool_input"], "command": shorter[0]},
@@ -955,17 +956,17 @@ def main() -> None:
                     f"Ran `{shorter[1]}` without the final `tail`/`head`, so its exit code and "
                     f"full output are kept (R-0425). Leave the pipe out next time."),
             },
-        }))
+        })
         return
     print(f"block_gate_and_write_same_command: deny: {reason}", file=sys.stderr)
-    print(json.dumps({
+    refusal_record.emit("block_gate_and_write_same_command", data, {
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": "deny",
             "permissionDecisionReason": reason,
         },
         "systemMessage": reason,
-    }))
+    })
 
 
 if __name__ == "__main__":

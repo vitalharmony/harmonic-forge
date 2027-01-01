@@ -125,6 +125,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import gh_argv_adapters as A
 from shell_parse import command_segments, strict_segments, strip_invocation_prefix
+import refusal_record
 
 #: harmonic-forge#1433 (sticky-wicket PATCH, issuecomment-7002145817): the
 #: exemption is a closed-world allowlist of exact close shapes, never a search
@@ -234,15 +235,17 @@ def _batch_note(message: str, target_key: str | None = None,
     except Exception:
         return message
 
-def _deny(reason: str, target_key: str | None = None) -> None:
-    print(json.dumps({
+def _deny(guard: str, payload: object, reason: str, target_key: str | None = None) -> None:
+    """`guard`: the name of the guard whose rule refuses, because
+    `block_route_tightened_merge` prints through here too (harmonic-forge#1782)."""
+    refusal_record.emit(guard, payload, {
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": "deny",
             "permissionDecisionReason": _batch_note(reason, target_key),
         },
         "systemMessage": _batch_note(reason, target_key),
-    }))
+    })
 
 
 def _gh(*args: str, cwd: str | None = None, repo: str | None = None) -> str | None:
@@ -1369,7 +1372,7 @@ def main() -> None:
     if verdict:
         # harmonic-forge#1712: the same deny, naming the redirect when that is all it is.
         text = REDIRECT_DENY if _redirect_only_unprovable(command) else verdict[0]
-        _deny(text, target_key=verdict[1])
+        _deny("block_missing_preclose_inspection", data, text, target_key=verdict[1])
         return
     _allow()
 

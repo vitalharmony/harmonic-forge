@@ -37,6 +37,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from shell_parse import mask_heredoc_bodies, strict_segments
+import refusal_record
 
 # Backtick or $( ) inside a double-quoted argument is the dangerous case: bash
 # evaluates it. Single-quoted arguments are literal, so they are only a prose
@@ -158,7 +159,7 @@ def main() -> None:
         print("{}")
         return
     command = (payload.get("tool_input") or {}).get("command", "")
-    print(json.dumps(decision(command)))
+    refusal_record.emit("block_inline_prose", payload, decision(command))
 
 
 if __name__ == "__main__":

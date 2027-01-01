@@ -76,6 +76,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from shell_parse import strict_segments  # (harmonic-forge#167)
+import refusal_record
 
 _ENV_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
@@ -401,13 +402,13 @@ def main() -> None:
     try:
         payload = json.load(sys.stdin)
     except (json.JSONDecodeError, ValueError):
-        print(json.dumps(denial("<malformed hook payload>")))
+        refusal_record.emit("deny_advisory_subagent_gh_writes", None, denial("<malformed hook payload>"))
         return
     if payload.get("tool_name") != "Bash":
         print("{}")
         return
     command = (payload.get("tool_input") or {}).get("command", "")
-    print(json.dumps(decision(command)))
+    refusal_record.emit("deny_advisory_subagent_gh_writes", payload, decision(command))
 
 
 if __name__ == "__main__":

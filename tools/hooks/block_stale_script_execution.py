@@ -46,6 +46,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from shell_parse import command_segments
+import refusal_record
 
 # Interpreters whose next non-flag argument is the script being run.
 INTERPRETERS = ("python", "python3", "bash", "sh")
@@ -108,24 +109,24 @@ def _warn(message: str) -> None:
     # addressed to whoever interprets the run's output, which is the
     # model. Emitting only systemMessage made the read-only half of this
     # hook inert.
-    print(json.dumps({
+    refusal_record.emit("block_stale_script_execution", None, {
         "systemMessage": message,
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "additionalContext": message,
         },
-    }))
+    })
 
 
-def _deny(reason: str) -> None:
-    print(json.dumps({
+def _deny(payload: dict, reason: str) -> None:
+    refusal_record.emit("block_stale_script_execution", payload, {
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": "deny",
             "permissionDecisionReason": reason,
         },
         "systemMessage": reason,
-    }))
+    })
 
 
 def _git(*args: str, cwd: str | None = None) -> subprocess.CompletedProcess[str] | None:
@@ -305,6 +306,7 @@ def main() -> None:
 
     if stale_write:
         _deny(
+            data,
             f"Blocked: this checkout is behind on a script you are about to "
             f"run in write mode -- {describe(stale_write)} (hrse#861).\n\n"
             f"A stale script does not fail loudly. It runs to completion and "

@@ -107,6 +107,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from shell_parse import command_segments  # (harmonic-forge#167)
+import refusal_record
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "gh"))
 import check_lane3_ready
@@ -376,7 +377,7 @@ def main() -> None:
         return
     command = (payload.get("tool_input") or {}).get("command", "")
     cwd = Path(payload.get("cwd") or Path.cwd())
-    print(json.dumps(decision(command, cwd)))
+    refusal_record.emit("enforce_gate_ci_on_raw_post", payload, decision(command, cwd))
 
 
 if __name__ == "__main__":

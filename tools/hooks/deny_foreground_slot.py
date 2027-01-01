@@ -87,13 +87,14 @@ def main() -> int:
         return 0
     task = denied_task(payload) if isinstance(payload, dict) else None
     if task:
-        print(json.dumps({"hookSpecificOutput": {
+        import refusal_record  # at the refusal: this guard loads only the standard library
+        refusal_record.emit("deny_foreground_slot", payload, {"hookSpecificOutput": {
             "hookEventName": "PreToolUse", "permissionDecision": "deny",
             "permissionDecisionReason": (
                 f"`mise run {task}` waits for the machine's heavy slot, and a foreground wait "
                 "holds the turn so operator input cannot run (harmonic-forge#2140, R-0444). "
                 "Make the same Bash call with run_in_background: true and act on its "
-                "completion notice.")}}))
+                "completion notice.")}})
     return 0
 
 

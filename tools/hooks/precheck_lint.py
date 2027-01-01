@@ -26,9 +26,11 @@ def main() -> int:
     except Exception:  # fail open: a lint fault never blocks a call
         reason = None
     if reason:
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
-                                                 "permissionDecision": "deny",
-                                                 "permissionDecisionReason": reason}}))
+        import refusal_record  # at the refusal: this guard loads only the standard library
+        refusal_record.emit("precheck_lint", payload, {"hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": reason}})
     return 0
 
 

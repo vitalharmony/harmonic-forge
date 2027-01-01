@@ -44,6 +44,7 @@ a deliberate, separately visible action. BATCH itself grants merges only
 import json
 import re
 import sys
+from pathlib import Path
 
 CLOSING_KEYWORD = re.compile(
     r"(?i)\b(?:close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)"
@@ -86,7 +87,9 @@ def main() -> None:
 
     unauthorized = [match.group(0) for match in matches]
 
-    print(json.dumps({
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "hooks"))
+    import refusal_record  # at the refusal: this guard loads only the standard library
+    refusal_record.emit("block_closing_keywords", data, {
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": "deny",
@@ -100,7 +103,7 @@ def main() -> None:
             f"and close the issue explicitly, separately, only when told to. "
             f"BATCH does not change this (harmonic-forge#911)."
         ),
-    }))
+    })
 
 
 if __name__ == "__main__":

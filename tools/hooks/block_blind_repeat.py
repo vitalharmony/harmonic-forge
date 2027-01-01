@@ -11,14 +11,16 @@ def main() -> None:
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         import blind_repeat
-        reason = blind_repeat.refusal(json.load(sys.stdin))
+        payload = json.load(sys.stdin)
+        reason = blind_repeat.refusal(payload)
     except Exception:  # AC6: any fault allows
         return
     if reason:
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
-                                                 "permissionDecision": "deny",
-                                                 "permissionDecisionReason": reason},
-                          "systemMessage": reason}))
+        import refusal_record  # at the refusal: this guard loads only the standard library
+        refusal_record.emit("block_blind_repeat", payload, {"hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": reason}, "systemMessage": reason})
 
 
 if __name__ == "__main__":

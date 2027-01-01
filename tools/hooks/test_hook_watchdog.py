@@ -92,5 +92,50 @@ class WatchdogBound(unittest.TestCase):
         self.assertLess(elapsed, 4.5)
 
 
+#: Overruns a 0.2 s budget; argv[2] is the body of its own timeout message.
+_OVERRUN = """
+import sys, time
+sys.path.insert(0, sys.argv[1])
+import hook_watchdog, refusal_record
+DENY = {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                               "permissionDecisionReason": "own message"}}
+def on_timeout():
+    exec(sys.argv[2])
+watchdog = hook_watchdog.Watchdog(0.2, on_timeout, guard="slow_guard").start()
+watchdog.payload = {"tool_name": "Bash", "tool_use_id": "toolu_slow"}
+time.sleep(30)
+"""
+
+
+class AnOverrunIsRecorded(unittest.TestCase):
+    """harmonic-forge#1782 AC8."""
+
+    def overrun(self, body: str) -> tuple[str, list]:
+        with tempfile.TemporaryDirectory() as home:
+            done = subprocess.run(
+                [sys.executable, "-c", _OVERRUN, str(HERE), body], capture_output=True, text=True,
+                env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": home}, timeout=20, check=False)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            answers = [json.loads(line) for line in done.stdout.splitlines()]
+            self.assertEqual(len(answers), 1, answers)
+            log = Path(home) / ".claude" / "state" / "refusals" / "refusals.jsonl"
+            rows = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+            return answers[0]["hookSpecificOutput"]["permissionDecisionReason"], rows
+
+    def check(self, rows: list) -> None:
+        self.assertEqual([(r["guard"], r["decision"], r["tool"]) for r in rows],
+                         [("slow_guard", "deny", "Bash")])
+
+    def test_its_own_timeout_message(self):
+        reason, rows = self.overrun('refusal_record.emit("slow_guard", watchdog.payload, DENY)')
+        self.assertEqual(reason, "own message")
+        self.check(rows)
+
+    def test_the_fallback_when_that_message_raises(self):
+        reason, rows = self.overrun("raise SystemExit(1)")
+        self.assertIn("ran out of time", reason)
+        self.check(rows)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -63,6 +63,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "gh"))
+import refusal_record
 
 try:
     from shell_parse import command_segments, strict_segments, strip_invocation_prefix
@@ -125,12 +126,12 @@ _BELT_MODE_FLAGS = ("--queue-for", "--watch", "--all-worktrees")
 _MIN_INTERVAL_SECONDS = 300
 
 
-def _deny(reason: str) -> None:
-    print(json.dumps({"hookSpecificOutput": {
+def _deny(payload: dict, reason: str) -> None:
+    refusal_record.emit("guard_gh_rest_budget", payload, {"hookSpecificOutput": {
         "hookEventName": "PreToolUse",
         "permissionDecision": "deny",
         "permissionDecisionReason": f"{reason}\n\n{_OVERRIDE_HINT}",
-    }}))
+    }})
 
 
 def _allow() -> None:
@@ -138,7 +139,8 @@ def _allow() -> None:
 
 
 def _fail_open(message: str) -> None:
-    print(json.dumps({"systemMessage": f"guard_gh_rest_budget: {message}; guard did not run"}))
+    refusal_record.emit("guard_gh_rest_budget", None, {
+        "systemMessage": f"guard_gh_rest_budget: {message}; guard did not run"})
 
 
 def _is_override_write(tokens: list[str]) -> bool:
@@ -291,6 +293,7 @@ def main() -> None:
         # (harmonic-forge#650 preclose-check finding).
         if _RAW_HTTP_TO_GITHUB.search(command):
             _deny(
+                payload,
                 "Command contains a raw HTTP call to the GitHub API "
                 "(requests/urllib/httpx), which neither guard layer can see "
                 "once it runs -- this includes heredoc bodies."
@@ -299,7 +302,7 @@ def main() -> None:
         for segment in strict_segments(command):
             reason = _check_segment(segment)
             if reason is not None:
-                _deny(reason)
+                _deny(payload, reason)
                 return
     except Exception as exc:  # pragma: no cover - the hook must never wedge a session
         _fail_open(f"internal error ({exc!r})")

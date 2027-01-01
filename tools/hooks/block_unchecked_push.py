@@ -125,14 +125,16 @@ def decide(payload: dict) -> str | None:
 
 def main() -> None:
     try:
-        reason = decide(json.load(sys.stdin))
+        payload = json.load(sys.stdin)
+        reason = decide(payload)
     except Exception:  # a mistake-detector never blocks on its own fault
         return
     if reason:
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
-                                                 "permissionDecision": "deny",
-                                                 "permissionDecisionReason": reason},
-                          "systemMessage": reason}))
+        import refusal_record  # at the refusal: this guard loads only the standard library
+        refusal_record.emit("block_unchecked_push", payload, {"hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": reason}, "systemMessage": reason})
 
 
 if __name__ == "__main__":

@@ -455,7 +455,7 @@ def _after_bash_main() -> int:
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse",
                                                  "additionalContext": text}}))
     unfinished = f"the merge report did not finish; run it yourself: {RERUN}<KEY>"
-    watchdog = Watchdog(REPORT_SECONDS, lambda: show(unfinished)).start()
+    watchdog = Watchdog(REPORT_SECONDS, lambda: show(unfinished), guard="batch_preflight").start()
     try:
         text = _pr_report(prs)
     except Exception:  # never fails the call, never silent

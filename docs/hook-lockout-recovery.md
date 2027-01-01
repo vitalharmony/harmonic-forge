@@ -29,6 +29,7 @@ them will not help.
 | `python3` is missing from the hook shell's `PATH` | every keyed handler fails to start, on every tool |
 | A shared module on forge main is broken (`shell_parse.py` or `block_lane1_status_claims.py`, which other hooks import) | nearly every hook that imports it exits non-zero; `block_raw_board_scan.py` instead catches the ImportError and allows every call (see § Exceptions) |
 | `tasklist_hold.py` is missing, or a module it imports is broken (`tasklist_owed.py`, `repos.py`, `turn_question.py` or `session_model.py`) | every TaskUpdate is refused, and in a lane session every TaskCreate too (harmonic-forge#1613) |
+| `refusal_record.py` is missing or broken (harmonic-forge#1782: every PreToolUse and Stop guard prints its answer through it) | every guard that imports it at load is refused on every call. The twelve that import it only at a refusal still allow an ordinary call; when one of them would refuse, it crashes instead, which also refuses the call. A guard registered with `\|\| true` (§ Exceptions) is the other way round: its crash exits 0, so a refusal becomes an allow |
 | One hook crashes on a particular input | only calls of that shape are refused; `tools/hooks/test_hook_crash_contract.py` exists to catch this before merge |
 | A hook times out | the call is refused after the handler's `timeout`. A network-bound hook can time out on a GitHub stall: `block_missing_preclose_inspection.py` makes 7 s `gh` reads plus a 12 s fetch under a 25 s timeout, so a stall refuses a close or merge (the safe direction; retry once GitHub answers) |
 
@@ -113,8 +114,8 @@ The PreToolUse hooks that keep the guard (harmonic-forge#1613; the test
 | `gate_feedback_memory_write.py` | 2 | Fails open by design: a crash must not block an unrelated write. Only the guard covers a broken `memory_lint`, `memory_promotion` or `capture_failure` |
 | `afk_defer.py` | 1 | Fails open by design: `batch_auth` still asks. Only the guard covers a broken `afk_toggle` |
 | `enforce_belt_arming.py` | 2 | Fails open by design: a broken guard must not wedge a lane. Only the guard covers a broken `shell_parse` |
-| `auto_ae_toggle.py` | 2 | Its own guard already denies on an error, and it imports only the standard library at load |
-| `deny_retired_belt_sweep.py` | 2 | A backstop for a flag that no longer exists. It imports only the standard library and has no catch-all, so an odd payload crashes and is allowed |
+| `auto_ae_toggle.py` | 2 | Its own guard already denies on an error, and it imports only the standard library at load. It imports `refusal_record` when it refuses, so with that module broken a refusal becomes an allow |
+| `deny_retired_belt_sweep.py` | 2 | A backstop for a flag that no longer exists. It imports only the standard library at load and has no catch-all, so an odd payload crashes and is allowed. It imports `refusal_record` when it refuses, so with that module broken a refusal becomes an allow |
 
 Separate from crashes: two hooks allow a command they cannot tokenize, by
 design. `block_stale_script_execution.py:219-222` (a `command_segments`

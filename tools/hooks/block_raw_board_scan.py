@@ -41,6 +41,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import refusal_record
 
 try:
     from shell_parse import command_segments, strict_segments, strip_invocation_prefix
@@ -91,21 +92,21 @@ def main() -> None:
         # Visible, not silent: a malformed payload means the guard did not run,
         # and a quiet pass is indistinguishable from "nothing to flag" — the
         # harmonic-forge#440 failure posture this repo treats as the standard.
-        print(json.dumps({"systemMessage":
-                          "block_raw_board_scan: malformed hook payload; guard did not run"}))
+        refusal_record.emit("block_raw_board_scan", None, {
+            "systemMessage": "block_raw_board_scan: malformed hook payload; guard did not run"})
         return
     if not isinstance(payload, dict):
-        print(json.dumps({"systemMessage":
-                          "block_raw_board_scan: hook payload was not an object"}))
+        refusal_record.emit("block_raw_board_scan", payload, {
+            "systemMessage": "block_raw_board_scan: hook payload was not an object"})
         return
 
     command = ((payload.get("tool_input") or {}).get("command")) or ""
     if is_raw_board_scan(command):
-        print(json.dumps({"hookSpecificOutput": {
+        refusal_record.emit("block_raw_board_scan", payload, {"hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": "ask",
             "permissionDecisionReason": REASON,
-        }}))
+        }})
         return
     print(json.dumps({}))
 

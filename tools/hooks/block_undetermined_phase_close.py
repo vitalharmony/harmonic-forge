@@ -75,6 +75,7 @@ from hook_identity import repo_from_checkout as _repo_from_checkout, run_gh as _
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from shell_parse import strict_segments, strip_invocation_prefix
+import refusal_record
 
 DETERMINATION_LABELS = ("shipped", "shipped-inert")
 GATED_LABELS = ("phase", "epic")
@@ -113,15 +114,15 @@ def _batch_note(message: str, target_key: str | None = None) -> str:
         return message
 
 
-def _deny(reason: str, target_key: str | None = None) -> None:
-    print(json.dumps({
+def _deny(payload: dict, reason: str, target_key: str | None = None) -> None:
+    refusal_record.emit("block_undetermined_phase_close", payload, {
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": "deny",
             "permissionDecisionReason": _batch_note(reason, target_key),
         },
         "systemMessage": _batch_note(reason, target_key),
-    }))
+    })
 
 
 def _gh(*args: str, cwd: str | None = None, repo: str | None = None) -> str | None:
@@ -530,7 +531,7 @@ def main() -> None:
     for raw_tokens in segments:
         verdict = segment_verdict(raw_tokens, payload_cwd, resolved)
         if verdict:
-            _deny(verdict[0], target_key=verdict[1])
+            _deny(data, verdict[0], target_key=verdict[1])
             return
 
     _allow()

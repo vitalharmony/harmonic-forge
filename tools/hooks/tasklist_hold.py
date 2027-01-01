@@ -112,6 +112,7 @@ import operator_queue
 import repos
 import tasklist_owed as owed
 from turn_question import asks_a_question, last_assistant_text
+import refusal_record
 
 SHAPE = ("<KEY> — <last action> · waiting on <who> <step>, with metadata.owner set "
          "(harmonic-forge#1477)")
@@ -687,9 +688,9 @@ def main() -> int:
         if event == "PreToolUse":
             verdict, reason = pretooluse_decide(payload)
             if verdict == "deny":
-                print(json.dumps({"hookSpecificOutput": {
+                refusal_record.emit("tasklist_hold", payload, {"hookSpecificOutput": {
                     "hookEventName": "PreToolUse", "permissionDecision": "deny",
-                    "permissionDecisionReason": reason}}))
+                    "permissionDecisionReason": reason}})
         elif event == "PostToolUse":
             posttooluse_decide(payload)
         elif event == "PostToolUseFailure":
@@ -704,14 +705,14 @@ def main() -> int:
                 return 0
             verdict, reason = stop_decide(payload)
             if verdict == "block":
-                print(json.dumps({"decision": "block", "reason": reason}))
+                refusal_record.emit("tasklist_hold", payload, {"decision": "block", "reason": reason})
     except Exception as exc:
         if event == "PreToolUse":
             # Pass 1: an unexpected error never lifts the hold.
-            print(json.dumps({"hookSpecificOutput": {
+            refusal_record.emit("tasklist_hold", payload, {"hookSpecificOutput": {
                 "hookEventName": "PreToolUse", "permissionDecision": "deny",
                 "permissionDecisionReason": f"tasklist_hold could not check this update "
-                                            f"({exc}); retry it."}}))
+                                            f"({exc}); retry it."}})
             return 0
         _note(f"error, allowing: {exc}")
     return 0

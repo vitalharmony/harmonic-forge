@@ -68,6 +68,7 @@ import session_model
 from session_model import _tail_lines  # noqa: F401 -- re-exported; one bounded reader
 from lane3_codex_write_guard import apply_patch_targets  # harmonic-forge#630, one patch parser, not two
 from lane3_codex_write_guard import _resolve as _codex_resolve  # one relative-path resolver, not two (preclose finding 2)
+import refusal_record
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gh"))
 try:
@@ -192,14 +193,14 @@ def _allow() -> None:
     sys.exit(0)
 
 
-def _deny(reason: str) -> None:
-    print(json.dumps({
+def _deny(payload: dict, reason: str) -> None:
+    refusal_record.emit("model_tier_gate", payload, {
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": "deny",
             "permissionDecisionReason": reason,
         }
-    }))
+    })
     sys.exit(0)
 
 
@@ -879,6 +880,7 @@ def _main() -> None:
             _allow()
         high_hint = _codex_switch_hint() if _is_codex(payload) else "`/model opus`"
         _deny(
+            payload,
             f"Tier lookup failed for issue #{lookup_failed_issue}; refusing a "
             f"code write rather than risking a deep issue on the wrong "
             f"model. A high-tier model ({high_hint}) is not affected."
@@ -899,12 +901,14 @@ def _main() -> None:
               else f"Issue #{escalating_issue} is Tier '{escalating_tier}'")
     if raised:
         _deny(
+            payload,
             f"{source} "
             f"-- harmonic-forge#202 requires the high-tier model for this work. This session "
             f"was raised to a high-tier model for its next requests, a subagent's included: "
             f"retry this call. If this deny repeats, run {switch_to}."
         )
     _deny(
+        payload,
         f"{source} "
         f"-- harmonic-forge#202 requires the high-tier model for this work. "
         f"Switch to {switch_to} and retry, or set LANE_MODEL to override."

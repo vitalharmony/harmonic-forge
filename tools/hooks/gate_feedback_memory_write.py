@@ -46,6 +46,7 @@ sys.path.insert(0, str(_HERE.parent / "memory"))
 
 import memory_lint
 import memory_promotion
+import refusal_record
 from capture_failure import PRECHECK_RULES
 
 TOOLS = {"Write", "Edit", "MultiEdit"}
@@ -238,11 +239,11 @@ def main() -> int:
     except Exception:  # never block an unrelated write on a hook fault
         return 0
     if message:
-        print(json.dumps({"hookSpecificOutput": {
+        refusal_record.emit("gate_feedback_memory_write", payload, {"hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": "deny",
             "permissionDecisionReason": message,
-        }}))
+        }})
     return 0
 
 
