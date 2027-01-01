@@ -55,6 +55,8 @@ python3 tools/rules/check_gh_recognizers.py || { echo "[PRECHECK] FAILED: check_
 test ! -f tools/registry/contracts.py || python3 tools/registry/contracts.py --check || { echo "[PRECHECK] FAILED: contracts.py --check; the full check did not run" >&2; exit 1; }
 # harmonic-forge#2217: the piece manifests are valid.
 test ! -f tools/registry/pieces.py || python3 tools/registry/pieces.py validate || { echo "[PRECHECK] FAILED: pieces.py validate; the full check did not run" >&2; exit 1; }
+# harmonic-forge#2205: no protection is weakened without an approval. CI reads no comment.
+test ! -f tools/registry/check_protections.py || python3 tools/registry/check_protections.py --offline || { echo "[PRECHECK] FAILED: check_protections.py --offline; the full check did not run" >&2; exit 1; }
 # harmonic-forge#1950: the generated reference blocks are a fresh render, and the
 # adopter docs name only rule IDs, paths, skills, agents, tasks and flags that exist.
 test ! -f tools/docs/generate_reference.py || python3 tools/docs/generate_reference.py --check || { echo "[PRECHECK] FAILED: generate_reference.py --check; the full check did not run" >&2; exit 1; }
@@ -146,6 +148,8 @@ python3 tools/onboard/platform_link_report.py --project .
 # single-repo checkout, so a no-op is distinguishable from a pass. A
 # stated, accepted CI gap, not missing wiring.
 python3 tools/rules/check_cross_registry.py
+# harmonic-forge#2205: machine-local -- reads the approval comment from GitHub.
+test ! -f tools/registry/check_protections.py || python3 tools/registry/check_protections.py
 # harmonic-forge#521: machine-local -- the always-loaded context surface,
 # ratcheted. The runner cannot see ~/.claude/CLAUDE.md or the shared memory
 # index, so a CI run would measure a smaller surface and pass on a number
@@ -175,6 +179,7 @@ python3 tools/lane/check_installed_lane_sources.py --bin-dir "$HOME/.local/bin" 
 ! command -v claude > /dev/null || claude plugin test tools/approval/mod
 python3 tools/onboard/platform_link_report.py --project .
 python3 tools/rules/check_cross_registry.py
+python3 tools/registry/check_protections.py  # harmonic-forge#2205: reads the approval comment
 python3 tools/memory/context_budget_ratchet.py --repo . --gate
 rc=0; python3 tools/worktree/busy_lock.py end --root "$wroot" --head "$head" --nonce "$nonce" || rc=$?; if [ "$rc" -eq 3 ]; then exit 0; elif [ "$rc" -ne 0 ]; then exit "$rc"; fi  # worktree-busy integrity (harmonic-forge#1560)
 python3 tools/hooks/check_receipt.py record --repo-root . --head "$head" --source local-check

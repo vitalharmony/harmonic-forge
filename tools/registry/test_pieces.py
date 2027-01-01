@@ -552,11 +552,16 @@ class Manifest(Case):
     def test_the_fields_of_a_retired_entry(self):
         for text, want in (('name = "x"', "`date`"), ("date = 2026-12-26", "`name`"),
                            ('name = "x"\ndate = "soon"', "`date` must be"),
+                           ('name = "x"\ndate = 2026-12-26\napproval = "yes"', "`approval` must be"),
                            ('name = "x"\ndate = 2026-12-26\nwhy = "y"', "unknown field(s) why")):
             with self.subTest(text=text):
                 manifests = _manifests()
                 manifests[CORE]["retired"] = [tomllib.loads(text)]
                 self.one(manifests, CORE, want)
+        manifests = _manifests()
+        manifests[CORE]["retired"] = [tomllib.loads(
+            'name = "x"\ndate = 2026-12-26\napproval = "harmonic-forge#1 comment 2"')]
+        self.assertEqual(P.problems(manifests), [])
 
 
 class Module(Case):

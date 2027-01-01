@@ -562,6 +562,7 @@ CHECK_STEPS: tuple[tuple[str, str], ...] = (
     ("check_gh_recognizers", 'python3 tools/rules/check_gh_recognizers.py || { echo "[PRECHECK] FAILED: check_gh_recognizers.py; the full check did not run" >&2; exit 1; }'),
     ("contracts_check", 'test ! -f tools/registry/contracts.py || python3 tools/registry/contracts.py --check || { echo "[PRECHECK] FAILED: contracts.py --check; the full check did not run" >&2; exit 1; }'),
     ("pieces_validate", 'test ! -f tools/registry/pieces.py || python3 tools/registry/pieces.py validate || { echo "[PRECHECK] FAILED: pieces.py validate; the full check did not run" >&2; exit 1; }'),
+    ("check_protections_offline", 'test ! -f tools/registry/check_protections.py || python3 tools/registry/check_protections.py --offline || { echo "[PRECHECK] FAILED: check_protections.py --offline; the full check did not run" >&2; exit 1; }'),
     ("docs_check", 'test ! -f tools/docs/generate_reference.py || python3 tools/docs/generate_reference.py --check || { echo "[PRECHECK] FAILED: generate_reference.py --check; the full check did not run" >&2; exit 1; }'),
     ("check_doc_refs", 'test ! -f tools/docs/check_doc_refs.py || python3 tools/docs/check_doc_refs.py || { echo "[PRECHECK] FAILED: check_doc_refs.py; the full check did not run" >&2; exit 1; }'),
     ("check_file_size", 'test ! -f tools/rules/check_file_size.py || python3 tools/rules/check_file_size.py || { echo "[PRECHECK] FAILED: check_file_size.py; the full check did not run" >&2; exit 1; }'),
@@ -590,6 +591,8 @@ CHECK_STEPS: tuple[tuple[str, str], ...] = (
     ("approval_mod_tests", "! command -v claude > /dev/null || claude plugin test tools/approval/mod"),
     ("platform_link_report", "python3 tools/onboard/platform_link_report.py --project ."),
     ("check_cross_registry", "python3 tools/rules/check_cross_registry.py"),
+    ("check_protections",
+     "test ! -f tools/registry/check_protections.py || python3 tools/registry/check_protections.py"),
     ("context_budget_ratchet", "python3 tools/memory/context_budget_ratchet.py --repo . --gate"),
     ("check_receipt", 'python3 tools/hooks/check_receipt.py record --repo-root . --head "$head"'),
 )

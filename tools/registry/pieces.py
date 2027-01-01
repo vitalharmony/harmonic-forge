@@ -101,7 +101,7 @@ WIRING_FIELDS = {
     "matcher": ("text", False), "timeout": ("count", False), "list": ("list", False),
 }
 NOT_PIECE_FIELDS = {"files": ("text", True), "reason": ("text", True)}
-RETIRED_FIELDS = {"name": ("name", True), "date": ("date", True)}
+RETIRED_FIELDS = {"name": ("name", True), "date": ("date", True), "approval": ("approval", False)}
 VERSION_FIELDS = {"module": ("text", True), "forge_min": ("text", True), "data": ("text", True)}
 TOP_FIELDS = ("schema", "side", "piece", "retired", "not_piece", "versions")
 

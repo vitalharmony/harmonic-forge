@@ -49,6 +49,8 @@ class PrecheckWiringTests(unittest.TestCase):
         "python3 tools/rules/check_gh_recognizers.py",
         "python3 tools/registry/contracts.py --check",
         "python3 tools/registry/pieces.py validate",
+        # harmonic-forge#2205: no protection weakened without an approval.
+        "test ! -f tools/registry/check_protections.py || python3 tools/registry/check_protections.py --offline",
         # harmonic-forge#1950: the generated-docs gates.
         "test ! -f tools/docs/generate_reference.py || python3 tools/docs/generate_reference.py --check",
         "test ! -f tools/docs/check_doc_refs.py || python3 tools/docs/check_doc_refs.py",

@@ -2,6 +2,8 @@
 # or a session, declared once. `tools/registry/pieces.py` holds the format and
 # validates this file. It names no repo. A name is permanent: a removed piece
 # moves to [[retired]] with its date, and its name is never used again.
+# Lowering, retiring or moving a `protection` needs the operator's approval, as an
+# `approval` reference on its entry: `check_protections.py` (harmonic-forge#2205).
 #
 # Levels: harmonic-forge#2203. A hook's `order` counts from 1 in file order within its
 # event, in lane_hooks.json or in the list that `list` names. A lane-list registration
