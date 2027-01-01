@@ -89,7 +89,7 @@ Anything not one of those three kinds queues, marker or not.
 **Honesty requirement:** a session that queues or interrupts a mid-turn message **says which, in one line, at the moment it decides** — e.g. `"new work — queued behind #1675"` or `"correction — acting now"`. A misclassification then costs one line of operator attention instead of being discovered after the wrong thing happened.
 <!-- /R-0116 -->
 
-Belt events queue the same way: R-0375 in `3-lane-protocol.md`.
+Belt events queue the same way, except one on the issue the lane is working right now, which is read immediately: R-0375 in `3-lane-protocol.md`.
 
 ## `NOW` — interrupt
 
@@ -107,7 +107,7 @@ The same honesty requirement in R-0116 applies here: a session acting on `NOW` s
 
 ## Grant lines
 
-Each is typed by the operator in a genuine chat message, FORCE, PARK, RESUME, SCAN and UI as the prompt's first line, unindented and uppercase. Mechanism: the section of the same name in `rules/lane-tooling-reference.md`, returned when the line is typed.
+Each is typed by the operator in a genuine chat message, FORCE, PARK, RESUME, SCAN, UI and a `BATCH` line carrying IMC as the prompt's first line, unindented and uppercase. Mechanism: the section of the same name in `rules/lane-tooling-reference.md`, returned when the line is typed.
 
 | Line | Grants | Direction |
 |---|---|---|
@@ -136,7 +136,7 @@ Meaning: pre-authorizes `gh pr merge` for exactly the named issues, for 12 hours
 
 Grammar: **`IMC` + issue keys, on a line starting with `BATCH`**, each key once, e.g. `BATCH F874 IMC F892`.
 
-Meaning: Lane 1 implements, merges and closes each IMC issue (Tooling Exception only) without R-0229's human pass or R-0230's second read, waived for that issue by name; each waiver opens R-0415's verified close.
+Meaning: Lane 1 implements, merges and closes each IMC issue (Tooling Exception only) without R-0229's human pass or R-0230's second read, waived for that issue by name. BATCH grants the merge; each waiver opens R-0415's verified close.
 
 ## `FORCE` — the operator's preclose override
 
@@ -168,7 +168,7 @@ Meaning: on a `RESUME:` receipt only, rebuild the queue from the resume note, ad
 
 ## `SCAN` — the operator allows one bounded gh scan
 
-Grammar: **`SCAN` + repo letter + scope + `:` + reason**, e.g. `SCAN H open-issues: product tune-up compares every open issue`. Scopes: `open-issues`, `open-prs`, `milestone=<number>`, `label=<name>`. A cross-account letter is refused.
+Grammar: **`SCAN` + repo letter + scope + `:` + reason**, e.g. `SCAN H open-issues: product tune-up compares every open issue`. Scopes: `open-issues`, `open-prs`, `milestone=<number>`, `label=<name>`. The letter is one of the vitalharmony prefixes below; a cross-account letter is refused.
 
 <!-- R-0479 -->
 Meaning: `tools/gh/bounded_scan.py`, the only sanctioned scan route, may

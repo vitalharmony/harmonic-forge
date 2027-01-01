@@ -9,7 +9,7 @@ under its ceiling. Deliberately **not** in `sync_rules.py`'s
 so `check_rule_drift.py` keeps checking its R-ids. A prompt whose first line
 is a grant line (BATCH, IMC, FORCE, PARK, SCAN, UI) gets that keyword's
 section below from `tools/hooks/grant_reference.py`. The rules a lane must
-follow unconsulted stayed in `lane-shorthand.md`.
+follow unconsulted are in `lane-shorthand.md` and `3-lane-protocol.md`.
 
 ## Derived lane states — `lane_state.py`'s vocabulary
 

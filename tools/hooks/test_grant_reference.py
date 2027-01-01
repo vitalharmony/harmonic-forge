@@ -101,6 +101,15 @@ class ShorthandKeepsTheGrammar(unittest.TestCase):
                 self.assertRegex(mine[0][-1], r"^operator → \S")
         self.assertNotIn("R-0341 below", text)
 
+    def test_the_shortened_lines_keep_their_limits(self):
+        """harmonic-forge#2052 review pass 1: each limit was cut with the prose around it."""
+        text = SHORTHAND.read_text(encoding="utf-8")
+        for limit in ("a `BATCH` line carrying IMC as the prompt's first line, unindented",
+                      "except one on the issue the lane is working right now, which is read immediately",
+                      "The letter is one of the vitalharmony prefixes below"):
+            with self.subTest(limit=limit):
+                self.assertIn(limit, text)
+
     def test_each_grant_section_points_at_its_reference(self):
         text = SHORTHAND.read_text(encoding="utf-8")
         for key in ("BATCH", "IMC", "FORCE", "PARK", "RESUME", "SCAN", "UI"):
