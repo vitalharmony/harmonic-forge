@@ -20,6 +20,10 @@ import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "precheck"))
+
+import decision_row  # noqa: E402
+
 HRSE, HEAD = "vitalharmony/hrse", "c" * 40
 
 #: Runs the hook in a child process against a fake `gh` on PATH, with the
@@ -62,7 +66,7 @@ class WatchdogBound(unittest.TestCase):
                "HOME": str(root / "home"), "FAKE_DIR": str(root), "FAKE_MODE": mode,
                "FAKE_SLOT": str(root / "slot"), "HOOKS_DIR": str(HERE),
                "GH_DIR": str(HERE.parent / "gh")}
-        payload = json.dumps({"tool_name": "Bash", "tool_input": {
+        payload = json.dumps({"tool_name": "Bash", "tool_use_id": "toolu_route", "tool_input": {
             "command": f"gh pr merge 9 --repo {HRSE} --squash --match-head-commit {HEAD}"}})
         start = time.monotonic()
         result = subprocess.run([sys.executable, "-c", _DRIVER, module, str(seconds)],
@@ -70,6 +74,8 @@ class WatchdogBound(unittest.TestCase):
                                 timeout=60, check=False)
         elapsed = time.monotonic() - start
         outputs = [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
+        log = root / "home" / ".claude" / "state" / "refusals" / "refusals.jsonl"
+        self.rows = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
         count_file = root / "count"
         count = int(count_file.read_text().strip() or 0) if count_file.exists() else 0
         return elapsed, outputs, count
@@ -83,6 +89,9 @@ class WatchdogBound(unittest.TestCase):
     def test_route_hook_retry_hang_is_denied_within_the_budget(self):
         elapsed, outputs, calls = self.run_child("block_route_tightened_merge", "502-then-hang", 2.0)
         self.assertIn("did not finish within 2 s", self.deny_reason(outputs))
+        # harmonic-forge#1782 AC8: the row names the call that ran out of time.
+        self.assertEqual([(r["guard"], r["tool"], r["tuid"]) for r in self.rows],
+                         [("block_route_tightened_merge", "Bash", decision_row.digest("toolu_route"))])
         self.assertEqual(calls, 2)  # run_gh's retry is kept; the watchdog bounds it
         self.assertLess(elapsed, 4.5)
 

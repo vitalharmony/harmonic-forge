@@ -7,7 +7,7 @@ check (`source_problems`) reads every PreToolUse and Stop guard in the piece
 lists and fails when one answers any way that `emit` cannot see.
 
 The source check is a mistake-detector: it reads the plain spellings of a
-stdout write, not every one Python allows.
+stdout write and of an exit 2, not every one Python allows.
 
 Run: `python3 tools/hooks/test_refusal_record.py`."""
 from __future__ import annotations
@@ -19,6 +19,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 import unittest
 from pathlib import Path
@@ -92,12 +93,13 @@ class TheRecord(Child):
         for output, decision in ((_hook("deny"), "deny"), (_hook("ask"), "ask"),
                                  ({"decision": "block", "reason": "r"}, "block")):
             with self.subTest(decision=decision):
-                before = len(self.rows())
+                before, started = len(self.rows()), time.time()
                 done = self.emit(output, LANE="1")
                 self.assertEqual(json.loads(done.stdout), output)
                 rows = self.rows()
                 self.assertEqual(len(rows), before + 1)
                 self.assertEqual(set(rows[-1]), FIELDS)
+                self.assertTrue(started <= rows[-1]["ts"] <= time.time(), rows[-1]["ts"])
                 self.assertEqual({k: rows[-1][k] for k in ("guard", "decision", "event", "lane", "tool")},
                                  {"guard": "g", "decision": decision, "event": "PreToolUse",
                                   "lane": "1", "tool": "Bash"})
@@ -137,7 +139,9 @@ class TheRecord(Child):
 
     def test_a_record_starts_no_process_and_opens_no_connection(self) -> None:
         prelude = ("import os, socket, subprocess\n"
-                   "def no(*a, **k): raise AssertionError('not allowed')\n"
+                   "def no(*a, **k):\n"
+                   "    os.write(2, b'not allowed')\n"
+                   "    raise AssertionError('not allowed')\n"
                    "subprocess.Popen = os.fork = os.posix_spawn = socket.socket = no")
         repo, manifest = self.repo_with_worktree()
         done = self.emit(_hook("deny"), {**PAYLOAD, "cwd": str(self.tmp / "wt")}, prelude=prelude,
@@ -216,7 +220,8 @@ class TheRightName(Child):
             with self.subTest(guard=name):
                 self.guard(name, {**PAYLOAD, **payload})
                 row = self.rows()[-1]
-                self.assertEqual((row["guard"], row["decision"]), (name, decision))
+                self.assertEqual((row["guard"], row["decision"], row["tuid"]),
+                                 (name, decision, decision_row.digest("toolu_1782")))
 
     def test_a_refused_merge_is_the_route_rechecks(self) -> None:
         """It prints through the preclose guard's helper."""
@@ -291,10 +296,22 @@ def guards() -> list[dict]:
 #: The one script that applies other guards' rules, and whose names it uses.
 NAMES = {"gate_codex_tool": {"gate_codex_tool", "lane3_cloud_cli_policy", "deny_lane3_ae_self_post"}}
 EMPTY = {"print('{}')", "print(json.dumps({}))"}
+#: What a guard may hand `emit` as the call it answered: its parsed stdin.
+PAYLOADS = {"payload", "data", "watchdog.payload", "self.payload"}
+#: Guards with one answer given before stdin parsed, so with no payload to pass.
+NO_PAYLOAD = {"block_raw_board_scan", "block_stale_script_execution",
+              "deny_advisory_subagent_gh_writes", "enforce_belt_arming", "guard_gh_rest_budget"}
 
 
 def _is_emit(node: ast.AST) -> bool:
     return isinstance(node, ast.Call) and ast.unparse(node.func) == "refusal_record.emit"
+
+
+def _is_two(node: ast.AST | None) -> bool:
+    """A literal 2, or a conditional either side of which is one."""
+    if isinstance(node, ast.IfExp):
+        return _is_two(node.body) or _is_two(node.orelse)
+    return isinstance(node, ast.Constant) and type(node.value) is int and node.value == 2
 
 
 def printing_helpers(tree: ast.AST) -> set[str]:
@@ -330,6 +347,9 @@ def source_problems(source: str, piece: str, helpers: dict[str, set[str]]) -> li
     out: list[str] = []
     called = {id(n.func): n for n in ast.walk(tree) if isinstance(n, ast.Call)}
     helper_params: set[int] = set()
+    twos = {t.id for n in ast.walk(tree) if isinstance(n, ast.Assign) and _is_two(n.value)
+            for t in n.targets if isinstance(t, ast.Name)}
+    unparsed = 0
     for node in ast.walk(tree):
         if isinstance(node, ast.FunctionDef) and node.name in own:
             first = node.args.args[0].arg
@@ -363,17 +383,24 @@ def source_problems(source: str, piece: str, helpers: dict[str, set[str]]) -> li
                 out.append(f"{line}: uses {text} other than by calling emit")
         if isinstance(node, ast.Call):
             func = ast.unparse(node.func)
-            if (func.split(".")[-1] in ("exit", "_exit", "SystemExit")
-                    and any(isinstance(a, ast.Constant) and a.value == 2 for a in node.args)):
+            if func.split(".")[-1] in ("exit", "_exit", "SystemExit") and any(
+                    _is_two(a) or isinstance(a, ast.Name) and a.id in twos for a in node.args):
                 out.append(f"{line}: exits 2")
+            if _is_emit(node) or func in callers:
+                given = ast.unparse(node.args[1]) if len(node.args) > 1 else ""
+                unparsed += given == "None"
+                if given not in PAYLOADS and not (given == "None" and piece in NO_PAYLOAD):
+                    out.append(f"{line}: {func} is not given the call's payload")
             if (_is_emit(node) or func in callers) and not name_ok(node.args[0] if node.args else None):
                 out.append(f"{line}: {func} is not given this guard's own name")
             if func.split(".")[-1] == "Watchdog" and not name_ok(
                     next((k.value for k in node.keywords if k.arg == "guard"), None)):
                 out.append(f"{line}: Watchdog is not given this guard's own name")
-        if isinstance(node, ast.FunctionDef) and node.name == "main":
-            out += [f"{r.lineno}: main returns 2" for r in ast.walk(node)
-                    if isinstance(r, ast.Return) and isinstance(r.value, ast.Constant) and r.value.value == 2]
+        if isinstance(node, ast.Return) and (
+                _is_two(node.value) or isinstance(node.value, ast.Name) and node.value.id in twos):
+            out.append(f"{line}: returns 2, which an exit would make a refusal")
+    if unparsed > 1:
+        out.append(f"{unparsed} answers are given no payload")
     return out
 
 
@@ -404,6 +431,14 @@ class EveryGuard(unittest.TestCase):
                 "sys.exit(2)",
                 "raise SystemExit(2)",
                 "return 2",
+                "return 2 if payload else 0",
+                "sys.exit(2 if payload else 0)",
+                "rc = 2; return rc",
+                "BLOCK = 2; sys.exit(BLOCK)",
+                "def deny():\n        return 2\n    return deny()",
+                'refusal_record.emit("planted", None, out)',
+                'refusal_record.emit("planted", other, out)',
+                'pre._deny("planted", None, "r")',
                 "from refusal_record import emit",
                 "import refusal_record as r",
                 "say = refusal_record.emit",

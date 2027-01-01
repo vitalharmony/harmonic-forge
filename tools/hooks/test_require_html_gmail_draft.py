@@ -4,10 +4,13 @@ each case runs the hook as a subprocess on a crafted payload; nothing calls Gmai
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import unittest
 from pathlib import Path
+
+os.environ["HARMONIC_FORGE_TESTING"] = "1"  # the guards it starts never write the real refusal log
 
 HOOK = Path(__file__).resolve().parent / "require_html_gmail_draft.py"
 

@@ -10,6 +10,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+os.environ["HARMONIC_FORGE_TESTING"] = "1"  # the guards it starts never write the real refusal log
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import block_gate_and_write_same_command as hook

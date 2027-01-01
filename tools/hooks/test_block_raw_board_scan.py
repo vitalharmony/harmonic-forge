@@ -8,10 +8,13 @@ which no library default can reach in advance. A shell command is where that
 becomes visible.
 """
 import json
+import os
 import subprocess
 import sys
 import unittest
 from pathlib import Path
+
+os.environ["HARMONIC_FORGE_TESTING"] = "1"  # the guards it starts never write the real refusal log
 
 HOOK = Path(__file__).parent / "block_raw_board_scan.py"
 

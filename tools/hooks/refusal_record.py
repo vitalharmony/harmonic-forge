@@ -16,8 +16,9 @@ tool's input or the refusal's reason.
 
 The answer is always out first, so a record can never change it. Two rows for
 one call are correct when two registrations or two guards refuse it: count
-calls by `tuid`. Nothing prunes the log. `test_refusal_record.py` fails when a
-guard prints an answer any other way.
+calls by `tuid`. Nothing prunes the log. A write cut short, as by a full disk,
+also spoils the row after it, so a reader skips a line it cannot parse.
+`test_refusal_record.py` fails when a guard prints an answer any other way.
 
 At load this imports only `json` and `sys`: guards that must keep working when
 a shared module is broken import it at their refusal.
@@ -83,9 +84,11 @@ def _record(guard: str, payload: object, decision: str) -> None:
 
 
 def _test_targets_real_log(path) -> bool:
-    """`gate_receipt._test_targets_real_store`'s rule: a test process never
-    appends to the account's real log, found from the password database so it
-    does not move with `$HOME`."""
+    """`gate_receipt._test_targets_real_store`'s rule: a test never appends to
+    the account's real log, found from the password database so it does not move
+    with `$HOME`. A guard that a test starts is known only by the inherited
+    `HARMONIC_FORGE_TESTING=1`, which the test runner sets, and so does each
+    test file that starts one when it is run directly."""
     import os
     import pwd
     from pathlib import Path

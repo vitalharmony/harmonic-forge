@@ -20,6 +20,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+os.environ["HARMONIC_FORGE_TESTING"] = "1"  # the guards it starts never write the real refusal log
+
 HOOK_DIR = Path(__file__).resolve().parent
 GATE = HOOK_DIR / "batch_gate.py"
 IRREVERSIBLE = HOOK_DIR / "block_irreversible_ops.py"

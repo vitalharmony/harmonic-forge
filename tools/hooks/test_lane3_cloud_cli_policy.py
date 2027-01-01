@@ -8,10 +8,13 @@ gate should have hit instead.
 """
 
 import json
+import os
 import subprocess
 import sys
 import unittest
 from pathlib import Path
+
+os.environ["HARMONIC_FORGE_TESTING"] = "1"  # the guards it starts never write the real refusal log
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
