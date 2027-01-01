@@ -765,7 +765,7 @@ id = "R-0087"
 file = "rules/universal-claude.md"
 anchor = "tool-use-safeguards"
 statement = "Before merging any PR, check for a stacked child PR based on it and retarget first, because every merge deletes the branch and closes the child."
-text_sha = "29dd1f7e8e917103"
+text_sha = "4ff400c9973c2fd3"
 hooks = []
 
 [[rule]]
