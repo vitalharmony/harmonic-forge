@@ -15,11 +15,12 @@ It catches a mistake, not a forgery: every lane posts as the same account, so a 
 shows what was approved and not who decided it. It does not see:
 - a protection weakened another way: a wiring row removed, `needs` or `allows_on_crash`
   added, `file` pointed at another script, a permission rule or the hook's code edited;
+- a protection moved from core to a module's manifest;
 - a later step down of a piece that is no longer a protection;
 - an old approval used again after the level was raised and the field dropped;
 - with a base that spans two approved steps, which step an approval was for: it can
   refuse then, and a fetch fixes it;
-- in CI, which reads no comment, a false reference.
+- in CI and the TE runner, which read no comment, a false reference.
 
 Exit codes: 0 nothing weakened or all of it approved; 1 refused, or nothing to compare with.
 """

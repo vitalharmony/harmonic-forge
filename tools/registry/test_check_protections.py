@@ -110,7 +110,7 @@ class Case(unittest.TestCase):
         self.comment = {"issue_url": f"https://api.github.com/repos/{C.FORGE_REPO}/issues/12",
                         "user": {"login": account}, "created_at": "2027-01-01T00:00:00Z",
                         "updated_at": "2027-01-01T00:00:00Z",
-                        "body": f"## Protection approval — {name}: {change}\r\n\r\nThe words.", **fields}
+                        "body": f"## Protection approval — {name}: {change}\n\nThe words.", **fields}
 
 
 class WhatIsWeaker(Case):
@@ -134,6 +134,25 @@ class WhatIsWeaker(Case):
         code, said = self.run_check(BASE, core())
         self.assertEqual(code, 1)
         self.assertIn("guard: removed: move its entry to [[retired]]", said)
+
+    def test_each_weakened_piece_needs_its_own_approval(self):
+        for approved, bare in (("guard", "ours"), ("ours", "guard")):
+            with self.subTest(approved=approved):
+                self.approve("optional", name=approved)
+                row = {name: piece(name, "optional", APPROVAL if name == approved else "") for name in (approved, bare)}
+                code, said = self.run_check(BASE, {**core(row["guard"]), OPERATOR: manifest("operator", row["ours"])})
+                self.assertEqual(code, 1)
+                self.assertIn(f"{bare}: optional: no new `approval` reference", said)
+                self.assertNotIn(f"{approved}: optional:", said)
+
+    def test_a_protection_main_gained_after_the_branch_was_cut(self):
+        self.commit(BASE)
+        self.git("branch", "work")
+        self.commit(core(piece("guard"), piece("new")))
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.git("checkout", "-q", "work")
+        self.commit(BASE)
+        self.assertEqual(self.main(), (0, "check_protections: no protection weakened\n"))
 
     def test_what_is_not_weaker_passes_and_reads_nothing(self):
         for label, after in {
@@ -197,6 +216,16 @@ class WhatApproves(Case):
         code, said = self.run_check(core(piece("guard", extra=APPROVAL)), CHANGES["optional"](APPROVAL))
         self.assertEqual((code, self.reads), (1, []))
         self.assertIn("no new `approval` reference", said)
+
+    def test_a_new_reference_in_place_of_an_old_one(self):
+        self.approve("optional")
+        old = core(piece("guard", extra=APPROVAL.replace("345", "344")))
+        code, said = self.run_check(old, CHANGES["optional"](APPROVAL))
+        self.assertEqual((code, self.reads), (0, ["345"]), said)
+
+    def test_a_comment_with_windows_line_ends(self):
+        self.approve("optional", body="## Protection approval — guard: optional\r\n\r\nThe words.")
+        self.assertEqual(self.run_check(BASE, CHANGES["optional"](APPROVAL))[0], 0)
 
     def test_a_reference_of_another_form_or_repo(self):
         for text, want in (("approval = 3\n", "is not `<repo>#<issue> comment <id>`"),
@@ -297,6 +326,9 @@ class Wiring(unittest.TestCase):
             lines = [line.partition("  #")[0] for line in tasks[task]["run"].splitlines() if call in line]
             with self.subTest(task):
                 self.assertEqual(len(lines), 0 if task == "ci-check" else 1)
+                if task in ("check", "local-check"):
+                    self.assertLess(tasks[task]["run"].index(lines[0]),
+                                    tasks[task]["run"].index("check_receipt.py record"))
                 for line in lines:
                     self.assertEqual(f"{call} --offline" in line, offline)
                     run = subprocess.run(["bash", "-c", f"set -e\npython3() {{ return 1; }}\n{line}\necho went on"],
