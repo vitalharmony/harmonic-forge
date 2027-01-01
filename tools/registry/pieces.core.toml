@@ -3,10 +3,449 @@
 # validates this file. It names no repo. A name is permanent: a removed piece
 # moves to [[retired]] with its date, and its name is never used again.
 #
-# So far it holds the hooks behind typed shorthand and the start text. A hook's
-# `order` counts from 1 in file order within its event in lane_hooks.json.
+# Levels: harmonic-forge#2203. A hook's `order` counts from 1 in file order within its
+# event, in lane_hooks.json or in the list that `list` names. A lane-list registration
+# is always declared; one elsewhere only when no lane list holds the hook.
 schema = 1
 side = "core"
+
+# Hooks.
+
+[[piece]]
+name = "afk_defer"
+kind = "hook"
+file = "tools/hooks/afk_defer.py"
+level = "optional"
+codex = true
+
+[[piece.wiring]]
+event = "PreToolUse"
+list = "repo"
+order = 26
+matcher = "Bash"
+timeout = 10
+guarded = true
+
+[[piece.wiring]]
+event = "PreToolUse"
+list = "codex"
+order = 10
+matcher = "^Bash$"
+guarded = true
+
+[[piece]]
+name = "afk_toggle"
+kind = "hook"
+file = "tools/hooks/afk_toggle.py"
+level = "optional"
+codex = false
+
+[[piece.wiring]]
+event = "UserPromptSubmit"
+list = "repo"
+order = 8
+timeout = 10
+guarded = true
+
+[[piece]]
+name = "auto_ae_toggle"
+kind = "hook"
+file = "tools/hooks/auto_ae_toggle.py"
+level = "protection"
+codex = true
+
+[[piece.wiring]]
+event = "PreToolUse"
+order = 29
+matcher = "Bash|Monitor|Write|Edit|MultiEdit|NotebookEdit|CronCreate|ScheduleWakeup|RemoteTrigger"
+timeout = 10
+guarded = true
+
+[[piece.wiring]]
+event = "UserPromptSubmit"
+order = 3
+timeout = 10
+guarded = true
+
+[[piece]]
+name = "batch_consume"
+kind = "hook"
+file = "tools/hooks/batch_consume.py"
+level = "protection"
+codex = false
+machine_wide = true
+
+[[piece.wiring]]
+event = "PostToolUse"
+order = 4
+matcher = "Bash"
+timeout = 30
+guarded = true
+
+[[piece]]
+name = "batch_gate"
+kind = "hook"
+file = "tools/hooks/batch_gate.py"
+level = "protection"
+codex = true
+machine_wide = true
+
+[[piece.wiring]]
+event = "PreToolUse"
+order = 4
+matcher = "Bash"
+guarded = false
+
+[[piece]]
+name = "batch_preflight"
+kind = "hook"
+file = "tools/hooks/batch_preflight.py"
+level = "standard"
+codex = false
+
+[[piece.wiring]]
+event = "PostToolUse"
+order = 3
+matcher = "Bash"
+timeout = 60
+guarded = true
+
+[[piece]]
+name = "block_batch_stop"
+kind = "hook"
+file = "tools/hooks/block_batch_stop.py"
+level = "optional"
+codex = false
+
+[[piece.wiring]]
+event = "Stop"
+list = "repo"
+order = 1
+timeout = 10
+guarded = false
+
+[[piece]]
+name = "block_blind_repeat"
+kind = "hook"
+file = "tools/hooks/block_blind_repeat.py"
+level = "standard"
+codex = false
+
+[[piece.wiring]]
+event = "PreToolUse"
+order = 22
+matcher = "Bash"
+timeout = 5
+guarded = true
+
+[[piece]]
+name = "block_closing_keywords"
+kind = "hook"
+file = "tools/gh/block_closing_keywords.py"
+level = "protection"
+codex = true
+machine_wide = true
+
+[[piece.wiring]]
+event = "PreToolUse"
+order = 5
+matcher = "Bash"
+guarded = false
+
+[[piece]]
+name = "block_data_migration_close"
+kind = "hook"
+file = "tools/hooks/block_data_migration_close.py"
+level = "protection"
+codex = false
+
+[[piece.wiring]]
+event = "PreToolUse"
+order = 10
+matcher = "Bash"
+timeout = 25
+guarded = false
+
+[[piece]]
+name = "block_gate_and_write_same_command"
+kind = "hook"
+file = "tools/hooks/block_gate_and_write_same_command.py"
+level = "protection"
+codex = true
+
+[[piece.wiring]]
+event = "PreToolUse"
+order = 13
+matcher = "Bash"
+timeout = 10
+guarded = false
+
+[[piece]]
+name = "block_inline_prose"
+kind = "hook"
+file = "tools/hooks/block_inline_prose.py"
+level = "standard"
+codex = false
+
+[[piece.wiring]]
+event = "PreToolUse"
+order = 9
+matcher = "Bash"
+guarded = false
+
+[[piece]]
+name = "block_irreversible_ops"
+kind = "hook"
+file = "tools/hooks/block_irreversible_ops.py"
+level = "protection"
+codex = false
+machine_wide = true
+
+[[piece.wiring]]
+event = "PreToolUse"
+order = 3
+matcher = "Bash"
+guarded = false
+
+[[piece]]
+name = "block_lane1_status_claims"
+kind = "hook"
+file = "tools/hooks/block_lane1_status_claims.py"
+level = "protection"
+codex = false
+
+[[piece.wiring]]
+event = "PreToolUse"
+order = 1
+matcher = "Bash"
+guarded = false
+
+[[piece.wiring]]
+event = "PreToolUse"
+order = 25
+matcher = "Edit|Write"
+guarded = false
+
+[[piece]]
+name = "block_lane2_status_claims"
+kind = "hook"
+file = "tools/hooks/block_lane2_status_claims.py"
+level = "protection"
+codex = true
+lane_only = "it judges a Lane 2 session's own claims"
+
+[[piece.wiring]]
+event = "PreToolUse"
+order = 2
+matcher = "Bash"
+guarded = false
+
+[[piece]]
+name = "block_missing_preclose_inspection"
+kind = "hook"
+file = "tools/hooks/block_missing_preclose_inspection.py"
+level = "protection"
+codex = true
+
+[[piece.wiring]]
+event = "PreToolUse"
+order = 11
+matcher = "Bash"
+timeout = 25
+guarded = false
+
+[[piece]]
+name = "block_raw_board_scan"
+kind = "hook"
+file = "tools/hooks/block_raw_board_scan.py"
+level = "standard"
+codex = false
+
+[[piece.wiring]]
+event = "PreToolUse"
+order = 18
+matcher = "Bash"
+guarded = false
+
+[[piece]]
+name = "block_route_tightened_merge"
+kind = "hook"
+file = "tools/hooks/block_route_tightened_merge.py"
+level = "protection"
+codex = true
+
+[[piece.wiring]]
+event = "PreToolUse"
+order = 12
+matcher = "Bash"
+timeout = 25
+guarded = false
+
+[[piece]]
+name = "block_stale_script_execution"
+kind = "hook"
+file = "tools/hooks/block_stale_script_execution.py"
+level = "standard"
+codex = false
+
+[[piece.wiring]]
+event = "PreToolUse"
+order = 15
+matcher = "Bash"
+timeout = 25
+guarded = false
+
+[[piece]]
+name = "block_unbounded_poll"
+kind = "hook"
+file = "tools/hooks/block_unbounded_poll.py"
+level = "standard"
+codex = false
+
+[[piece.wiring]]
+event = "PreToolUse"
+order = 19
+matcher = "Bash"
+guarded = false
+
+[[piece]]
+name = "block_unchecked_push"
+kind = "hook"
+file = "tools/hooks/block_unchecked_push.py"
+level = "standard"
+codex = false
+
+[[piece.wiring]]
+event = "PreToolUse"
+list = "repo"
+order = 15
+matcher = "Bash"
+timeout = 30
+guarded = false
+
+[[piece]]
+name = "block_undetermined_phase_close"
+kind = "hook"
+file = "tools/hooks/block_undetermined_phase_close.py"
+level = "protection"
+codex = false
+
+[[piece.wiring]]
+event = "PreToolUse"
+order = 14
+matcher = "Bash"
+timeout = 25
+guarded = false
+
+[[piece]]
+name = "compaction_marker"
+kind = "hook"
+file = "tools/hooks/compaction_marker.py"
+level = "standard"
+codex = false
+
+[[piece.wiring]]
+event = "SessionStart"
+order = 2
+matcher = "compact"
+timeout = 10
+guarded = false
+
+[[piece]]
+name = "compaction_reload_probe"
+kind = "hook"
+file = "tools/hooks/compaction_reload_probe.py"
+level = "standard"
+codex = false
+
+[[piece.wiring]]
+event = "PreToolUse"
+order = 24
+matcher = "Bash|Read"
+timeout = 10
+guarded = false
+
+[[piece]]
+name = "deny_advisory_subagent_gh_writes"
+kind = "hook"
+file = "tools/hooks/deny_advisory_subagent_gh_writes.py"
+level = "protection"
+codex = false
+
+[[piece.wiring]]
+event = "PreToolUse"
+list = "agent"
+order = 1
+matcher = "Bash"
+guarded = false
+
+[[piece]]
+name = "deny_cross_session_contact"
+kind = "hook"
+file = "tools/hooks/deny_cross_session_contact.py"
+level = "protection"
+codex = false
+
+[[piece.wiring]]
+event = "PreToolUse"
+order = 30
+matcher = "SendMessage"
+guarded = false
+
+[[piece]]
+name = "deny_foreground_slot"
+kind = "hook"
+file = "tools/hooks/deny_foreground_slot.py"
+level = "standard"
+codex = false
+lane_only = "only a lane waits on the shared heavy-job slot"
+
+[[piece.wiring]]
+event = "PreToolUse"
+order = 23
+matcher = "Bash"
+timeout = 10
+guarded = false
+
+[[piece]]
+name = "deny_lane3_ae_self_post"
+kind = "hook"
+file = "tools/hooks/deny_lane3_ae_self_post.py"
+level = "protection"
+codex = true
+lane_only = "it judges a Lane 3 session's own posts"
+
+[[piece.wiring]]
+event = "PreToolUse"
+order = 7
+matcher = "Bash"
+guarded = false
+
+[[piece]]
+name = "enforce_gate_ci_on_raw_post"
+kind = "hook"
+file = "tools/hooks/enforce_gate_ci_on_raw_post.py"
+level = "protection"
+codex = true
+
+[[piece.wiring]]
+event = "PreToolUse"
+order = 6
+matcher = "Bash"
+guarded = false
+
+[[piece]]
+name = "enforce_handoff_owed"
+kind = "hook"
+file = "tools/hooks/enforce_handoff_owed.py"
+level = "standard"
+codex = false
+
+[[piece.wiring]]
+event = "Stop"
+order = 2
+timeout = 10
+guarded = true
 
 [[piece]]
 name = "expand_lane_shorthand"
@@ -20,6 +459,405 @@ event = "UserPromptSubmit"
 order = 1
 timeout = 25
 guarded = false
+
+[[piece]]
+name = "gate_codex_tool"
+kind = "hook"
+file = "tools/hooks/gate_codex_tool.py"
+level = "protection"
+codex = true
+
+[[piece]]
+name = "grant_ci_plan_override"
+kind = "hook"
+file = "tools/hooks/grant_ci_plan_override.py"
+level = "standard"
+codex = false
+lane_only = "it releases a check that runs only in a lane"
+
+[[piece.wiring]]
+event = "UserPromptSubmit"
+order = 10
+timeout = 10
+guarded = true
+
+[[piece]]
+name = "grant_reference"
+kind = "hook"
+file = "tools/hooks/grant_reference.py"
+level = "standard"
+codex = false
+
+[[piece.wiring]]
+event = "UserPromptSubmit"
+order = 2
+timeout = 10
+guarded = true
+
+[[piece]]
+name = "guard_gh_rest_budget"
+kind = "hook"
+file = "tools/hooks/guard_gh_rest_budget.py"
+level = "standard"
+codex = false
+
+[[piece.wiring]]
+event = "PreToolUse"
+list = "repo"
+order = 8
+matcher = "Bash"
+timeout = 15
+guarded = false
+
+[[piece]]
+name = "lane3_cloud_cli_policy"
+kind = "hook"
+file = "tools/hooks/lane3_cloud_cli_policy.py"
+level = "protection"
+codex = false
+
+[[piece.wiring]]
+event = "PreToolUse"
+order = 16
+matcher = "Bash"
+timeout = 10
+guarded = false
+
+[[piece]]
+name = "lane3_codex_write_guard"
+kind = "hook"
+file = "tools/hooks/lane3_codex_write_guard.py"
+level = "protection"
+codex = true
+
+[[piece.wiring]]
+event = "PreToolUse"
+list = "codex"
+order = 5
+matcher = "^Bash$"
+timeout = 5
+guarded = false
+
+[[piece.wiring]]
+event = "PreToolUse"
+list = "codex"
+order = 14
+matcher = "^apply_patch$"
+timeout = 5
+guarded = false
+
+[[piece]]
+name = "lane_launch_notice"
+kind = "hook"
+file = "tools/hooks/lane_launch_notice.py"
+level = "standard"
+codex = false
+lane_only = "it reports what the lane launcher did"
+
+[[piece.wiring]]
+event = "SessionStart"
+order = 4
+matcher = "startup|resume|clear|fork"
+timeout = 10
+guarded = false
+
+[[piece]]
+name = "model_tier_gate"
+kind = "hook"
+file = "tools/hooks/model_tier_gate.py"
+level = "standard"
+codex = true
+
+[[piece.wiring]]
+event = "PreToolUse"
+order = 17
+matcher = "Bash"
+timeout = 10
+guarded = false
+
+[[piece.wiring]]
+event = "PreToolUse"
+order = 26
+matcher = "Edit|Write"
+timeout = 10
+guarded = false
+
+[[piece]]
+name = "mypy_cwd_trap"
+kind = "hook"
+file = "tools/hooks/mypy_cwd_trap.py"
+level = "optional"
+codex = false
+
+[[piece.wiring]]
+event = "PreToolUse"
+order = 8
+matcher = "Bash"
+timeout = 10
+guarded = false
+
+[[piece]]
+name = "pieces_notice"
+kind = "hook"
+file = "tools/hooks/pieces_notice.py"
+level = "standard"
+codex = false
+machine_wide = true
+
+[[piece.wiring]]
+event = "SessionStart"
+list = "user"
+order = 1
+matcher = "startup|clear"
+timeout = 10
+guarded = true
+
+[[piece]]
+name = "precheck_gate"
+kind = "hook"
+file = "tools/hooks/precheck_gate.py"
+level = "protection"
+codex = false
+allows_on_crash = "every gated tool still refuses on its own when the gate cannot load"
+
+[[piece.wiring]]
+event = "PreToolUse"
+order = 20
+matcher = "Bash"
+timeout = 10
+guarded = false
+
+[[piece]]
+name = "precheck_lint"
+kind = "hook"
+file = "tools/hooks/precheck_lint.py"
+level = "standard"
+codex = false
+
+[[piece.wiring]]
+event = "PreToolUse"
+order = 21
+matcher = "Bash"
+timeout = 10
+guarded = true
+
+[[piece]]
+name = "precheck_store_guard"
+kind = "hook"
+file = "tools/hooks/precheck_store_guard.py"
+level = "protection"
+codex = false
+
+[[piece.wiring]]
+event = "PreToolUse"
+order = 27
+matcher = "Bash|Write|Edit|MultiEdit|NotebookEdit"
+timeout = 10
+guarded = false
+
+[[piece]]
+name = "prompt_marker"
+kind = "hook"
+file = "tools/hooks/prompt_marker.py"
+level = "standard"
+codex = false
+
+[[piece.wiring]]
+event = "UserPromptSubmit"
+order = 6
+timeout = 10
+guarded = true
+
+[[piece]]
+name = "provenance_prompt"
+kind = "hook"
+file = "tools/hooks/provenance_prompt.py"
+level = "standard"
+codex = false
+
+[[piece.wiring]]
+event = "UserPromptSubmit"
+order = 7
+timeout = 10
+guarded = true
+
+[[piece]]
+name = "reconcile_tasklist"
+kind = "hook"
+file = "tools/hooks/reconcile_tasklist.py"
+level = "standard"
+codex = false
+lane_only = "the task-list rules bind lane sessions"
+
+[[piece.wiring]]
+event = "UserPromptSubmit"
+order = 9
+timeout = 25
+guarded = true
+
+[[piece]]
+name = "record_failed_command"
+kind = "hook"
+file = "tools/hooks/record_failed_command.py"
+level = "standard"
+codex = false
+
+[[piece.wiring]]
+event = "PostToolUseFailure"
+order = 2
+matcher = "Bash"
+timeout = 5
+guarded = true
+
+[[piece]]
+name = "record_precheck_outcome"
+kind = "hook"
+file = "tools/hooks/record_precheck_outcome.py"
+level = "standard"
+codex = false
+
+[[piece.wiring]]
+event = "PostToolUse"
+list = "repo"
+order = 5
+matcher = "Bash"
+timeout = 5
+guarded = true
+
+[[piece.wiring]]
+event = "PostToolUseFailure"
+list = "repo"
+order = 3
+matcher = "Bash"
+timeout = 5
+guarded = true
+
+[[piece]]
+name = "record_provenance"
+kind = "hook"
+file = "tools/hooks/record_provenance.py"
+level = "standard"
+codex = false
+
+[[piece.wiring]]
+event = "PostToolUse"
+order = 2
+matcher = "Bash"
+timeout = 10
+guarded = true
+
+[[piece.wiring]]
+event = "PostToolUseFailure"
+order = 3
+matcher = "Bash"
+timeout = 10
+guarded = true
+
+[[piece]]
+name = "record_session_model"
+kind = "hook"
+file = "tools/hooks/record_session_model.py"
+level = "standard"
+codex = false
+
+[[piece.wiring]]
+event = "SessionStart"
+order = 1
+timeout = 10
+guarded = true
+
+[[piece]]
+name = "record_tasklist_post"
+kind = "hook"
+file = "tools/hooks/record_tasklist_post.py"
+level = "standard"
+codex = false
+lane_only = "the task-list rules bind lane sessions"
+
+[[piece.wiring]]
+event = "PostToolUse"
+order = 1
+matcher = "Bash"
+timeout = 90
+guarded = true
+
+[[piece.wiring]]
+event = "PostToolUseFailure"
+order = 1
+matcher = "Bash"
+timeout = 90
+guarded = true
+
+[[piece]]
+name = "report_open_dependents_on_close"
+kind = "hook"
+file = "tools/hooks/report_open_dependents_on_close.py"
+level = "optional"
+codex = false
+
+[[piece.wiring]]
+event = "PostToolUse"
+list = "repo"
+order = 4
+matcher = "Bash"
+timeout = 60
+guarded = true
+
+[[piece]]
+name = "report_red_main"
+kind = "hook"
+file = "tools/hooks/report_red_main.py"
+level = "optional"
+codex = false
+
+[[piece.wiring]]
+event = "SessionStart"
+list = "repo"
+order = 6
+matcher = "startup|resume|clear|fork"
+timeout = 20
+guarded = false
+
+[[piece]]
+name = "require_ci_plan"
+kind = "hook"
+file = "tools/hooks/require_ci_plan.py"
+level = "standard"
+codex = false
+lane_only = "only a lane builds an issue that owes a CI plan"
+
+[[piece.wiring]]
+event = "PreToolUse"
+order = 31
+matcher = "Edit|Write|MultiEdit|NotebookEdit|Bash"
+timeout = 10
+guarded = true
+
+[[piece]]
+name = "require_local_times"
+kind = "hook"
+file = "tools/hooks/require_local_times.py"
+level = "standard"
+codex = false
+
+[[piece.wiring]]
+event = "Stop"
+order = 4
+timeout = 10
+guarded = true
+
+[[piece]]
+name = "require_probed_operator_commands"
+kind = "hook"
+file = "tools/hooks/require_probed_operator_commands.py"
+level = "standard"
+codex = false
+
+[[piece.wiring]]
+event = "Stop"
+order = 3
+timeout = 10
+guarded = true
 
 [[piece]]
 name = "role_digest"
@@ -42,7 +880,238 @@ matcher = "startup|resume|clear|fork"
 timeout = 10
 guarded = false
 
-# The text role_digest.py assembles: a role's digest and the precheck card.
+[[piece]]
+name = "start_gate"
+kind = "hook"
+file = "tools/hooks/start_gate.py"
+level = "standard"
+codex = false
+
+[[piece.wiring]]
+event = "UserPromptSubmit"
+order = 8
+timeout = 10
+guarded = true
+
+[[piece.wiring]]
+event = "SessionStart"
+order = 7
+matcher = "startup|resume|clear|fork"
+timeout = 10
+guarded = true
+
+[[piece]]
+name = "surface_dry_run_failures"
+kind = "hook"
+file = "tools/hooks/surface_dry_run_failures.py"
+level = "standard"
+codex = false
+
+[[piece.wiring]]
+event = "UserPromptSubmit"
+order = 5
+timeout = 10
+guarded = true
+
+[[piece]]
+name = "tasklist_hold"
+kind = "hook"
+file = "tools/hooks/tasklist_hold.py"
+level = "standard"
+codex = false
+lane_only = "the task-list rules bind lane sessions"
+
+[[piece.wiring]]
+event = "PreToolUse"
+order = 32
+matcher = "TaskUpdate"
+timeout = 10
+guarded = false
+
+[[piece.wiring]]
+event = "PreToolUse"
+order = 33
+matcher = "TaskCreate"
+timeout = 10
+guarded = false
+
+[[piece.wiring]]
+event = "PostToolUse"
+order = 5
+matcher = "TaskCreate|TaskUpdate"
+timeout = 10
+guarded = true
+
+[[piece.wiring]]
+event = "Stop"
+order = 5
+timeout = 10
+guarded = true
+
+[[piece.wiring]]
+event = "PostToolUseFailure"
+order = 4
+matcher = "TaskUpdate"
+timeout = 10
+guarded = true
+
+[[piece]]
+name = "tier_model_stop_backstop"
+kind = "hook"
+file = "tools/hooks/tier_model_stop_backstop.py"
+level = "standard"
+codex = false
+
+[[piece.wiring]]
+event = "Stop"
+order = 1
+timeout = 25
+guarded = true
+
+[[piece]]
+name = "tier_model_trigger_check"
+kind = "hook"
+file = "tools/hooks/tier_model_trigger_check.py"
+level = "standard"
+codex = false
+lane_only = "it reads lane triggers"
+
+[[piece.wiring]]
+event = "UserPromptSubmit"
+order = 4
+timeout = 30
+guarded = true
+
+[[piece]]
+name = "tmp_pressure_notice"
+kind = "hook"
+file = "tools/hooks/tmp_pressure_notice.py"
+level = "standard"
+codex = false
+
+[[piece.wiring]]
+event = "SessionStart"
+order = 5
+matcher = "startup|resume|clear|fork"
+timeout = 10
+guarded = false
+
+[[piece]]
+name = "worktree_busy_guard"
+kind = "hook"
+file = "tools/hooks/worktree_busy_guard.py"
+level = "standard"
+codex = false
+
+[[piece.wiring]]
+event = "PreToolUse"
+order = 28
+matcher = "Bash|Write|Edit|MultiEdit|NotebookEdit"
+timeout = 10
+guarded = true
+
+[[piece]]
+name = "yield_to_operator"
+kind = "hook"
+file = "tools/hooks/yield_to_operator.py"
+level = "standard"
+codex = false
+lane_only = "it ends a lane's turn for the operator's waiting input"
+
+[[piece.wiring]]
+event = "PostToolBatch"
+order = 1
+timeout = 10
+guarded = true
+
+# Typed words.
+
+[[piece]]
+name = "word-close"
+kind = "word"
+file = "rules/lane-shorthand.md"
+level = "standard"
+codex = false
+
+[[piece]]
+name = "word-eoq"
+kind = "word"
+file = "rules/lane-shorthand.md"
+level = "standard"
+codex = false
+
+[[piece]]
+name = "word-now"
+kind = "word"
+file = "rules/lane-shorthand.md"
+level = "standard"
+codex = false
+
+[[piece]]
+name = "word-batch"
+kind = "word"
+file = "rules/lane-shorthand.md"
+level = "standard"
+codex = false
+
+[[piece]]
+name = "word-imc"
+kind = "word"
+file = "rules/lane-shorthand.md"
+level = "standard"
+codex = false
+
+[[piece]]
+name = "word-force"
+kind = "word"
+file = "rules/lane-shorthand.md"
+level = "standard"
+codex = false
+
+[[piece]]
+name = "word-park"
+kind = "word"
+file = "rules/lane-shorthand.md"
+level = "standard"
+codex = false
+
+[[piece]]
+name = "word-resume"
+kind = "word"
+file = "rules/lane-shorthand.md"
+level = "standard"
+codex = false
+
+[[piece]]
+name = "word-scan"
+kind = "word"
+file = "rules/lane-shorthand.md"
+level = "standard"
+codex = false
+
+[[piece]]
+name = "word-ui"
+kind = "word"
+file = "rules/lane-shorthand.md"
+level = "standard"
+codex = false
+
+[[piece]]
+name = "status-tokens"
+kind = "word"
+file = "rules/lane-shorthand.md"
+level = "standard"
+codex = false
+
+[[piece]]
+name = "lane-triggers"
+kind = "word"
+file = "rules/lane-shorthand.md"
+level = "standard"
+codex = false
+
+# Start text: each hook that prints at session start, with its size limit.
+
 [[piece]]
 name = "start-text"
 kind = "start-text"
@@ -50,3 +1119,543 @@ file = "tools/hooks/role_digest.py"
 level = "standard"
 codex = false
 max_chars = 10000
+
+[[piece]]
+name = "compaction_marker-text"
+kind = "start-text"
+file = "tools/hooks/compaction_marker.py"
+level = "standard"
+codex = false
+max_chars = 1500
+
+[[piece]]
+name = "lane_launch_notice-text"
+kind = "start-text"
+file = "tools/hooks/lane_launch_notice.py"
+level = "standard"
+codex = false
+lane_only = "it reports what the lane launcher did"
+max_chars = 1000
+
+[[piece]]
+name = "tmp_pressure_notice-text"
+kind = "start-text"
+file = "tools/hooks/tmp_pressure_notice.py"
+level = "standard"
+codex = false
+max_chars = 1000
+
+[[piece]]
+name = "report_red_main-text"
+kind = "start-text"
+file = "tools/hooks/report_red_main.py"
+level = "optional"
+codex = false
+max_chars = 1500
+
+[[piece]]
+name = "start_gate-text"
+kind = "start-text"
+file = "tools/hooks/start_gate.py"
+level = "standard"
+codex = false
+max_chars = 1500
+
+[[piece]]
+name = "pieces_notice-text"
+kind = "start-text"
+file = "tools/hooks/pieces_notice.py"
+level = "standard"
+codex = false
+max_chars = 800
+
+# Rules.
+
+[[piece]]
+name = "backend-python"
+kind = "rule"
+file = "rules/backend-python.md"
+level = "optional"
+codex = true
+
+[[piece]]
+name = "code-standard"
+kind = "rule"
+file = "rules/code-standard.md"
+level = "standard"
+codex = true
+
+[[piece]]
+name = "cross-family-review"
+kind = "rule"
+file = "rules/cross-family-review.md"
+level = "standard"
+codex = true
+
+[[piece]]
+name = "frontend-typescript"
+kind = "rule"
+file = "rules/frontend-typescript.md"
+level = "optional"
+codex = true
+
+[[piece]]
+name = "frontend-ui-golden-path"
+kind = "rule"
+file = "rules/frontend-ui-golden-path.md"
+level = "standard"
+codex = true
+
+[[piece]]
+name = "lane-shorthand"
+kind = "rule"
+file = "rules/lane-shorthand.md"
+level = "standard"
+codex = true
+
+[[piece]]
+name = "lane-tooling-reference"
+kind = "rule"
+file = "rules/lane-tooling-reference.md"
+level = "standard"
+codex = true
+
+[[piece]]
+name = "testing-gate"
+kind = "rule"
+file = "rules/testing-gate.md"
+level = "standard"
+codex = true
+
+[[piece]]
+name = "universal-agent"
+kind = "rule"
+file = "rules/universal-agent.md"
+level = "standard"
+codex = true
+
+[[piece]]
+name = "universal-claude"
+kind = "rule"
+file = "rules/universal-claude.md"
+level = "standard"
+codex = true
+
+[[piece]]
+name = "universal-lane1"
+kind = "rule"
+file = "rules/universal-lane1.md"
+level = "standard"
+codex = true
+
+# Skills and agents.
+
+[[piece]]
+name = "afk"
+kind = "skill"
+file = "skills/afk/SKILL.md"
+level = "optional"
+codex = false
+
+[[piece]]
+name = "auto-ae"
+kind = "skill"
+file = "skills/auto-ae/SKILL.md"
+level = "standard"
+codex = false
+
+[[piece]]
+name = "bounded-scan"
+kind = "skill"
+file = "skills/bounded-scan/SKILL.md"
+level = "standard"
+codex = false
+
+[[piece]]
+name = "impl-worktree"
+kind = "skill"
+file = "skills/impl-worktree/SKILL.md"
+level = "standard"
+codex = false
+
+[[piece]]
+name = "lane3-gate-platform"
+kind = "skill"
+file = "skills/lane3-gate-platform/SKILL.md"
+level = "protection"
+codex = false
+needs = ["fact:lane-3"]
+
+[[piece]]
+name = "preclose-check"
+kind = "skill"
+file = "skills/preclose-check/SKILL.md"
+level = "standard"
+codex = false
+
+[[piece]]
+name = "protocol-failure"
+kind = "skill"
+file = "skills/protocol-failure/SKILL.md"
+level = "standard"
+codex = false
+
+[[piece]]
+name = "release"
+kind = "skill"
+file = "skills/release/SKILL.md"
+level = "optional"
+codex = false
+needs = ["file:.claude/release.config.json"]
+
+[[piece]]
+name = "split-file"
+kind = "skill"
+file = "skills/split-file/SKILL.md"
+level = "standard"
+codex = false
+
+[[piece]]
+name = "sprint-plan"
+kind = "skill"
+file = "skills/sprint-plan/SKILL.md"
+level = "optional"
+codex = false
+needs = ["file:.claude/sprint-plan.config.json"]
+
+[[piece]]
+name = "verification-gate"
+kind = "skill"
+file = "skills/verification-gate/SKILL.md"
+level = "optional"
+codex = false
+needs = ["file:.claude/verification-gate.config.json"]
+
+[[piece]]
+name = "pitch-inspection"
+kind = "agent"
+file = "agents/pitch-inspection.md"
+level = "standard"
+codex = false
+
+[[piece]]
+name = "preclose-inspection"
+kind = "agent"
+file = "agents/preclose-inspection.md"
+level = "standard"
+codex = false
+
+[[piece]]
+name = "product-strategy"
+kind = "agent"
+file = "agents/product-strategy.md"
+level = "standard"
+codex = false
+
+[[piece]]
+name = "sticky-wicket"
+kind = "agent"
+file = "agents/sticky-wicket.md"
+level = "standard"
+codex = false
+
+# Git hooks.
+
+[[piece]]
+name = "post-checkout"
+kind = "git-hook"
+file = ".githooks/post-checkout"
+level = "standard"
+codex = false
+
+[[piece]]
+name = "post-merge"
+kind = "git-hook"
+file = ".githooks/post-merge"
+level = "standard"
+codex = false
+
+[[piece]]
+name = "pre-commit"
+kind = "git-hook"
+file = ".githooks/pre-commit"
+level = "protection"
+codex = false
+
+[[piece]]
+name = "pre-push"
+kind = "git-hook"
+file = ".githooks/pre-push"
+level = "standard"
+codex = false
+
+[[piece]]
+name = "check_receipt"
+kind = "git-hook"
+file = "tools/hooks/check_receipt.py"
+level = "standard"
+codex = false
+
+# Mods, tasks, CI, permission rules.
+
+[[piece]]
+name = "approval-mod"
+kind = "mod"
+file = "tools/approval/mod/hooks/hooks.json"
+level = "protection"
+codex = false
+
+[[piece]]
+name = "route-floor-mod"
+kind = "mod"
+file = "tools/routing/mod/hooks/hooks.json"
+level = "standard"
+codex = false
+
+[[piece]]
+name = "task-l1-post"
+kind = "task"
+file = "mise.toml"
+level = "standard"
+codex = false
+
+[[piece]]
+name = "task-lane-comment"
+kind = "task"
+file = "mise.toml"
+level = "standard"
+codex = false
+
+[[piece]]
+name = "task-gate-checkout"
+kind = "task"
+file = "mise.toml"
+level = "standard"
+codex = false
+
+[[piece]]
+name = "task-lane3-begin"
+kind = "task"
+file = "mise.toml"
+level = "standard"
+codex = false
+
+[[piece]]
+name = "task-lane3-end"
+kind = "task"
+file = "mise.toml"
+level = "standard"
+codex = false
+
+[[piece]]
+name = "task-check"
+kind = "task"
+file = "mise.toml"
+level = "standard"
+codex = false
+
+[[piece]]
+name = "ci-verify"
+kind = "ci"
+file = ".github/workflows/ci.yml"
+level = "protection"
+codex = false
+committed = true
+
+[[piece]]
+name = "rm-rf-deny"
+kind = "permission"
+file = ".claude/settings.json"
+level = "protection"
+codex = false
+deny = ["Bash(rm -rf /)", "Bash(rm -rf / *)", "Bash(rm -rf ~*)", "Bash(rm -rf $HOME*)", "Bash(rm -rf /home*)", "Bash(rm -rf /etc*)", "Bash(rm -rf /usr*)", "Bash(rm -rf /var*)", "Bash(rm -rf /boot*)"]
+
+[[piece]]
+name = "repl-ask"
+kind = "permission"
+file = "tools/lane/lane_hooks.json"
+level = "protection"
+codex = false
+ask = ["REPL"]
+
+# Files in a piece folder that are not pieces.
+
+[[not_piece]]
+files = "tools/hooks/test_*.py"
+reason = "tests of the hooks"
+
+[[not_piece]]
+files = "tools/hooks/testdata"
+reason = "data for the hook tests"
+
+[[not_piece]]
+files = "tools/hooks/fixtures"
+reason = "data for the hook tests"
+
+[[not_piece]]
+files = "tools/hooks/_ac4_check.py"
+reason = "a check that one hook test runs"
+
+[[not_piece]]
+files = "tools/hooks/batch_auth.py"
+reason = "the BATCH grant store that the merge and close hooks share"
+
+[[not_piece]]
+files = "tools/hooks/batch_context.py"
+reason = "a helper that names the batch a denial interrupted"
+
+[[not_piece]]
+files = "tools/hooks/batch_provenance.py"
+reason = "a helper that tests whether a prompt may mint a grant"
+
+[[not_piece]]
+files = "tools/hooks/blind_repeat.py"
+reason = "the decision behind block_blind_repeat"
+
+[[not_piece]]
+files = "tools/hooks/close_gate.py"
+reason = "the decision that the close and merge hooks share"
+
+[[not_piece]]
+files = "tools/hooks/codex_lane2_main_checkout.py"
+reason = "a rule that lane3_codex_write_guard applies"
+
+[[not_piece]]
+files = "tools/hooks/consent_ticket.py"
+reason = "the ticket store that the close gate and the gh shim share"
+
+[[not_piece]]
+files = "tools/hooks/gh_argv.py"
+reason = "the gh command classifier that the close and merge hooks share"
+
+[[not_piece]]
+files = "tools/hooks/gh_argv_adapters.py"
+reason = "adapters over the gh command classifier"
+
+[[not_piece]]
+files = "tools/hooks/gh_segment.py"
+reason = "a helper that tells whether a command is one gh call"
+
+[[not_piece]]
+files = "tools/hooks/gh_traffic.py"
+reason = "a reader of the gh commands that the lane tools send, for tests"
+
+[[not_piece]]
+files = "tools/hooks/handoff_owed.py"
+reason = "the store behind enforce_handoff_owed"
+
+[[not_piece]]
+files = "tools/hooks/hook_forge_root.py"
+reason = "a helper that finds the forge root"
+
+[[not_piece]]
+files = "tools/hooks/hook_identity.py"
+reason = "a helper that picks a project's GitHub account"
+
+[[not_piece]]
+files = "tools/hooks/hook_watchdog.py"
+reason = "a helper that limits how long a hook runs"
+
+[[not_piece]]
+files = "tools/hooks/main_checkout_discard.py"
+reason = "a rule that block_lane1_status_claims applies"
+
+[[not_piece]]
+files = "tools/hooks/operator_queue.py"
+reason = "the reader behind yield_to_operator"
+
+[[not_piece]]
+files = "tools/hooks/park_grant.py"
+reason = "the store behind the PARK word"
+
+[[not_piece]]
+files = "tools/hooks/release_grant.py"
+reason = "the store behind the /release approval"
+
+[[not_piece]]
+files = "tools/hooks/repos.py"
+reason = "a helper that reads the repo letters"
+
+[[not_piece]]
+files = "tools/hooks/route_floor_marker.py"
+reason = "a marker that the route-floor mod and the tier hooks share"
+
+[[not_piece]]
+files = "tools/hooks/scan_grant.py"
+reason = "the store behind the SCAN word"
+
+[[not_piece]]
+files = "tools/hooks/session_model.py"
+reason = "a helper that reads the session's model"
+
+[[not_piece]]
+files = "tools/hooks/shell_parse.py"
+reason = "the shell parser that the hooks share"
+
+[[not_piece]]
+files = "tools/hooks/stale_worktrees.py"
+reason = "a helper that batch_consume calls after a merge"
+
+[[not_piece]]
+files = "tools/hooks/tasklist_owed.py"
+reason = "the store behind the task-list hooks"
+
+[[not_piece]]
+files = "tools/hooks/turn_question.py"
+reason = "a helper that finds a question at the end of a turn"
+
+[[not_piece]]
+files = "tools/hooks/worktree_issue.py"
+reason = "a helper that names the issue a worktree builds"
+
+[[not_piece]]
+files = "tools/hooks/gen_gh_flag_table.py"
+reason = "a developer script that writes gh_flag_table.json"
+
+[[not_piece]]
+files = "tools/hooks/install_advisory_subagent_symlinks.sh"
+reason = "an install script, run by hand"
+
+[[not_piece]]
+files = "tools/hooks/verify_codex_registration.py"
+reason = "a check that the lane launcher runs before a Codex lane"
+
+[[not_piece]]
+files = "tools/hooks/gh_argv_corpus.json"
+reason = "data for the classifier's tests"
+
+[[not_piece]]
+files = "tools/hooks/gh_flag_table.json"
+reason = "data that the gh command classifier reads"
+
+[[not_piece]]
+files = "tools/hooks/user_*.json"
+reason = "the source text of two user-settings entries"
+
+[[not_piece]]
+files = "tools/hooks/remind_gate_readiness_sweep.py"
+reason = "a retired hook, kept to do nothing for old sessions"
+
+[[not_piece]]
+files = "tools/hooks/deny_bare_cd.py"
+reason = "a hook that no list wires, though R-0349 still says it enforces that rule"
+
+[[not_piece]]
+files = "rules/digests/*"
+reason = "the parts that role_digest builds the start text from"
+
+[[not_piece]]
+files = "skills/_stub"
+reason = "a test skill"
+
+[[not_piece]]
+files = ".github/workflows/adopter.yml"
+reason = "it serves this repo only"
+
+[[not_piece]]
+files = ".github/workflows/infographic.yml"
+reason = "it serves this repo only"
+
+[[not_piece]]
+files = ".github/workflows/merge-record.yml"
+reason = "it serves this repo only"

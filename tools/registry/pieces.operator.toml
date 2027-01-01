@@ -1,6 +1,194 @@
 # The operator-only piece manifest (harmonic-forge#2217), in the format
-# `tools/registry/pieces.py` holds. It is empty until the operator hooks are
-# declared; only this manifest may be.
+# `tools/registry/pieces.py` holds. An adopter's machine gets none of these. A hook's
+# `order` counts within its event in lane_hooks.operator.json.
 schema = 1
 side = "operator"
-piece = []
+
+# Hooks.
+
+[[piece]]
+name = "belt_wakeup"
+kind = "hook"
+file = "tools/hooks/belt_wakeup.py"
+level = "standard"
+codex = false
+
+[[piece.wiring]]
+event = "SessionStart"
+order = 2
+matcher = "startup|resume|clear|fork"
+timeout = 10
+guarded = false
+
+[[piece]]
+name = "deny_retired_belt_sweep"
+kind = "hook"
+file = "tools/hooks/deny_retired_belt_sweep.py"
+level = "standard"
+codex = false
+
+[[piece.wiring]]
+event = "PreToolUse"
+order = 2
+matcher = "Monitor|CronCreate|Skill|Bash|Write|Edit|MultiEdit|NotebookEdit"
+guarded = true
+
+[[piece]]
+name = "enforce_belt_arming"
+kind = "hook"
+file = "tools/hooks/enforce_belt_arming.py"
+level = "standard"
+codex = false
+
+[[piece.wiring]]
+event = "PreToolUse"
+order = 1
+matcher = "Monitor|CronCreate|Skill|Bash|Write|Edit|MultiEdit|NotebookEdit"
+timeout = 10
+guarded = true
+
+[[piece.wiring]]
+event = "PostToolUse"
+order = 1
+matcher = "CronCreate|CronDelete"
+timeout = 10
+guarded = true
+
+[[piece.wiring]]
+event = "PostToolUse"
+order = 2
+matcher = "CronList"
+timeout = 10
+guarded = true
+
+[[piece]]
+name = "gate_feedback_memory_write"
+kind = "hook"
+file = "tools/hooks/gate_feedback_memory_write.py"
+level = "standard"
+codex = false
+learning = true
+
+[[piece.wiring]]
+event = "PreToolUse"
+order = 3
+matcher = "Write|Edit|MultiEdit"
+timeout = 10
+guarded = true
+
+[[piece]]
+name = "grant_loop_override"
+kind = "hook"
+file = "tools/hooks/grant_loop_override.py"
+level = "standard"
+codex = false
+lane_only = "only a lane session arms the belt loop"
+
+[[piece.wiring]]
+event = "UserPromptSubmit"
+order = 1
+timeout = 10
+guarded = true
+
+[[piece]]
+name = "memory_fold_notice"
+kind = "hook"
+file = "tools/hooks/memory_fold_notice.py"
+level = "standard"
+codex = false
+lane_only = "Lane 1 owns the memory fold"
+learning = true
+
+[[piece.wiring]]
+event = "UserPromptSubmit"
+order = 2
+timeout = 15
+guarded = true
+
+[[piece.wiring]]
+event = "SessionStart"
+order = 1
+matcher = "compact"
+timeout = 15
+guarded = true
+
+[[piece.wiring]]
+event = "SessionStart"
+order = 3
+matcher = "startup|resume|clear|fork"
+timeout = 15
+guarded = true
+
+[[piece]]
+name = "require_html_gmail_draft"
+kind = "hook"
+file = "tools/hooks/require_html_gmail_draft.py"
+level = "optional"
+codex = false
+machine_wide = true
+
+[[piece.wiring]]
+event = "PreToolUse"
+list = "user"
+order = 1
+matcher = "mcp__.*__draft_gmail_message"
+guarded = false
+
+# Start text: each hook that prints at session start, with its size limit.
+
+[[piece]]
+name = "memory_fold_notice-text"
+kind = "start-text"
+file = "tools/hooks/memory_fold_notice.py"
+level = "standard"
+codex = false
+lane_only = "Lane 1 owns the memory fold"
+max_chars = 800
+
+[[piece]]
+name = "belt_wakeup-text"
+kind = "start-text"
+file = "tools/hooks/belt_wakeup.py"
+level = "standard"
+codex = false
+max_chars = 700
+
+# Skills and agents.
+
+[[piece]]
+name = "belt-and-suspenders"
+kind = "skill"
+file = "skills/belt-and-suspenders/SKILL.md"
+level = "standard"
+codex = false
+
+[[piece]]
+name = "corpus-review"
+kind = "skill"
+file = "skills/corpus-review/SKILL.md"
+level = "optional"
+codex = false
+
+[[piece]]
+name = "memory-triage"
+kind = "skill"
+file = "skills/memory-triage/SKILL.md"
+level = "optional"
+codex = false
+learning = true
+
+[[piece]]
+name = "ai-review-queue-synthesis"
+kind = "agent"
+file = "agents/ai-review-queue-synthesis.md"
+level = "optional"
+codex = false
+
+# The status line.
+
+[[piece]]
+name = "statusline-compaction"
+kind = "status-line"
+file = "tools/hooks/statusline_compaction.py"
+level = "optional"
+codex = false
