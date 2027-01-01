@@ -152,13 +152,13 @@ Grammar: **`FORCE` + issue key + optional mode + `:` + reason**. Seven modes:
 | `FORCE F1756 rebase <sha>: <reason>` | `rebase`, bound to the full typed SHA | one hostile-author `--rebase-verdict` at it |
 | `FORCE F1565 ci-outage <sha>: <reason>` | `ci-outage`, bound to the full typed SHA | one AE at it while CI is pending or absent |
 
-Meaning: each line authorizes the one override its row names, for an operator-typed first line passing R-0117, and each override consumes the grant of its own mode.
+Meaning: each line authorizes the one override its row names. The hook writes one grant per issue, for one hour, only for an operator-typed first line passing R-0117, and each override requires and consumes the grant of its own mode.
 
 ## `PARK` — the operator lets an open issue leave a lane's task list
 
 Grammar: **`PARK` + issue key, optionally `:` + reason**, e.g. `PARK H2621: on pause`.
 
-Meaning: the session may complete or delete that current-release issue's last task-list entry once, which R-0413 otherwise holds until it closes.
+Meaning: the session may complete or delete that current-release issue's last task-list entry once, which R-0413 otherwise holds until it closes. The hook writes the one-hour grant only for an operator-typed first line passing R-0117 in a LANE-set session, bound to that session and that key.
 
 ## `RESUME` — the operator restarts a session after `/clear`
 
@@ -192,7 +192,7 @@ Grammar: **`UI` + issue key + optional digest + `:` + reason**, in a repo whose 
 | `UI H2615: <reason>` | `## UI plan grant — H2615` on the issue | a handoff declaring a UI change |
 | `UI H2615 <digest>: <reason>` | `## UI grant — H2615` on the one open PR naming H2615 at that digest | that PR's merge at that head digest |
 
-Meaning: a recorded plan grant lets a handoff declare a UI change, and a recorded merge grant lets the PR's required `ui-approval` status pass at that head digest.
+Meaning: the hook writes a pending grant only for an operator-typed first line passing R-0117 in Lane 1. Once recorded, a plan grant lets a handoff declare a UI change, and a merge grant lets the PR's required `ui-approval` status pass at that head digest.
 
 ## Operator → lane triggers
 
