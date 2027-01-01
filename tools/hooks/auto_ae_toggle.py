@@ -316,8 +316,9 @@ def guard(payload: dict) -> str | None:
     return None
 
 
-def _emit(obj: dict) -> None:
-    print(json.dumps(obj))
+def _emit(payload: dict, obj: dict) -> None:
+    import refusal_record  # at the refusal: this guard loads only the standard library
+    refusal_record.emit("auto_ae_toggle", payload, obj)
 
 
 def main() -> int:
@@ -336,18 +337,18 @@ def main() -> int:
         except Exception as exc:  # fail closed on the guard
             reason = f"auto-AE guard could not inspect this call ({type(exc).__name__}); denied"
         if reason:
-            _emit({"hookSpecificOutput": {"hookEventName": "PreToolUse",
-                                          "permissionDecision": "deny",
-                                          "permissionDecisionReason": reason}})
+            _emit(payload, {"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                                                   "permissionDecision": "deny",
+                                                   "permissionDecisionReason": reason}})
         return 0
     try:
         message = toggle(payload, os.environ.get("LANE"), os.environ.get("CLAUDE_CODE_ENTRYPOINT"))
     except Exception as exc:  # fail closed: nothing written
         message = f"auto-AE: nothing changed ({type(exc).__name__})."
     if message:
-        _emit({"systemMessage": message,
-               "hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
-                                      "additionalContext": message}})
+        _emit(payload, {"systemMessage": message,
+                        "hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
+                                               "additionalContext": message}})
     return 0
 
 

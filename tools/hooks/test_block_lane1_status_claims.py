@@ -13,6 +13,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+os.environ["HARMONIC_FORGE_TESTING"] = "1"  # the guards it starts never write the real refusal log
+
 sys.path.insert(0, str(Path(__file__).parent))
 import block_lane1_status_claims as m
 

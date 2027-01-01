@@ -43,15 +43,17 @@ def decide(payload: object) -> str | None:
 
 def main() -> None:
     try:
-        reason = decide(json.loads(sys.stdin.read()))
+        payload = json.loads(sys.stdin.read())
+        reason = decide(payload)
     except Exception:  # fail open, see the module docstring
         sys.exit(0)
     if reason:
-        print(json.dumps({"hookSpecificOutput": {
+        import refusal_record  # at the refusal: this guard loads only the standard library
+        refusal_record.emit("require_html_gmail_draft", payload, {"hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": "deny",
             "permissionDecisionReason": reason,
-        }}))
+        }})
     sys.exit(0)
 
 

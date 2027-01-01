@@ -30,6 +30,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from shell_parse import command_segments  # (harmonic-forge#167)
+import refusal_record
 
 # python[3]?, uv run, poetry run prefixes before the real command word --
 # the "improvised invocation" shapes this hook exists to catch, alongside
@@ -157,7 +158,7 @@ def main() -> None:
     command = (payload.get("tool_input") or {}).get("command", "")
     payload_cwd = payload.get("cwd")
     try:
-        print(json.dumps(decision(command, payload_cwd)))
+        refusal_record.emit("mypy_cwd_trap", payload, decision(command, payload_cwd))
     except Exception:
         print(json.dumps({}))  # fail open on any unexpected error
 

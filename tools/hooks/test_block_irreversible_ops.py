@@ -26,10 +26,13 @@ now covers only `git clean -fd`/`-xfd`. Their tests moved to
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import unittest
 from pathlib import Path
+
+os.environ["HARMONIC_FORGE_TESTING"] = "1"  # the guards it starts never write the real refusal log
 
 HOOK = Path(__file__).resolve().parent / "block_irreversible_ops.py"
 sys.path.insert(0, str(HOOK.parent))

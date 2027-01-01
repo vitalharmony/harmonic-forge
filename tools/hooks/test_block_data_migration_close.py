@@ -4,11 +4,14 @@
 Every evasion the first implementation's review found is a test here.
 """
 import json
+import os
 import subprocess
 import sys
 import unittest
 from pathlib import Path
 from unittest import mock
+
+os.environ["HARMONIC_FORGE_TESTING"] = "1"  # the guards it starts never write the real refusal log
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 

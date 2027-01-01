@@ -37,6 +37,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from shell_parse import strict_segments
+import refusal_record
 
 # Loaded once at import, not per call. `gate_codex_tool.py` reuses THIS
 # instance rather than exec'ing a second copy, so there is exactly one
@@ -192,11 +193,11 @@ def main() -> int:
         return 0
     reason = denial_reason(command)
     if reason:
-        print(json.dumps({"hookSpecificOutput": {
+        refusal_record.emit("lane3_cloud_cli_policy", payload, {"hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": "deny",
             "permissionDecisionReason": reason,
-        }}))
+        }})
     return 0
 
 

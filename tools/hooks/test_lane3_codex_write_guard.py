@@ -9,11 +9,14 @@ from __future__ import annotations
 
 import ast
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+os.environ["HARMONIC_FORGE_TESTING"] = "1"  # the guards it starts never write the real refusal log
 
 HOOK_DIR = Path(__file__).resolve().parent
 GUARD = HOOK_DIR / "lane3_codex_write_guard.py"

@@ -83,13 +83,18 @@ assert _ae_sweep_spec and _ae_sweep_spec.loader
 _ae_sweep_hook = importlib.util.module_from_spec(_ae_sweep_spec)
 _ae_sweep_spec.loader.exec_module(_ae_sweep_hook)
 
+# The policy module put this folder on sys.path.
+import refusal_record
 
-def deny(reason: str) -> int:
-    print(json.dumps({"hookSpecificOutput": {
+
+def deny(guard: str, payload: dict, reason: str) -> int:
+    """`guard`: the name of the guard whose rule refuses. This script also
+    applies two other guards' rules (harmonic-forge#1782)."""
+    refusal_record.emit(guard, payload, {"hookSpecificOutput": {
         "hookEventName": "PreToolUse",
         "permissionDecision": "deny",
         "permissionDecisionReason": reason,
-    }}))
+    }})
     return 0
 
 
@@ -563,11 +568,15 @@ def main() -> int:
         reason = direct_post_denial(command, cwd)
     if reason is None:
         reason = bulk_comment_read_denial(command, cwd, is_lane3)
-    if reason is None:
-        reason = cloud_cli_denial(command, is_lane3)
-    if reason is None:
-        reason = ae_sweep_self_post_denial(command, cwd)
-    return deny(reason) if reason else allow()
+    if reason:
+        return deny("gate_codex_tool", payload, reason)
+    reason = cloud_cli_denial(command, is_lane3)
+    if reason:
+        return deny("lane3_cloud_cli_policy", payload, reason)
+    reason = ae_sweep_self_post_denial(command, cwd)
+    if reason:
+        return deny("deny_lane3_ae_self_post", payload, reason)
+    return allow()
 
 
 if __name__ == "__main__":

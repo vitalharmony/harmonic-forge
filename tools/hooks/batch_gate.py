@@ -51,6 +51,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import batch_auth
+import refusal_record
 
 # harmonic-forge#1663: at module level, so the arming call stays main's first
 # statement (it was on the path only as a side effect of batch_auth's import).
@@ -91,16 +92,16 @@ def _codex() -> bool:
     return "--codex" in sys.argv[1:] or os.environ.get("LANE_AGENT") == "codex"
 
 
-def _emit(decision: str, reason: str) -> None:
+def _emit(payload: object, decision: str, reason: str) -> None:
     if decision == "ask" and _codex():
         decision, reason = "deny", reason + CODEX_NOTE
-    print(json.dumps({
+    refusal_record.emit("batch_gate", payload, {
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": decision,
             "permissionDecisionReason": reason,
         },
-    }))
+    })
 
 
 def main() -> None:
@@ -109,17 +110,20 @@ def main() -> None:
         unarmable = manifest_overlay if isinstance(manifest_overlay, _Unarmable) else None
     except Exception as exc:  # D93: an arming failure asks, never exits 1
         unarmable = _Unarmable(exc)
+    seen: dict = {}  # the payload, for the handler below (harmonic-forge#1782)
     try:
-        _gate(unarmable)
+        _gate(unarmable, seen)
     except manifest_overlay.OverlayReadRefused as exc:
-        _emit("ask", ASK_REFUSED.format(detail=exc))
+        _emit(seen.get("payload"), "ask", ASK_REFUSED.format(detail=exc))
 
 
-def _gate(unarmable: _Unarmable | None) -> None:
+def _gate(unarmable: _Unarmable | None, seen: dict | None = None) -> None:
     try:
         payload = json.load(sys.stdin)
     except Exception:
         return  # can't even read the payload -- nothing to classify, stay silent
+    if seen is not None:
+        seen["payload"] = payload
 
     # harmonic-forge#1577 reforge pass 1 fixes: a ticket lives for one Bash call
     # of the thread that minted it. Void what this session's earlier calls minted
@@ -160,28 +164,28 @@ def _gate(unarmable: _Unarmable | None) -> None:
                 text = REDIRECT_DENY
         except BaseException:  # any fault keeps the subagent text
             text = DENY_SUBAGENT
-        _emit("deny", text)
+        _emit(payload, "deny", text)
         return
     if unarmable is not None:
-        _emit("ask", ASK_REFUSED.format(
+        _emit(payload, "ask", ASK_REFUSED.format(
             detail=f"the overlay refusal could not be imported or armed ({unarmable.error})"))
         return
     decision, reason = result
     if decision == "ask" and _codex():
         # harmonic-forge#2017: refused before the mint block, so no ticket exists.
-        _emit("deny", reason + CODEX_NOTE)
+        _emit(payload, "deny", reason + CODEX_NOTE)
         return
     if decision in ("allow", "ask"):
         unmintable = _unmintable(command)
         if unmintable:
-            _emit("deny", unmintable)
+            _emit(payload, "deny", unmintable)
             return
         if not _mint_tickets(command, session, agent) and _in_lane():
             # Post-verdict check: a ticket that could not be written leaves the
             # shim nothing to spend, so the operator is never asked about it.
-            _emit("deny", DENY_UNMINTABLE)
+            _emit(payload, "deny", DENY_UNMINTABLE)
             return
-    _emit(decision, reason)
+    _emit(payload, decision, reason)
 
 
 def _in_lane() -> bool:

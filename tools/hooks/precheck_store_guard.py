@@ -237,9 +237,11 @@ def main() -> int:
     except Exception as exc:  # fail closed on the guard
         reason = f"precheck store guard could not inspect this call ({type(exc).__name__}); denied"
     if reason:
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
-                                                 "permissionDecision": "deny",
-                                                 "permissionDecisionReason": reason}}))
+        import refusal_record  # at the refusal: this guard loads only the standard library
+        refusal_record.emit("precheck_store_guard", payload, {"hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": reason}})
     return 0
 
 

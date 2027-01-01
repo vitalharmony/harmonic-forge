@@ -81,6 +81,7 @@ from compaction_marker import (
     note_reload,
     resolve_trigger,
 )
+import refusal_record
 
 #: harmonic-forge#451 JDC3. Mirrors `model_tier_gate.py`'s `LANE_MODEL`
 #: idiom: checked before anything else, and it announces itself rather than
@@ -205,7 +206,7 @@ def main() -> None:
     if not isinstance(payload, dict):
         print("{}")
         return
-    print(json.dumps(handle(payload)))
+    refusal_record.emit("compaction_reload_probe", payload, handle(payload))
 
 
 if __name__ == "__main__":

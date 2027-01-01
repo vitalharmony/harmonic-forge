@@ -1557,6 +1557,10 @@ files = "tools/hooks/hook_watchdog.py"
 reason = "a helper that limits how long a hook runs"
 
 [[not_piece]]
+files = "tools/hooks/refusal_record.py"
+reason = "a helper that prints a guard's answer and records a refusal"
+
+[[not_piece]]
 files = "tools/hooks/main_checkout_discard.py"
 reason = "a rule that block_lane1_status_claims applies"
 

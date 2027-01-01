@@ -28,6 +28,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import afk_toggle
+import refusal_record
 
 DENY_MESSAGE = ("afk: not run; the whole command is queued for the operator's return "
                 "(batch_auth would ask); "
@@ -86,9 +87,10 @@ def main() -> int:
     except Exception:  # never deny on our own failure; batch_auth still asks
         return 0
     if reason:
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
-                                                 "permissionDecision": "deny",
-                                                 "permissionDecisionReason": reason}}))
+        refusal_record.emit("afk_defer", payload, {"hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": reason}})
     return 0
 
 

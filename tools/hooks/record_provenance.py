@@ -187,7 +187,7 @@ def main() -> None:
 
     with contextlib.suppress(Exception):
         import hook_watchdog
-        watchdog = hook_watchdog.Watchdog(WATCHDOG_S, on_timeout).start()
+        watchdog = hook_watchdog.Watchdog(WATCHDOG_S, on_timeout, guard="record_provenance").start()
     try:
         box["payload"] = json.load(sys.stdin)
         record(box["payload"], watchdog, state)

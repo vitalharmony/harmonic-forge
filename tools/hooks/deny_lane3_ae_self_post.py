@@ -91,6 +91,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from shell_parse import strict_segments  # (harmonic-forge#167)
 import gh_argv  # (harmonic-forge#328: the pflag-faithful gh parser)
 import gh_segment  # (harmonic-forge#328: the one shell gate for gh calls)
+import refusal_record
 
 # Heading-anchored, not a bare substring search for "AE" — a substring
 # match would false-positive on ordinary prose that merely mentions or
@@ -303,7 +304,7 @@ def main() -> None:
         return
     command = (payload.get("tool_input") or {}).get("command", "")
     cwd = Path(payload.get("cwd") or Path.cwd())
-    print(json.dumps(decision(command, cwd)))
+    refusal_record.emit("deny_lane3_ae_self_post", payload, decision(command, cwd))
 
 
 if __name__ == "__main__":

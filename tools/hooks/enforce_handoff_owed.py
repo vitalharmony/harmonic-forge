@@ -81,6 +81,7 @@ import handoff_owed
 import operator_queue
 from handoff_owed import EXCEPTIONS, clear_command, discharge_command, outstanding
 from turn_question import asks_a_question, last_assistant_text
+import refusal_record
 
 
 def _describe(entry: dict) -> str:
@@ -181,7 +182,7 @@ def main() -> int:
         return 0
     # harmonic-forge#2140: waiting operator input lets a lane's turn end.
     if verdict == "block" and not operator_queue.yielding(payload):
-        print(json.dumps({"decision": "block", "reason": reason}))
+        refusal_record.emit("enforce_handoff_owed", payload, {"decision": "block", "reason": reason})
     return 0
 
 

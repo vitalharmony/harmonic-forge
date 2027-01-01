@@ -27,6 +27,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+os.environ["HARMONIC_FORGE_TESTING"] = "1"  # the guards it starts never write the real refusal log
+
 TOOLS = Path(__file__).resolve().parents[1]
 HOOKS = TOOLS / "hooks"
 LANE = TOOLS / "lane"

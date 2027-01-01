@@ -10,6 +10,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+os.environ["HARMONIC_FORGE_TESTING"] = "1"  # the guards it starts never write the real refusal log
+
 HERE = Path(__file__).resolve().parent
 HOOK = HERE / "grant_loop_override.py"
 GUARD = HERE / "enforce_belt_arming.py"

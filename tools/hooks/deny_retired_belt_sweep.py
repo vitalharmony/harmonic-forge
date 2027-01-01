@@ -146,7 +146,12 @@ def main() -> None:
     if not isinstance(tool_input, dict):
         print("{}")
         return
-    print(json.dumps(decision(str(tool_input.get(field) or ""))))
+    output = decision(str(tool_input.get(field) or ""))
+    if not output:
+        print("{}")
+        return
+    import refusal_record  # at the refusal: this guard loads only the standard library
+    refusal_record.emit("deny_retired_belt_sweep", payload, output)
 
 
 if __name__ == "__main__":

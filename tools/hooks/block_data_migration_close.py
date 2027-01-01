@@ -86,6 +86,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gh_argv_adapters as A
 import gh_segment
 from shell_parse import strict_segments
+import refusal_record
 
 LABEL = "data-migration"
 EXECUTED_LABEL = "migration-executed"
@@ -100,19 +101,19 @@ def _allow() -> None:
     print(json.dumps({}))
 
 
-def _deny(reason: str) -> None:
+def _deny(payload: dict, reason: str) -> None:
     # permissionDecisionReason is what the *model* sees. systemMessage is
     # only surfaced to the user, so a hook setting solely the latter
     # reports "Blocked by hook" to the agent -- which is precisely the
     # agent that then retries with a variant flag order.
-    print(json.dumps({
+    refusal_record.emit("block_data_migration_close", payload, {
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": "deny",
             "permissionDecisionReason": reason,
         },
         "systemMessage": reason,
-    }))
+    })
 
 
 def _gh(*args: str, cwd: str | None = None, repo: str | None = None) -> str | None:
@@ -300,7 +301,8 @@ def main() -> None:
         return
     # Before resolve_repo and labels_for, whose fail-open paths must not run first.
     if any(not issue for _, issue in targets):
-        _deny("Blocked: this hook cannot name or prove the issue this command "
+        _deny(data,
+              "Blocked: this hook cannot name or prove the issue this command "
               "closes, so it cannot check the data-migration label "
               f"(harmonic-forge#1498): {'; '.join(reasons)}.\n\n"
               "Name it as `gh issue close <N> --repo <owner/repo>`.\n\n"
@@ -311,7 +313,7 @@ def main() -> None:
     for explicit_repo, issue in targets:
         denied = decide_target(explicit_repo, issue, payload_cwd)
         if denied:
-            _deny(denied)
+            _deny(data, denied)
             return
 
     _allow()

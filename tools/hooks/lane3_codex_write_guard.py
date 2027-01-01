@@ -49,6 +49,7 @@ from block_lane1_status_claims import (
     interpreter_write_pairs,
     lane3_write_outside_testplan,
 )
+import refusal_record
 
 #: harmonic-forge#1529: names the configured testplan root the guard allows
 #: (or says the root is unset), never the operator's home path.
@@ -89,9 +90,9 @@ def _allow(host: str) -> dict | None:
     }
 
 
-def _emit(decision: dict | None) -> None:
+def _emit(payload: object, decision: dict | None) -> None:
     if decision is not None:
-        print(json.dumps(decision))
+        refusal_record.emit("lane3_codex_write_guard", payload, decision)
 
 
 def _host(argv: list[str]) -> str:
@@ -209,23 +210,25 @@ def bash_decision(command: str, cwd: Path, host: str) -> dict | None:
     return _allow(host)
 
 
-def _lane2_decision(host: str) -> dict | None:
+def _lane2_decision(host: str) -> tuple[object, dict | None]:
+    """The payload read, None when it cannot be, and the decision on it."""
     from codex_lane2_main_checkout import lane2_denial
+    payload = None
     try:
         payload = json.load(sys.stdin)
         tool_input = payload.get("tool_input") or {}
         command, cwd = tool_input.get("command"), payload.get("cwd")
     except (json.JSONDecodeError, ValueError, AttributeError):
-        return _allow(host)
+        return payload, _allow(host)
     if not isinstance(command, str) or not isinstance(cwd, str) or not cwd:
-        return _allow(host)
+        return payload, _allow(host)
     try:
         reason = lane2_denial(payload.get("tool_name"), command, Path(cwd),
                               apply_patch_targets, _resolve)
     except (OSError, ValueError, RuntimeError, AttributeError, TypeError):
         # Lane 2 fails OPEN on anything it cannot resolve (#840 preclose).
-        return _allow(host)
-    return _deny(reason) if reason else _allow(host)
+        return payload, _allow(host)
+    return payload, _deny(reason) if reason else _allow(host)
 
 
 def main() -> int:
@@ -234,7 +237,8 @@ def main() -> int:
     if os.environ.get("LANE") == "2":
         # harmonic-forge#840: with no sandbox, keep Codex Lane 2 out of the
         # main checkout, as Claude Lane 2 already is. Fails open.
-        _emit(_lane2_decision(host))
+        payload, decision = _lane2_decision(host)
+        _emit(payload, decision)
         return 0
 
     if os.environ.get("LANE") != "3":
@@ -244,20 +248,20 @@ def main() -> int:
         # ever gets called, so they cannot rely on that predicate's own
         # LANE gate. Allow outright here, before any parsing, so a Codex
         # Lane 1/Lane 2 session is never denied by this guard.
-        _emit(_allow(host))
+        _emit(None, _allow(host))
         return 0
 
     try:
         payload = json.load(sys.stdin)
     except (json.JSONDecodeError, ValueError):
-        _emit(_deny(
+        _emit(None, _deny(
             "Codex Lane 3 write guard: unparseable PreToolUse payload "
             "(harmonic-forge#644)."
         ))
         return 0
 
     if not isinstance(payload, dict):
-        _emit(_deny(
+        _emit(payload, _deny(
             "Codex Lane 3 write guard: PreToolUse payload must be a JSON "
             "object (harmonic-forge#644)."
         ))
@@ -267,14 +271,14 @@ def main() -> int:
     tool_input = payload.get("tool_input")
     cwd_str = payload.get("cwd")
     if not isinstance(tool_input, dict) or not isinstance(cwd_str, str) or not cwd_str:
-        _emit(_deny(
+        _emit(payload, _deny(
             "Codex Lane 3 write guard: PreToolUse payload missing cwd or "
             "tool_input (harmonic-forge#644)."
         ))
         return 0
     command = tool_input.get("command")
     if not isinstance(command, str) or not command:
-        _emit(_deny(
+        _emit(payload, _deny(
             "Codex Lane 3 write guard: PreToolUse payload missing a "
             "command string (harmonic-forge#644)."
         ))
@@ -284,7 +288,7 @@ def main() -> int:
     if tool_name == "apply_patch":
         targets = apply_patch_targets(command)
         if not targets:
-            _emit(_deny(
+            _emit(payload, _deny(
                 "Codex Lane 3 write guard: unrecognized apply_patch "
                 "payload shape, denying until parseable (harmonic-forge#644)."
             ))
@@ -292,16 +296,16 @@ def main() -> int:
         for target in targets:
             resolved = _resolve(target, cwd)
             if resolved is None or lane3_write_outside_testplan(resolved):
-                _emit(_deny())
+                _emit(payload, _deny())
                 return 0
-        _emit(_allow(host))
+        _emit(payload, _allow(host))
         return 0
 
     if tool_name == "Bash":
-        _emit(bash_decision(command, cwd, host))
+        _emit(payload, bash_decision(command, cwd, host))
         return 0
 
-    _emit(_allow(host))
+    _emit(payload, _allow(host))
     return 0
 
 

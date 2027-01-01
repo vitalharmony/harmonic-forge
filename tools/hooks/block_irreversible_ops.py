@@ -67,18 +67,19 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from shell_parse import strict_segments, strip_invocation_prefix
+import refusal_record
 
 
 def _allow() -> None:
     sys.exit(0)
 
 
-def _ask(reason: str) -> None:
-    print(json.dumps({"hookSpecificOutput": {
+def _ask(payload: dict, reason: str) -> None:
+    refusal_record.emit("block_irreversible_ops", payload, {"hookSpecificOutput": {
         "hookEventName": "PreToolUse",
         "permissionDecision": "ask",
         "permissionDecisionReason": reason,
-    }}))
+    }})
     sys.exit(0)
 
 
@@ -173,7 +174,7 @@ def main() -> None:
     concerns = find_concerns(command)
     if not concerns:
         _allow()
-    _ask(" ".join(concerns))
+    _ask(payload, " ".join(concerns))
 
 
 if __name__ == "__main__":

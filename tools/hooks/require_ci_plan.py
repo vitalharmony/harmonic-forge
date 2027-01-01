@@ -34,6 +34,7 @@ sys.path.insert(0, str(HERE.parent / "lane"))
 from ci_plan import (_git, allow_path, has_receipt, receipt_dir, receipt_path,
                      resolve_project)
 from shell_parse import command_segments, strict_segments, strip_invocation_prefix
+import refusal_record
 
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 GATE_TASKS = {"check", "ci-check", "check-full"}
@@ -202,9 +203,9 @@ def main() -> int:
               file=sys.stderr)
         return 0
     if reason:
-        print(json.dumps({"hookSpecificOutput": {
+        refusal_record.emit("require_ci_plan", payload, {"hookSpecificOutput": {
             "hookEventName": "PreToolUse", "permissionDecision": "deny",
-            "permissionDecisionReason": reason}}))
+            "permissionDecisionReason": reason}})
     return 0
 
 

@@ -10,7 +10,9 @@ and shell-hostile payloads and asserts the contract the CLI enforces:
 
   * exit code 0 or 2;
   * stdout empty or one parseable JSON value;
-  * wall time under half the handler's declared timeout (60 s when unset).
+  * wall time under half the handler's declared timeout (60 s when unset);
+  * a refusal leaves a row under the hook's own name in the scratch HOME's
+    refusal log (harmonic-forge#1782).
 
 The hook list is read from the three tracked registration files, never
 written down here, so a hook added to any of them is covered the day it is
@@ -44,11 +46,23 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 import unittest
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+for _folder in ("hooks", "precheck"):
+    sys.path.insert(0, str(ROOT / "tools" / _folder))
+
+import decision_row  # noqa: E402
+import refusal_record  # noqa: E402
+
+#: Script file -> the guard's permanent name.
+PIECE_NAMES = {p["file"]: p["name"] for side in ("core", "operator") for p in tomllib.loads(
+    (ROOT / "tools" / "registry" / f"pieces.{side}.toml").read_text(encoding="utf-8"))["piece"]
+    if p["kind"] == "hook"}
 #: The three tracked registration files (the same set test_lane_hookset pins).
 REGISTRATION_FILES = (
     ROOT / ".claude" / "settings.json",
@@ -194,8 +208,9 @@ class CrashContract(unittest.TestCase):
         cwd = self.repos.get(cwd_kind, self.cwd)
         if deleted_cwd:
             cwd = Path(tempfile.mkdtemp(dir=self.tmp))
+        call = f"toolu_{uuid.uuid4().hex}"
         body = {"session_id": "crash-contract", "transcript_path": str(self.home / "t.jsonl"),
-                "cwd": str(cwd), "hook_event_name": "PreToolUse", "tool_use_id": "toolu_1",
+                "cwd": str(cwd), "hook_event_name": "PreToolUse", "tool_use_id": call,
                 "permission_mode": "default", **payload}
         argv = [sys.executable, str(script)]
         if deleted_cwd:
@@ -213,15 +228,27 @@ class CrashContract(unittest.TestCase):
         if done.returncode not in (0, 2):
             tail = (done.stderr.strip().splitlines() or [""])[-1]
             problems.append(f"exit {done.returncode}: {tail[:200]}")
-        out = done.stdout.strip()
+        out, refused = done.stdout.strip(), done.returncode == 2
         if out:
             try:
-                json.loads(out)
+                refused = refusal_record.refusal(json.loads(out)) is not None or refused
             except ValueError:
                 problems.append(f"stdout is not JSON: {out[:120]!r}")
+        name = PIECE_NAMES.get(str(script.relative_to(ROOT)))
+        if refused and not self._recorded(call, name):
+            problems.append(f"refused with no record under {name}")
         if elapsed >= limit:
             problems.append(f"took {elapsed:.1f}s, limit {limit:.1f}s")
         return "; ".join(problems) or None
+
+    def _recorded(self, call: str, name: str | None) -> bool:
+        """Whether the scratch HOME's log holds a row for this call and guard."""
+        log = self.home / ".claude" / "state" / "refusals" / "refusals.jsonl"
+        if not log.is_file():
+            return False
+        rows = [decision_row.parse_line(line) for line in log.read_bytes().splitlines()]
+        return any(isinstance(row, dict) and row.get("guard") == name
+                   and row.get("tuid") == decision_row.digest(call) for row in rows)
 
     def test_the_hook_list_is_read_from_the_registration_files(self):
         hooks = keyed_hooks()

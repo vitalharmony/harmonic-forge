@@ -9,12 +9,15 @@ every `.codex/hooks.json` wires it, so an allow is silence.
 """
 from __future__ import annotations
 
+import os
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
 from test_lane3_codex_write_guard import apply_patch_payload, bash_payload, decision, run_guard
+
+os.environ["HARMONIC_FORGE_TESTING"] = "1"  # the guards it starts never write the real refusal log
 
 
 def patch(op: str, path: Path) -> str:

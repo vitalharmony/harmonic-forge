@@ -37,6 +37,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from block_lane1_status_claims import command_segments, is_direct_transport
+import refusal_record
 
 
 def _is_issue_filing_command(segment: list[str]) -> bool:
@@ -207,7 +208,7 @@ def main() -> None:
         return
     command = (payload.get("tool_input") or {}).get("command", "")
     cwd = Path(payload.get("cwd") or Path.cwd())
-    print(json.dumps(decision(command, cwd)))
+    refusal_record.emit("block_lane2_status_claims", payload, decision(command, cwd))
 
 
 if __name__ == "__main__":

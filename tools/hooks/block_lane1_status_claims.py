@@ -116,6 +116,7 @@ import roots  # (harmonic-forge#1529: total, never raises)
 import gh_argv  # (harmonic-forge#328: the pflag-faithful gh parser)
 import gh_segment  # (harmonic-forge#328: the one shell gate for gh calls)
 from main_checkout_discard import discard_refusal  # (harmonic-forge#303)
+import refusal_record
 
 # harmonic-forge#328: the closing-keyword match is adopted from
 # block_closing_keywords.py rather than kept as a third copy. Loaded by path,
@@ -1896,22 +1897,22 @@ def main() -> None:
     cwd = Path(payload.get("cwd") or Path.cwd())
     if tool_name == "Bash":
         command = (payload.get("tool_input") or {}).get("command", "")
-        print(json.dumps(decision(command, cwd)))
+        refusal_record.emit("block_lane1_status_claims", payload, decision(command, cwd))
         return
     if tool_name in EDIT_WRITE_TOOLS:
         file_path = (payload.get("tool_input") or {}).get("file_path", "")
         if lane2_write_in_main_checkout(file_path, cwd):
-            print(json.dumps(denial(
+            refusal_record.emit("block_lane1_status_claims", payload, denial(
                 "Blocked: this session was launched as Lane 2 (LANE=2) "
                 "and is writing directly into the main checkout "
                 "(harmonic-forge#142). Lane 2 work belongs in its own "
                 "dedicated worktree — restart in the project's -lane2 "
                 f"worktree or a fresh {_projects_hint('.worktrees')}/<project>-<issue>-impl "
                 "worktree, not the main checkout."
-            )))
+            ))
             return
         if lane3_write_outside_testplan(file_path):
-            print(json.dumps(denial(
+            refusal_record.emit("block_lane1_status_claims", payload, denial(
                 "Blocked: this session was launched as Lane 3 (LANE=3) "
                 "and Lane 3 never fixes anything, ever, under any "
                 "circumstance (harmonic-forge#150). The only writable "
@@ -1920,17 +1921,17 @@ def main() -> None:
                 "feedback_*.md lesson file directly inside "
                 f"{_projects_hint('operator-memory')}/ (harmonic-forge#797). "
                 "Record the failure and report it for Lane 1 instead."
-            )))
+            ))
             return
         if write_on_main_branch(file_path, cwd):
-            print(json.dumps(denial(
+            refusal_record.emit("block_lane1_status_claims", payload, denial(
                 "Blocked: this checkout has `main` checked out and "
                 f"{file_path!r} is a tracked file (harmonic-forge#384). "
                 "Branch first: `git checkout -b <name>` — creating files "
                 "and branching afterward is the same violation. This "
                 "check applies regardless of LANE, including a Lane 1 "
                 "session with no LANE set at all."
-            )))
+            ))
             return
         print("{}")
         return

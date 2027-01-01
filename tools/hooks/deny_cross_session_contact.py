@@ -59,7 +59,12 @@ def main() -> None:
     except (json.JSONDecodeError, ValueError):
         print("{}")
         return
-    print(json.dumps(decision(payload.get("tool_name"))))
+    output = decision(payload.get("tool_name"))
+    if not output:
+        print("{}")
+        return
+    import refusal_record  # at the refusal: this guard loads only the standard library
+    refusal_record.emit("deny_cross_session_contact", payload, output)
 
 
 if __name__ == "__main__":

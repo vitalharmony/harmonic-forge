@@ -20,6 +20,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+os.environ["HARMONIC_FORGE_TESTING"] = "1"  # the guards it starts never write the real refusal log
+
 HOOK_DIR = Path(__file__).resolve().parent
 GATE = HOOK_DIR / "batch_gate.py"
 IRREVERSIBLE = HOOK_DIR / "block_irreversible_ops.py"
@@ -133,8 +135,13 @@ class BatchGateEndToEndTests(unittest.TestCase):
             "def _refused(command): raise manifest_overlay.OverlayReadRefused('probe')\n"
             "batch_auth.decide = _refused\n")
         command = "gh issue close 12 -R vitalharmony/hrse"
-        _rc, out = self._run(GATE, command, prelude=prelude, extra_env={"LANE_AGENT": "claude"})
+        home = Path(self.tmpdir.name)
+        _rc, out = self._run(GATE, command, prelude=prelude,
+                             extra_env={"LANE_AGENT": "claude", "HOME": str(home)})
         control = json.loads(out)["hookSpecificOutput"]
+        # harmonic-forge#1782: this handler sits outside the function that read the payload.
+        row = json.loads((home / ".claude/state/refusals/refusals.jsonl").read_text(encoding="utf-8"))
+        self.assertEqual((row["guard"], row["tool"]), ("batch_gate", "Bash"))
         self.assertEqual(control["permissionDecision"], "ask")
         self.assertIn("harmonic-forge#1663", control["permissionDecisionReason"])
         _rc, out = self._run(GATE, command, prelude=prelude, args=("--codex",))

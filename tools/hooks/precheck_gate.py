@@ -34,7 +34,8 @@ def main() -> int:
     except Exception:  # fail open: every gated tool's own consume() still refuses
         output = None
     if output:
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", **output}}))
+        import refusal_record  # at the refusal: this guard loads only the standard library
+        refusal_record.emit("precheck_gate", payload, {"hookSpecificOutput": {"hookEventName": "PreToolUse", **output}})
     return 0
 
 

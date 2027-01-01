@@ -33,6 +33,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from shell_parse import strict_segments
+import refusal_record
 
 LOOP_WORDS = ("until", "while")
 SHELLS = ("bash", "sh", "zsh", "dash")
@@ -103,14 +104,14 @@ def main() -> None:
     if isinstance(data, dict) and data.get("tool_name") == "Bash":
         command = (data.get("tool_input") or {}).get("command", "")
     if isinstance(command, str) and command and unbounded_poll(command):
-        print(json.dumps({
+        refusal_record.emit("block_unbounded_poll", data, {
             "hookSpecificOutput": {
                 "hookEventName": "PreToolUse",
                 "permissionDecision": "deny",
                 "permissionDecisionReason": REASON,
             },
             "systemMessage": REASON,
-        }))
+        })
         return
     print(json.dumps({}))
 

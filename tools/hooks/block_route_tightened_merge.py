@@ -70,6 +70,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gh"))
 import block_missing_preclose_inspection as pre
 import gates
 import hook_watchdog
+import refusal_record
 import route_store
 
 DECIDER = "pre-merge-recheck"
@@ -383,14 +384,16 @@ def recheck(deadline: Deadline, command: str, pr_repo: str, pr: str) -> str | No
             f"(missing: {why})")
 
 
-def _timed_out() -> None:
-    pre._deny(f"Blocked: the route recheck did not finish within {hook_watchdog.SECONDS:g} s "
+def _timed_out(payload: object) -> None:
+    pre._deny("block_route_tightened_merge", payload,
+              f"Blocked: the route recheck did not finish within {hook_watchdog.SECONDS:g} s "
               f"(its watchdog, below the hook's 25 s timeout, which would let the merge through "
               f"unchecked). Retry once GitHub responds faster (harmonic-forge#1274).")
 
 
 def main() -> None:
-    watchdog = hook_watchdog.Watchdog(hook_watchdog.SECONDS, _timed_out).start()
+    watchdog = hook_watchdog.Watchdog(hook_watchdog.SECONDS, lambda: _timed_out(watchdog.payload),
+                                      guard="block_route_tightened_merge").start()
     try:
         _main(watchdog)
     finally:
@@ -403,6 +406,7 @@ def _main(watchdog: "hook_watchdog.Watchdog") -> None:
     except (json.JSONDecodeError, ValueError):
         watchdog.emit(pre._allow)
         return
+    watchdog.payload = data
     if data.get("tool_name") != "Bash":
         watchdog.emit(pre._allow)
         return
@@ -429,14 +433,15 @@ def _main(watchdog: "hook_watchdog.Watchdog") -> None:
                 warnings.append(warning)
     except Refused as exc:
         refusal = str(exc)
-        watchdog.emit(lambda: pre._deny(refusal))
+        watchdog.emit(lambda: pre._deny("block_route_tightened_merge", data, refusal))
         return
     except Exception as exc:  # a refusal hook fails closed
         message = (f"Blocked: the route recheck failed ({type(exc).__name__}: {exc}), so the "
                    f"merge's route cannot be shown not to have tightened (harmonic-forge#1243).")
-        watchdog.emit(lambda: pre._deny(message))
+        watchdog.emit(lambda: pre._deny("block_route_tightened_merge", data, message))
         return
-    watchdog.emit(lambda: print(json.dumps({"systemMessage": "\n".join(warnings)} if warnings else {})))
+    watchdog.emit(lambda: refusal_record.emit(
+        "block_route_tightened_merge", data, {"systemMessage": "\n".join(warnings)} if warnings else {}))
 
 
 if __name__ == "__main__":

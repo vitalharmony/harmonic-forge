@@ -160,6 +160,7 @@ import operator_queue
 import tier_model_stop_backstop as backstop
 from tier_model_stop_backstop import scan_turn
 from turn_question import asks_a_question
+import refusal_record
 
 if TYPE_CHECKING:
     from expand_lane_shorthand import DryRun
@@ -971,7 +972,7 @@ def main() -> int:
         return 0
     # harmonic-forge#2140: waiting operator input lets a lane's turn end.
     if verdict == "block" and not operator_queue.yielding(payload):
-        print(json.dumps({"decision": "block", "reason": reason}))
+        refusal_record.emit("require_probed_operator_commands", payload, {"decision": "block", "reason": reason})
     return 0
 
 

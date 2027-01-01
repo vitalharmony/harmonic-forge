@@ -66,6 +66,7 @@ sys.path.insert(0, str(HOOKS_DIR))
 import model_tier_gate
 import session_model
 from shell_parse import command_segments, strict_segments, strip_invocation_prefix
+import refusal_record
 
 _MAX_TIER_READS = 6
 _READ_TIMEOUT_SECONDS = 3
@@ -777,7 +778,7 @@ def main() -> None:
         print(f"tier_model_stop_backstop: internal error: {exc!r}", file=sys.stderr)
         return
     if result:
-        print(json.dumps(result))
+        refusal_record.emit("tier_model_stop_backstop", payload, result)
 
 
 if __name__ == "__main__":

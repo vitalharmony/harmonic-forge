@@ -62,6 +62,7 @@ from turn_question import (  # noqa: F401 -- moved to share with enforce_handoff
     asks_a_question,
     last_assistant_text,
 )
+import refusal_record
 
 
 def live_pending(state: dict, now: datetime, session_id: str | None = None) -> list[str]:
@@ -210,7 +211,7 @@ def main(now: datetime | None = None) -> int:
         return 0
     # harmonic-forge#2140: waiting operator input lets a lane's turn end.
     if verdict == "block" and not operator_queue.yielding(payload):
-        print(json.dumps({"decision": "block", "reason": reason}))
+        refusal_record.emit("block_batch_stop", payload, {"decision": "block", "reason": reason})
     return 0
 
 

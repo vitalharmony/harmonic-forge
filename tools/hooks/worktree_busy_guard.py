@@ -79,9 +79,11 @@ def main() -> int:
               f"({type(exc).__name__}: {exc})", file=sys.stderr)
         return 0
     if reason:
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
-                                                 "permissionDecision": "deny",
-                                                 "permissionDecisionReason": reason}}))
+        import refusal_record  # at the refusal: this guard loads only the standard library
+        refusal_record.emit("worktree_busy_guard", payload, {"hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": reason}})
     return 0
 
 
