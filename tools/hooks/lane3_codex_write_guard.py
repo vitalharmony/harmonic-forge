@@ -237,7 +237,8 @@ def main() -> int:
     if os.environ.get("LANE") == "2":
         # harmonic-forge#840: with no sandbox, keep Codex Lane 2 out of the
         # main checkout, as Claude Lane 2 already is. Fails open.
-        _emit(*_lane2_decision(host))
+        payload, decision = _lane2_decision(host)
+        _emit(payload, decision)
         return 0
 
     if os.environ.get("LANE") != "3":

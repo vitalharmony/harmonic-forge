@@ -6,8 +6,9 @@ child processes under a throwaway HOME and read the log they leave. The source
 check (`source_problems`) reads every PreToolUse and Stop guard in the piece
 lists and fails when one answers any way that `emit` cannot see.
 
-The source check is a mistake-detector: it reads the plain spellings of a
-stdout write and of an exit 2, not every one Python allows.
+The source check is a mistake-detector. An exit must be seen to be 0. It reads
+the plain spellings of a stdout write, and the name a payload is passed under,
+never where that value came from.
 
 Run: `python3 tools/hooks/test_refusal_record.py`."""
 from __future__ import annotations
@@ -138,11 +139,12 @@ class TheRecord(Child):
             self.assertEqual([row[k] for k in ("event", "tool", "session", "tuid")], [None] * 4)
 
     def test_a_record_starts_no_process_and_opens_no_connection(self) -> None:
-        prelude = ("import os, socket, subprocess\n"
-                   "def no(*a, **k):\n"
-                   "    os.write(2, b'not allowed')\n"
-                   "    raise AssertionError('not allowed')\n"
-                   "subprocess.Popen = os.fork = os.posix_spawn = socket.socket = no")
+        prelude = ("import os\n"
+                   "def saw(event, args):\n"
+                   "    if event.startswith(('subprocess.', 'os.system', 'os.fork', 'os.posix_spawn', 'os.exec',\n"
+                   "                         'os.spawn', 'pty.', 'socket.')):\n"
+                   "        os.write(2, event.encode())\n"
+                   "sys.addaudithook(saw)")
         repo, manifest = self.repo_with_worktree()
         done = self.emit(_hook("deny"), {**PAYLOAD, "cwd": str(self.tmp / "wt")}, prelude=prelude,
                          FORGE_PROJECTS_MANIFEST=str(manifest))
@@ -201,12 +203,16 @@ class ARecordNeverChangesTheAnswer(Child):
             with self.subTest(error=error):
                 self.same(f"def boom(*a):\n    raise {error}\nrefusal_record._record = boom")
 
+    def test_the_answer_is_out_before_the_record_starts(self) -> None:
+        self.same("import os\nrefusal_record._record = lambda *a: os._exit(0)")
+
     def test_a_test_process_never_writes_the_accounts_own_log(self) -> None:
         """The child's account home is pointed at its scratch HOME, so the log it
         would write is the account's own: under test nothing may be written."""
         prelude = ("import os, pwd, types\n"
                    "pwd.getpwuid = lambda uid: types.SimpleNamespace(pw_dir=os.environ['HOME'])")
         self.emit(_hook("deny"), prelude=prelude)
+        self.emit(_hook("deny"), prelude=prelude + "\nimport unittest", HARMONIC_FORGE_TESTING="0")
         self.assertEqual(self.rows(), [])
         self.emit(_hook("deny"), prelude=prelude, HARMONIC_FORGE_TESTING="0")
         self.assertEqual(len(self.rows()), 1)
@@ -297,44 +303,60 @@ def guards() -> list[dict]:
 NAMES = {"gate_codex_tool": {"gate_codex_tool", "lane3_cloud_cli_policy", "deny_lane3_ae_self_post"}}
 EMPTY = {"print('{}')", "print(json.dumps({}))"}
 #: What a guard may hand `emit` as the call it answered: its parsed stdin.
-PAYLOADS = {"payload", "data", "watchdog.payload", "self.payload"}
+PAYLOADS = {"payload", "data", "watchdog.payload", "self.payload", "seen.get('payload')"}
 #: Guards with one answer given before stdin parsed, so with no payload to pass.
-NO_PAYLOAD = {"block_raw_board_scan", "block_stale_script_execution",
-              "deny_advisory_subagent_gh_writes", "enforce_belt_arming", "guard_gh_rest_budget"}
+NO_PAYLOAD = {"block_raw_board_scan": 1, "block_stale_script_execution": 1,
+              "deny_advisory_subagent_gh_writes": 1, "enforce_belt_arming": 1, "guard_gh_rest_budget": 1,
+              "lane3_codex_write_guard": 2}
 
 
 def _is_emit(node: ast.AST) -> bool:
     return isinstance(node, ast.Call) and ast.unparse(node.func) == "refusal_record.emit"
 
 
-def _is_two(node: ast.AST | None) -> bool:
-    """A literal 2, or a conditional either side of which is one."""
-    if isinstance(node, ast.IfExp):
-        return _is_two(node.body) or _is_two(node.orelse)
-    return isinstance(node, ast.Constant) and type(node.value) is int and node.value == 2
+def _exits_zero(value: ast.AST | None, functions: dict[str, ast.AST]) -> bool:
+    """Nothing, a literal 0, or a call of this file's function that returns only those."""
+    if value is None or isinstance(value, ast.Constant) and value.value in (0, None):
+        return True
+    called = functions.get(ast.unparse(value.func)) if isinstance(value, ast.Call) else None
+    if called is None:
+        return False
+    rest = {k: v for k, v in functions.items() if v is not called}
+    nested = {id(n) for f in ast.walk(called) if isinstance(f, ast.FunctionDef) and f is not called
+              for n in ast.walk(f)}
+    return all(_exits_zero(r.value, rest) for r in ast.walk(called)
+               if isinstance(r, ast.Return) and id(r) not in nested)
 
 
-def printing_helpers(tree: ast.AST) -> set[str]:
-    """Functions that pass their own first parameter to `emit` as the guard."""
-    found = set()
+def printing_helpers(tree: ast.AST) -> dict[str, tuple[int | None, int | None]]:
+    """Each function that calls `emit`, and which of its parameters it passes on
+    as the guard and as the payload."""
+    found = {}
     for node in ast.walk(tree):
-        if isinstance(node, ast.FunctionDef) and node.args.args:
-            first = node.args.args[0].arg
-            if any(_is_emit(c) and c.args and ast.unparse(c.args[0]) == first for c in ast.walk(node)):
-                found.add(node.name)
+        if isinstance(node, ast.FunctionDef):
+            names = [a.arg for a in node.args.args]
+            for call in ast.walk(node):
+                if _is_emit(call):
+                    given = [ast.unparse(a) for a in call.args[:2]] + ["", ""]
+                    found[node.name] = tuple(names.index(g) if g in names else None for g in given[:2])
     return found
 
 
-def _helper_calls(tree: ast.AST, helpers: dict[str, set[str]], own: set[str]) -> set[str]:
-    """The spellings under which this file can call a printing helper: its own,
-    and another guard's through an import."""
-    names = set(own)
+def _helper_calls(tree: ast.AST, helpers: dict, own: dict) -> dict[str, tuple]:
+    """Every spelling under which this file can call a printing helper, and where
+    that helper takes the guard and the payload. Another guard's helper with no
+    guard parameter gives -1: it can only record the other guard's name."""
+    def other(at: tuple) -> tuple:
+        return (-1 if at[0] is None else at[0], at[1])
+    names = {"refusal_record.emit": (0, 1), **own}
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
-                names |= {f"{alias.asname or alias.name}.{h}" for h in helpers.get(alias.name, ())}
+                names |= {f"{alias.asname or alias.name}.{h}": other(at)
+                          for h, at in helpers.get(alias.name, {}).items()}
         elif isinstance(node, ast.ImportFrom):
-            names |= {a.asname or a.name for a in node.names if a.name in helpers.get(node.module or "", ())}
+            theirs = helpers.get(node.module or "", {})
+            names |= {a.asname or a.name: other(theirs[a.name]) for a in node.names if a.name in theirs}
     return names
 
 
@@ -347,12 +369,11 @@ def source_problems(source: str, piece: str, helpers: dict[str, set[str]]) -> li
     out: list[str] = []
     called = {id(n.func): n for n in ast.walk(tree) if isinstance(n, ast.Call)}
     helper_params: set[int] = set()
-    twos = {t.id for n in ast.walk(tree) if isinstance(n, ast.Assign) and _is_two(n.value)
-            for t in n.targets if isinstance(t, ast.Name)}
+    functions = {n.name: n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
     unparsed = 0
     for node in ast.walk(tree):
-        if isinstance(node, ast.FunctionDef) and node.name in own:
-            first = node.args.args[0].arg
+        if isinstance(node, ast.FunctionDef) and own.get(node.name, (None,))[0] is not None:
+            first = node.args.args[own[node.name][0]].arg
             helper_params |= {id(c.args[0]) for c in ast.walk(node)
                               if _is_emit(c) and c.args and ast.unparse(c.args[0]) == first}
 
@@ -383,23 +404,22 @@ def source_problems(source: str, piece: str, helpers: dict[str, set[str]]) -> li
                 out.append(f"{line}: uses {text} other than by calling emit")
         if isinstance(node, ast.Call):
             func = ast.unparse(node.func)
-            if func.split(".")[-1] in ("exit", "_exit", "SystemExit") and any(
-                    _is_two(a) or isinstance(a, ast.Name) and a.id in twos for a in node.args):
-                out.append(f"{line}: exits 2")
-            if _is_emit(node) or func in callers:
-                given = ast.unparse(node.args[1]) if len(node.args) > 1 else ""
+            if func.split(".")[-1] in ("exit", "_exit", "quit", "SystemExit") and not all(
+                    _exits_zero(a, functions) for a in node.args):
+                out.append(f"{line}: exits with something other than 0")
+            guard_at, payload_at = callers.get(func, (None, None))
+            if payload_at is not None:
+                given = ast.unparse(node.args[payload_at]) if len(node.args) > payload_at else ""
                 unparsed += given == "None"
                 if given not in PAYLOADS and not (given == "None" and piece in NO_PAYLOAD):
                     out.append(f"{line}: {func} is not given the call's payload")
-            if (_is_emit(node) or func in callers) and not name_ok(node.args[0] if node.args else None):
-                out.append(f"{line}: {func} is not given this guard's own name")
+            if guard_at is not None and (guard_at < 0 or not name_ok(
+                    node.args[guard_at] if len(node.args) > guard_at else None)):
+                out.append(f"{line}: {func} does not record this guard's own name")
             if func.split(".")[-1] == "Watchdog" and not name_ok(
                     next((k.value for k in node.keywords if k.arg == "guard"), None)):
                 out.append(f"{line}: Watchdog is not given this guard's own name")
-        if isinstance(node, ast.Return) and (
-                _is_two(node.value) or isinstance(node.value, ast.Name) and node.value.id in twos):
-            out.append(f"{line}: returns 2, which an exit would make a refusal")
-    if unparsed > 1:
+    if unparsed > NO_PAYLOAD.get(piece, 0):
         out.append(f"{unparsed} answers are given no payload")
     return out
 
@@ -435,7 +455,12 @@ class EveryGuard(unittest.TestCase):
                 "sys.exit(2 if payload else 0)",
                 "rc = 2; return rc",
                 "BLOCK = 2; sys.exit(BLOCK)",
-                "def deny():\n        return 2\n    return deny()",
+                "return deny()\ndef deny():\n    return 2",
+                "return deny(2)\ndef deny(rc):\n    return rc",
+                "BLOCK: int = 2; sys.exit(BLOCK)",
+                "quit(2)",
+                'gate._emit(payload, "deny", "r")',
+                '_deny(None, "r")\ndef _deny(payload, r):\n    refusal_record.emit("planted", payload, r)',
                 'refusal_record.emit("planted", None, out)',
                 'refusal_record.emit("planted", other, out)',
                 'pre._deny("planted", None, "r")',
@@ -455,6 +480,7 @@ class EveryGuard(unittest.TestCase):
     def test_a_planted_guard_that_answers_through_emit_passes(self) -> None:
         for body in ('refusal_record.emit("planted", payload, out)', 'print("{}")',
                      "print(json.dumps({}))", 'print("note", file=sys.stderr)', "sys.exit(0)", "return 0",
+                     "return deny()\ndef deny():\n    return 0",
                      'pre._deny("planted", payload, "r")',
                      'hook_watchdog.Watchdog(1, f, guard="planted")'):
             with self.subTest(body=body):
@@ -462,9 +488,9 @@ class EveryGuard(unittest.TestCase):
 
     @staticmethod
     def planted(body: str) -> str:
-        return ("import block_missing_preclose_inspection as pre\n"
+        return ("import batch_gate as gate\nimport block_missing_preclose_inspection as pre\n"
                 "from block_missing_preclose_inspection import _deny as preclose_deny\n"
-                f"def main():\n    {body}\n")
+                f"def main():\n    {body}\nsys.exit(main())\n")
 
 
 if __name__ == "__main__":
