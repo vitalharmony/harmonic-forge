@@ -133,14 +133,13 @@ A `CronCreate`/`ScheduleWakeup` job armed for a scoped purpose is deleted in the
 <!-- /R-0410 -->
 <!-- R-0087 -->
 - **Every merge silently closes a stacked child PR pointing at the merged
-  branch** — not only `gh pr merge --delete-branch`. Every project repo
-  here has `delete_branch_on_merge: true` (confirmed live across
-  harmonic-forge/hrse/cymagraph-infra), so the REST merge form
-  (`gh api -X PUT .../pulls/N/merge`) and the GitHub web merge button
-  delete the branch too, and GitHub does **not** auto-retarget the child
-  — it closes (real incident, hrse#812). Before merging any PR, check
-  `gh pr list --json number,baseRefName` for a child based on it, and
-  retarget first if one exists.
+  branch.** Every project repo has `delete_branch_on_merge: true`, so each
+  merge route deletes the branch, and GitHub closes the child instead of
+  retargeting it (hrse#812). Before any merge, run `git fetch origin`, then
+  `git log --reverse --format=%h origin/main..origin/<branch>`, then
+  `git branch -r --contains` on the first commit printed. For each other
+  branch <child>, `gh pr list --head <child> --json number,baseRefName`
+  shows its PR: if its base is the branch being merged, retarget it first.
 <!-- /R-0087 -->
 <!-- R-0088 -->
 - `git checkout`/`checkout -b` does **not** branch-scope uncommitted
