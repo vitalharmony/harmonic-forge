@@ -13,7 +13,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-sys.path.insert(0, str(HERE.parents[2] / "tools" / "gh"))
+sys.path.insert(0, str(HERE.parents[1] / "skills" / "sprint-plan" / "scripts"))
 
 import lane_state
 import watch_lane_posts as wlp

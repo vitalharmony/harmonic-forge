@@ -640,11 +640,9 @@ filter is here because something was lost without it.
 **Which mechanism you are debugging decides the answer.** An issue missing from
 `--queue-for l1`/`--queue-for l2`/`--queue-for l3` is almost always eviction by
 a newer ineligible comment — not "nothing was posted", and not evidence that a
-wider scan is owed. `HRSE2/.claude/skills/sprint-plan/scripts/lane_state.py`
-models the per-issue
-state machine explicitly and is the better thing to read when the belt's answer
-is surprising. (HRSE2-local: that path does not resolve from the other repos
-this skill is linked into.)
+wider scan is owed. `~/harmonic-forge/tools/gh/lane_state.py`
+models the per-issue state machine explicitly and is the better thing to read
+when the belt's answer is surprising.
 
 **This rule is only total if Lane 1 posts a `kind=discussion` when it decides an
 issue needs nothing.** Otherwise that issue is re-offered every tick, and the

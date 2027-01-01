@@ -12,8 +12,8 @@ follow unconsulted stayed in `lane-shorthand.md`.
 
 ## Derived lane states — `lane_state.py`'s vocabulary
 
-Not operator shorthand. These are the states HRSE2's
-`.claude/skills/sprint-plan/scripts/lane_state.py` **derives** from an issue's
+Not operator shorthand. These are the states
+`tools/gh/lane_state.py` in harmonic-forge **derives** from an issue's
 posted comments, and they live here for the same reason the tokens above do:
 one canonical table, because two copies is how the vocabulary drifted.
 

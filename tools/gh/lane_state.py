@@ -45,10 +45,10 @@ from typing import NamedTuple
 # harmonic-forge#1108: one gate-result recognizer. Stripping and the gate
 # heading come from `tools/gh` (the same modules `gate_ci` reads), so a comment
 # this module scores is one `gate_ci` checks. Mirrors `gate_ci.py`'s own
-# `sys.path` insert; `gate_ci` never imports this module, so there is no cycle.
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools" / "gh"))
+# `sys.path` insert; `gate_ci` reaches this module through `l1_post` and `eras`.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import markdown_strip
-import gate_ci
+import gate_ci  # Import cycle: gate_ci reaches l1_post, which loads eras, which loads this file
 from gate_ci import GATE_HEADING, GATE_TOKEN
 
 #: `L` + lane digit + one letter, per `harmonic-forge/rules/lane-shorthand.md`

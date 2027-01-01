@@ -34,8 +34,10 @@ the command that installs it.
 1. **Start a lane.** Type `lane1`, `lane2` or `lane3` in the IDE's terminal. Each one opens
    its own folder. For Codex, add `--agent codex`. See
    [per-lane folders](../3-lane-protocol.md#per-lane-working-directories--git-worktree).
-2. **See lane status.** Read the issue on GitHub. Each lane posts its result there, and a
-   short token such as `L2D` in the chat points to that post. See
+2. **See lane status.** Run `python3 ~/harmonic-forge/tools/gh/lane_status.py --repo OWNER/REPO NUMBER`.
+   It prints the state and who acts next. It does not read the board's Tier or blocked-by
+   links. A platform such as Backstage can read the `--json` output. Each lane posts its
+   result on GitHub, and a short token such as `L2D` in the chat points to that post. See
    [lane status tokens](../rules/lane-shorthand.md#lane-status-tokens).
 3. **Read a refusal.** When a hook stops a command, the terminal shows its reason and what
    to do instead. The command did not run. If every command is refused, see

@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """One gate-result recognizer for `lane_state` and `gate_ci` (harmonic-forge#1108).
 
-Lives in `tools/gh` rather than beside `lane_state.py` because
-`tools/run_tests.py` (the verification gate) does not discover
-`skills/sprint-plan/scripts`; a test the gate never runs proves nothing.
+Lives beside `lane_state.py` in `tools/gh`, where `tools/run_tests.py`
+discovers it during the verification gate.
 """
 from __future__ import annotations
 
@@ -16,7 +15,7 @@ from unittest import mock
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-LANE_STATE = HERE.parents[1] / "skills" / "sprint-plan" / "scripts" / "lane_state.py"
+LANE_STATE = HERE / "lane_state.py"
 
 sys.path.insert(0, str(HERE))
 import gate_ci
