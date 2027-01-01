@@ -532,6 +532,30 @@ count = 1
 
 [[finding]]
 rule = "gh-slot"
+path = "tools/registry/pieces.core.toml"
+text = "file = \"rules/universal-lane1.md\""
+count = 1
+
+[[finding]]
+rule = "gh-slot"
+path = "tools/registry/pieces.core.toml"
+text = "name = \"task-lane3-begin\""
+count = 1
+
+[[finding]]
+rule = "gh-slot"
+path = "tools/registry/pieces.core.toml"
+text = "name = \"task-lane3-end\""
+count = 1
+
+[[finding]]
+rule = "gh-slot"
+path = "tools/registry/pieces.core.toml"
+text = "name = \"universal-lane1\""
+count = 1
+
+[[finding]]
+rule = "gh-slot"
 path = "tools/rules/registry.toml"
 text = "anchor = \"opted-in-lane3-preflight-checks-each-checkable-lane3-begin-refusal\""
 count = 1

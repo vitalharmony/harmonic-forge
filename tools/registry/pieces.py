@@ -7,17 +7,25 @@ start text and so on. Each side declares its pieces in one TOML file:
 same format. No manifest names a repo.
 `tools/onboard/sync_pieces.py` writes some of them into repos (harmonic-forge#2218).
 
-    pieces.py validate    fields, files, and names that are unique and never reused
+    pieces.py validate    fields, files, names that are unique and never reused,
+                          no undeclared file in a piece folder, and the start-text totals
 
 Top level: `schema = 1`, `side` ("core", "operator" or "module:<name>"), one
-`[[piece]]` per piece, one `[[retired]]` per removed piece, and `[versions]` in a
+`[[piece]]` per piece, one `[[retired]]` per removed piece, one `[[not_piece]]`
+per file or glob in a piece folder that is not a piece, and `[versions]` in a
 module manifest only. `FIELDS` below lists the fields of a piece; a boolean that
-is absent is false. A `hook` piece has one `[[piece.wiring]]` per registration.
+is absent is false. A `hook` piece has one `[[piece.wiring]]` per registration in
+its side's lane hook list, or in the list that `list` names when no lane list holds
+the hook. A `permission` piece has `ask` or `deny`, the rules it holds.
+
+Size analysis: it has one responsibility, to say whether the manifests are valid and
+complete. It is better kept together because every check reads the same field tables.
 """
 from __future__ import annotations
 
 import argparse
 import datetime
+import fnmatch
 import re
 import sys
 import tomllib
@@ -30,8 +38,18 @@ import contracts
 
 MANIFESTS = (HERE / "pieces.core.toml", HERE / "pieces.operator.toml")
 PROJECTS = "projects.toml"
-KINDS = ("hook", "word", "start-text", "rule", "skill", "agent", "task", "git-hook", "ci", "mod")
+KINDS = ("hook", "word", "start-text", "rule", "skill", "agent", "task", "git-hook", "ci", "mod",
+         "permission", "status-line")
 LEVELS = ("protection", "standard", "optional")
+#: Which hook list holds a registration. `lane`, the default, is the one of the piece's side.
+LISTS = ("lane", "repo", "user", "agent", "codex")
+#: Each direct child of these, and each `tools/*/mod`, is a piece of one of these kinds or is
+#: listed as not one. Another kind (a hook's start text, say) does not declare the file.
+PIECE_FOLDERS = {"tools/hooks": ("hook", "git-hook", "status-line"), "rules": ("rule",), "rules/digests": (),
+                 "skills": ("skill",), "agents": ("agent",), ".githooks": ("git-hook",),
+                 ".github/workflows": ("ci",), "tools/*/mod": ("mod",)}
+#: The most characters all start text may add up to, per session type (harmonic-forge#2203).
+START_TEXT_TOTAL = {"lane": 20000, "no-lane": 18000}
 _NAME = re.compile(r"[a-z0-9][a-z0-9_-]*")
 _SIDE = re.compile(r"core|operator|module:[a-z0-9][a-z0-9_-]*")
 _NEED = re.compile(r"(?:file|fact):(\S.*)")
@@ -60,6 +78,7 @@ TYPES = {
     "name": (lambda v: _matches(_NAME, v), "lowercase letters, digits, `-` and `_`"),
     "kind": (lambda v: v in KINDS, f"one of {', '.join(KINDS)}"),
     "level": (lambda v: v in LEVELS, f"one of {', '.join(LEVELS)}"),
+    "list": (lambda v: v in LISTS, f"one of {', '.join(LISTS)}"),
     "needs": (lambda v: isinstance(v, list) and bool(v) and all(_matches(_NEED, n) for n in v),
               "a non-empty list of `file:<path>` or `fact:<name>` strings"),
     "names": (lambda v: isinstance(v, list) and bool(v) and all(_text(n) for n in v),
@@ -75,15 +94,16 @@ FIELDS = {
     "lane_only": ("text", False), "needs": ("needs", False), "machine_wide": ("bool", False),
     "committed": ("bool", False), "learning": ("bool", False), "events": ("names", False),
     "max_chars": ("count", False), "allows_on_crash": ("text", False), "approval": ("approval", False),
-    "wiring": ("tables", False),
+    "wiring": ("tables", False), "ask": ("names", False), "deny": ("names", False),
 }
 WIRING_FIELDS = {
     "event": ("text", True), "order": ("count", True), "guarded": ("bool", True),
-    "matcher": ("text", False), "timeout": ("count", False),
+    "matcher": ("text", False), "timeout": ("count", False), "list": ("list", False),
 }
+NOT_PIECE_FIELDS = {"files": ("text", True), "reason": ("text", True)}
 RETIRED_FIELDS = {"name": ("name", True), "date": ("date", True)}
 VERSION_FIELDS = {"module": ("text", True), "forge_min": ("text", True), "data": ("text", True)}
-TOP_FIELDS = ("schema", "side", "piece", "retired", "versions")
+TOP_FIELDS = ("schema", "side", "piece", "retired", "not_piece", "versions")
 
 
 class ManifestError(ValueError):
@@ -153,10 +173,17 @@ def _piece_problems(piece: dict, label: str, root: Path) -> list[str]:
             found.append(f"{label}: {problem}")
     kind = piece.get("kind")
     for field, owner in (("max_chars", "start-text"), ("wiring", "hook")):
-        if kind == owner and field not in piece:
+        # A hook that Codex alone may run can be recorded with no registration.
+        recorded_only = field == "wiring" and piece.get("codex") is True
+        if kind == owner and field not in piece and not recorded_only:
             found.append(f"{label}: a {owner} piece needs `{field}`")
         elif kind != owner and field in piece:
             found.append(f"{label}: `{field}` is for a {owner} piece only")
+    rules = [field for field in ("ask", "deny") if field in piece]
+    if kind == "permission" and len(rules) != 1:
+        found.append(f"{label}: a permission piece needs exactly one of `ask` and `deny`")
+    elif kind != "permission" and rules:
+        found.append(f"{label}: `{rules[0]}` is for a permission piece only")
     if "allows_on_crash" in piece and piece.get("level") != "protection":
         found.append(f"{label}: `allows_on_crash` is for a protection only")
     for number, wiring in enumerate(_tables(piece.get("wiring")) or [], 1):
@@ -183,8 +210,9 @@ def _top_problems(data: dict, file: str) -> list[str]:
         found.append(f"{file}: `piece` must be an array of tables ([[piece]])")
     elif not data["piece"] and side != "operator":
         found.append(f"{file}: no pieces; only the operator manifest may be empty")
-    if _tables(data.get("retired", [])) is None:
-        found.append(f"{file}: `retired` must be an array of tables ([[retired]])")
+    for key in ("retired", "not_piece"):
+        if _tables(data.get(key, [])) is None:
+            found.append(f"{file}: `{key}` must be an array of tables ([[{key}]])")
     return found
 
 
@@ -200,6 +228,8 @@ def problems(manifests: dict[str, dict], root: Path = FORGE_ROOT) -> list[str]:
     pieces, retired = [], []  # (label, manifest side, entry)
     for file, data in manifests.items():
         found += _top_problems(data, file)
+        for number, entry in enumerate(_tables(data.get("not_piece")) or [], 1):
+            found += _field_problems(entry, NOT_PIECE_FIELDS, f"{file}: not_piece {number}")
         for key, rows in (("piece", pieces), ("retired", retired)):
             for number, entry in enumerate(_tables(data.get(key)) or [], 1):
                 name = entry.get("name") if _text(entry.get("name")) else f"{key} {number}"
@@ -225,11 +255,12 @@ def problems(manifests: dict[str, dict], root: Path = FORGE_ROOT) -> list[str]:
             if name in retired_names:
                 found.append(f"{label}: a retired name is never reused")
         for wiring in _tables(piece.get("wiring")) or []:
-            event, order = wiring.get("event"), wiring.get("order")
-            if _text(event) and _count(order) and isinstance(side, str):
-                if (side, event, order) in orders:
-                    found.append(f"{label}: its `order` in {event} is taken by {orders[side, event, order]}")
-                orders.setdefault((side, event, order), label)
+            event, order, where = wiring.get("event"), wiring.get("order"), wiring.get("list", "lane")
+            if _text(event) and _count(order) and isinstance(side, str) and _text(where):
+                place = (side, where, event, order)
+                if place in orders:
+                    found.append(f"{label}: its `order` in {event} is taken by {orders[place]}")
+                orders.setdefault(place, label)
     for label, _side, entry in pieces + retired:
         needs = entry.get("needs") if isinstance(entry.get("needs"), list) else []
         values = [("name", entry.get("name"))] + [("needs", n) for n in needs]
@@ -237,6 +268,59 @@ def problems(manifests: dict[str, dict], root: Path = FORGE_ROOT) -> list[str]:
             if isinstance(value, str) and {v.strip().casefold() for v in (value, value.partition(":")[2])} & registered:
                 found.append(f"{label}: `{field}` names a registered repo; no manifest names one")
     return [_one_line(p) for p in found]
+
+
+def _entries(manifests: dict[str, dict], key: str) -> list[dict]:
+    return [entry for data in manifests.values() for entry in _tables(data.get(key)) or []]
+
+
+def _units(root: Path) -> dict[str, tuple]:
+    """Every path that must be a piece or be listed as not one, with the kinds that may
+    declare it. A skill or a mod is delivered as a folder, so the folder is the unit and
+    not each file in it. A folder that holds only Python's cache is what git leaves behind;
+    one that holds a link is a piece, whatever the link leads to."""
+    found = {}
+    for folder, kinds in PIECE_FOLDERS.items():
+        for path in root.glob(folder if folder.endswith("/mod") else f"{folder}/*"):
+            if path.is_dir() and not any((f.is_file() or f.is_symlink()) and "__pycache__" not in f.parts
+                                         for f in path.rglob("*")):
+                continue
+            found[path.relative_to(root).as_posix()] = kinds
+    return {unit: found[unit] for unit in sorted(set(found) - set(PIECE_FOLDERS))}
+
+
+def undeclared(manifests: dict[str, dict], root: Path = FORGE_ROOT) -> list[str]:
+    """Each path in a piece folder that no entry covers, and each `[[not_piece]]` that
+    matches nothing or a declared piece. Apart from `problems`, which stops a sync:
+    a stray file in the forge checkout must not."""
+    files = [(p["file"], p.get("kind")) for p in _entries(manifests, "piece") if _text(p.get("file"))]
+    units = _units(root)
+    declared = {u for u, kinds in units.items()
+                if any(kind in kinds and (f == u or f.startswith(f"{u}/")) for f, kind in files)}
+    found, listed = [], set()
+    for entry in _entries(manifests, "not_piece"):
+        if not _text(entry.get("files")):
+            continue  # `problems` names it
+        matched = {u for u in units if fnmatch.fnmatchcase(u, entry["files"])}
+        if not matched:
+            found.append(f"not_piece `{entry['files']}` matches nothing in a piece folder")
+        for unit in sorted(matched & declared):
+            found.append(f"not_piece `{entry['files']}` matches {unit}, which a piece declares")
+        listed |= matched
+    for unit in units:
+        if unit not in declared | listed:
+            found.append(f"{unit}: undeclared; give it a [[piece]], or a [[not_piece]] with a reason")
+    return [_one_line(p) for p in found]
+
+
+def over_total(manifests: dict[str, dict]) -> list[str]:
+    """Each session type whose start texts are allowed to add up to too much."""
+    texts = [p for p in _entries(manifests, "piece")
+             if p.get("kind") == "start-text" and _count(p.get("max_chars"))]
+    sums = {"lane": sum(p["max_chars"] for p in texts),
+            "no-lane": sum(p["max_chars"] for p in texts if "lane_only" not in p)}
+    return [f"start text for a {session} session may reach {sums[session]} characters; the total is {total}"
+            for session, total in START_TEXT_TOTAL.items() if sums[session] > total]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -250,7 +334,10 @@ def main(argv: list[str] | None = None) -> int:
             manifests[path.name] = load(path)
         except ManifestError as exc:
             errors.append(str(exc))
+    unread = bool(errors)
     errors += problems(manifests)
+    if not unread:  # an unreadable manifest would make each of its files look undeclared
+        errors += undeclared(manifests) + over_total(manifests)
     if errors:
         print("\n".join(f"pieces: {e}" for e in errors), file=sys.stderr)
         return 1
