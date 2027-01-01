@@ -30,7 +30,7 @@ import required_hooks
 
 CORE, OPERATOR = "pieces.core.toml", "pieces.operator.toml"
 LANE_LISTS = {"core": "tools/lane/lane_hooks.json", "operator": "tools/lane/lane_hooks.operator.json"}
-#: The approved levels (harmonic-forge#2203 and its handoff). Every other piece is standard.
+#: The approved levels (harmonic-forge#2203 and its handoff).
 PROTECTIONS = {Path(s).stem for s, _e, _t in required_hooks.LANE_PROTECTIONS} | {
     Path(s).stem for s in required_hooks.NOT_IN_THE_LANE_SET} | {
     "approval-mod", "ci-verify", "lane3-gate-platform", "pre-commit", "repl-ask", "rm-rf-deny"}
@@ -39,6 +39,28 @@ OPTIONAL = {
     "report_open_dependents_on_close", "require_html_gmail_draft", "afk", "sprint-plan", "verification-gate",
     "release", "memory-triage", "corpus-review", "ai-review-queue-synthesis", "backend-python",
     "frontend-typescript", "statusline-compaction"}
+STANDARD = {
+    "auto-ae", "batch_preflight", "belt-and-suspenders", "belt_wakeup", "belt_wakeup-text",
+    "block_blind_repeat", "block_inline_prose", "block_raw_board_scan", "block_stale_script_execution",
+    "block_unbounded_poll", "block_unchecked_push", "bounded-scan", "check_receipt", "code-standard",
+    "compaction_marker", "compaction_marker-text", "compaction_reload_probe", "cross-family-review",
+    "deny_foreground_slot", "deny_retired_belt_sweep", "enforce_belt_arming", "enforce_handoff_owed",
+    "expand_lane_shorthand", "frontend-ui-golden-path", "gate_feedback_memory_write",
+    "grant_ci_plan_override", "grant_loop_override", "grant_reference", "guard_gh_rest_budget",
+    "impl-worktree", "lane-shorthand", "lane-tooling-reference", "lane-triggers", "lane_launch_notice",
+    "lane_launch_notice-text", "memory_fold_notice", "memory_fold_notice-text", "model_tier_gate",
+    "pieces_notice", "pieces_notice-text", "pitch-inspection", "post-checkout", "post-merge", "pre-push",
+    "precheck_lint", "preclose-check", "preclose-inspection", "product-strategy", "prompt_marker",
+    "protocol-failure", "provenance_prompt", "reconcile_tasklist", "record_failed_command",
+    "record_precheck_outcome", "record_provenance", "record_session_model", "record_tasklist_post",
+    "require_ci_plan", "require_local_times", "require_probed_operator_commands", "role_digest",
+    "route-floor-mod", "split-file", "start-text", "start_gate", "start_gate-text", "status-tokens",
+    "sticky-wicket", "surface_dry_run_failures", "task-check", "task-gate-checkout", "task-l1-post",
+    "task-lane-comment", "task-lane3-begin", "task-lane3-end", "tasklist_hold", "testing-gate",
+    "tier_model_stop_backstop", "tier_model_trigger_check", "tmp_pressure_notice", "tmp_pressure_notice-text",
+    "universal-agent", "universal-claude", "universal-lane1", "word-batch", "word-close", "word-eoq",
+    "word-force", "word-imc", "word-now", "word-park", "word-resume", "word-scan", "word-ui",
+    "worktree_busy_guard", "yield_to_operator"}
 OPERATOR_ONLY = {
     "belt_wakeup", "belt_wakeup-text", "deny_retired_belt_sweep", "enforce_belt_arming",
     "gate_feedback_memory_write", "grant_loop_override", "memory_fold_notice", "memory_fold_notice-text",
@@ -114,8 +136,9 @@ class Shipped(unittest.TestCase):
     def test_every_piece_has_its_approved_level_side_and_lane_mark(self):
         manifests = _manifests()
         entries = {p["name"]: p for m in manifests.values() for p in m["piece"]}
-        want = {n: "protection" if n in PROTECTIONS else "optional" if n in OPTIONAL else "standard"
-                for n in {*entries, *PROTECTIONS, *OPTIONAL}}
+        want = {n: level for level, names in (
+            ("protection", PROTECTIONS), ("standard", STANDARD), ("optional", OPTIONAL)) for n in names}
+        self.assertEqual(len(want), len(PROTECTIONS) + len(STANDARD) + len(OPTIONAL))
         self.assertEqual({n: p["level"] for n, p in entries.items()}, want)
         self.assertEqual({p["name"] for p in manifests[OPERATOR]["piece"]}, OPERATOR_ONLY)
         self.assertEqual({n for n, p in entries.items() if "lane_only" in p}, LANE_ONLY)
@@ -189,11 +212,19 @@ class LiveWiring(unittest.TestCase):
                 self.assertIn(block, text)
 
     def test_the_permission_rules(self):
-        entries = {p["name"]: p for p in self.sides["core"]}
         settings = _json(".claude/settings.json")["permissions"]
-        self.assertEqual(entries["rm-rf-deny"]["deny"], settings["deny"])
-        self.assertEqual(entries["repl-ask"]["ask"], settings["ask"])
-        self.assertEqual(entries["repl-ask"]["ask"], _json(LANE_LISTS["core"])["permissions"]["ask"])
+        self.assertEqual(settings["ask"], _json(LANE_LISTS["core"])["permissions"]["ask"])
+        held = [p for side in self.sides.values() for p in side if p["kind"] == "permission"]
+        for field in ("ask", "deny"):
+            with self.subTest(field=field):
+                self.assertEqual(sorted(r for p in held for r in p.get(field, [])), sorted(settings[field]))
+
+    def test_the_codex_marks(self):
+        wired = {self.script(row) for row in _handlers(_json(".codex/hooks.json")["hooks"])}
+        marked = {Path(p["file"]).name for side in self.sides.values() for p in side
+                  if p["kind"] == "hook" and p["codex"]}
+        # Recorded for Codex, but this repo has no wrapper for it, so no list here wires it.
+        self.assertEqual(marked - {"gate_codex_tool.py"}, wired)
 
     @staticmethod
     def script(row: tuple) -> str:
@@ -214,6 +245,10 @@ class Complete(unittest.TestCase):
         self.add("rules/a.md")
         self.data = {"piece": [{**RULE, "file": "rules/a.md"}]}
 
+    def test_the_shipped_list_names_each_file_but_the_tests(self):
+        globs = [e["files"] for m in _manifests().values() for e in m.get("not_piece", [])]
+        self.assertEqual([g for g in globs if set(g) & set("*?[")], ["tools/hooks/test_*.py"])
+
     def add(self, path: str) -> None:
         (self.root / path).parent.mkdir(parents=True, exist_ok=True)
         (self.root / path).write_text("x", encoding="utf-8")
@@ -227,23 +262,31 @@ class Complete(unittest.TestCase):
 
     def test_an_undeclared_file_in_each_folder_is_named(self):
         self.assertEqual(self.found(), [])
-        for path, unit in (
-                ("tools/hooks/new.py", "tools/hooks/new.py"), ("rules/new.md", "rules/new.md"),
-                ("rules/digests/new.txt", "rules/digests/new.txt"), ("skills/new/SKILL.md", "skills/new"),
-                ("agents/new.md", "agents/new.md"), (".githooks/new", ".githooks/new"),
-                (".github/workflows/new.yml", ".github/workflows/new.yml"),
-                ("tools/thing/mod/hooks/register.ts", "tools/thing/mod")):
+        for path, unit, kind in (
+                ("tools/hooks/new.py", "tools/hooks/new.py", "hook"), ("rules/new.md", "rules/new.md", "rule"),
+                ("rules/digests/new.txt", "rules/digests/new.txt", None),
+                ("skills/new/SKILL.md", "skills/new", "skill"), ("agents/new.md", "agents/new.md", "agent"),
+                (".githooks/new", ".githooks/new", "git-hook"),
+                (".github/workflows/new.yml", ".github/workflows/new.yml", "ci"),
+                ("tools/thing/mod/hooks/register.ts", "tools/thing/mod", "mod")):
             with self.subTest(path=path):
                 self.add(path)
                 found = self.found()
                 self.assertEqual(len(found), 1, found)
                 self.assertTrue(found[0].startswith(f"{unit}: undeclared"), found)
                 self.assertEqual(self.found(unit), [])
-                self.data["piece"].append({**RULE, "file": path})
-                self.assertEqual(self.found(), [])
+                # Another kind of entry for the same file does not declare it.
+                self.data["piece"].append({**RULE, "file": path, "kind": "start-text"})
+                self.assertEqual(self.found(), found)
+                self.data["piece"].append({**RULE, "file": path, "kind": kind})
+                self.assertEqual(self.found(*([] if kind else [unit])), [])
+                if not kind:
+                    (self.root / path).unlink()
 
     def test_a_python_cache_is_not_a_piece(self):
-        self.add("tools/hooks/__pycache__/x.pyc")
+        for path in ("tools/hooks/__pycache__/x.pyc", "skills/gone/__pycache__/x.pyc",
+                     "tools/gone/mod/hooks/__pycache__/x.pyc"):
+            self.add(path)
         self.assertEqual(self.found(), [])
 
     def test_a_glob_that_matches_nothing(self):

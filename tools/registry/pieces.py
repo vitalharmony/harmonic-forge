@@ -43,9 +43,11 @@ KINDS = ("hook", "word", "start-text", "rule", "skill", "agent", "task", "git-ho
 LEVELS = ("protection", "standard", "optional")
 #: Which hook list holds a registration. `lane`, the default, is the one of the piece's side.
 LISTS = ("lane", "repo", "user", "agent", "codex")
-#: Each direct child of these is a piece or is listed as not one; so is each `tools/*/mod`.
-PIECE_FOLDERS = ("tools/hooks", "rules", "rules/digests", "skills", "agents", ".githooks",
-                 ".github/workflows")
+#: Each direct child of these, and each `tools/*/mod`, is a piece of one of these kinds or is
+#: listed as not one. Another kind (a hook's start text, say) does not declare the file.
+PIECE_FOLDERS = {"tools/hooks": ("hook", "git-hook", "status-line"), "rules": ("rule",), "rules/digests": (),
+                 "skills": ("skill",), "agents": ("agent",), ".githooks": ("git-hook",),
+                 ".github/workflows": ("ci",), "tools/*/mod": ("mod",)}
 #: The most characters all start text may add up to, per session type (harmonic-forge#2203).
 START_TEXT_TOTAL = {"lane": 20000, "no-lane": 18000}
 _NAME = re.compile(r"[a-z0-9][a-z0-9_-]*")
@@ -272,21 +274,27 @@ def _entries(manifests: dict[str, dict], key: str) -> list[dict]:
     return [entry for data in manifests.values() for entry in _tables(data.get(key)) or []]
 
 
-def _units(root: Path) -> list[str]:
-    """Every path that must be a piece or be listed as not one. A skill or a mod is
-    delivered as a folder, so the folder is the unit and not each file in it."""
-    found = [p for folder in PIECE_FOLDERS for p in root.glob(f"{folder}/*")] + list(root.glob("tools/*/mod"))
-    paths = {p.relative_to(root).as_posix() for p in found if p.name != "__pycache__"}
-    return sorted(paths - set(PIECE_FOLDERS))
+def _units(root: Path) -> dict[str, tuple]:
+    """Every path that must be a piece or be listed as not one, with the kinds that may
+    declare it. A skill or a mod is delivered as a folder, so the folder is the unit and
+    not each file in it. A folder that holds only Python's cache is what git leaves behind."""
+    found = {}
+    for folder, kinds in PIECE_FOLDERS.items():
+        for path in root.glob(folder if folder.endswith("/mod") else f"{folder}/*"):
+            if path.is_dir() and not any(f.is_file() and "__pycache__" not in f.parts for f in path.rglob("*")):
+                continue
+            found[path.relative_to(root).as_posix()] = kinds
+    return {unit: found[unit] for unit in sorted(set(found) - set(PIECE_FOLDERS))}
 
 
 def undeclared(manifests: dict[str, dict], root: Path = FORGE_ROOT) -> list[str]:
     """Each path in a piece folder that no entry covers, and each `[[not_piece]]` that
     matches nothing or a declared piece. Apart from `problems`, which stops a sync:
     a stray file in the forge checkout must not."""
-    files = [p["file"] for p in _entries(manifests, "piece") if _text(p.get("file"))]
+    files = [(p["file"], p.get("kind")) for p in _entries(manifests, "piece") if _text(p.get("file"))]
     units = _units(root)
-    declared = {u for u in units if any(f == u or f.startswith(f"{u}/") for f in files)}
+    declared = {u for u, kinds in units.items()
+                if any(kind in kinds and (f == u or f.startswith(f"{u}/")) for f, kind in files)}
     found, listed = [], set()
     for entry in _entries(manifests, "not_piece"):
         if not _text(entry.get("files")):

@@ -1629,8 +1629,12 @@ files = "tools/hooks/gh_flag_table.json"
 reason = "data that the gh command classifier reads"
 
 [[not_piece]]
-files = "tools/hooks/user_*.json"
-reason = "the source text of two user-settings entries"
+files = "tools/hooks/user_pieces_notice.json"
+reason = "the source text of a user-settings entry"
+
+[[not_piece]]
+files = "tools/hooks/user_prompt_tasklist.json"
+reason = "the source text of a user-settings entry"
 
 [[not_piece]]
 files = "tools/hooks/remind_gate_readiness_sweep.py"
@@ -1641,8 +1645,24 @@ files = "tools/hooks/deny_bare_cd.py"
 reason = "a hook that no list wires, though R-0349 still says it enforces that rule"
 
 [[not_piece]]
-files = "rules/digests/*"
-reason = "the parts that role_digest builds the start text from"
+files = "rules/digests/card.txt"
+reason = "a part that role_digest builds the start text from"
+
+[[not_piece]]
+files = "rules/digests/lane1.txt"
+reason = "a part that role_digest builds the start text from"
+
+[[not_piece]]
+files = "rules/digests/lane2.txt"
+reason = "a part that role_digest builds the start text from"
+
+[[not_piece]]
+files = "rules/digests/lane3.txt"
+reason = "a part that role_digest builds the start text from"
+
+[[not_piece]]
+files = "rules/digests/nolane.txt"
+reason = "a part that role_digest builds the start text from"
 
 [[not_piece]]
 files = "skills/_stub"
