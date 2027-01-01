@@ -46,7 +46,7 @@ class TestComposeBody(unittest.TestCase):
     def test_l2p_is_never_minted_again(self):
         """harmonic-forge#583 AC6/AC9: `L2P` was retired in favor of `L2S`
         three weeks before this tool was found still minting it
-        (`rules/lane-shorthand.md`'s "Retired" section). A test over the
+        (`rules/lane-tooling-reference.md`'s "Retired tokens" section). A test over the
         heading map itself, not just prose, so a future hand-edit can't
         silently reintroduce it."""
         for heading in lp._HEADINGS.values():

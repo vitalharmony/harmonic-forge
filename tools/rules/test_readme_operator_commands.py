@@ -19,6 +19,7 @@ SKILLS = ("skills/afk/SKILL.md", "skills/auto-ae/SKILL.md")
 # `## ` sections that are reference material, not an operator command line.
 EXEMPT = {
     "Derived lane states and `kind=rework`",  # explains lane_state keys; the operator types none of it
+    "Grant lines",  # the table over BATCH to UI, each of which has its own row
 }
 
 
@@ -104,6 +105,7 @@ class ReadmeOperatorCommandsTests(unittest.TestCase):
             "close--one-compound-instruction-not-three-approvals",
             "eoq--end-of-queue-the-default-for-any-unmarked-mid-turn-message",
             "now--interrupt",
+            "grant-lines",
             "batch--pre-authorize-a-multi-issue-merge-pass",
             "imc--per-issue-waiver-of-the-tooling-exception-review",
             "force--the-operators-preclose-override",

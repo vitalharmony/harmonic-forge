@@ -2,7 +2,8 @@
 
 Reference for whoever works on `lane_state.py`, `l1_post.py`'s footers, or a
 grant keyword's hook. Moved out of `rules/lane-shorthand.md`
-(harmonic-forge#909, harmonic-forge#1775) to keep the always-loaded context
+(harmonic-forge#909, harmonic-forge#1775,
+harmonic-forge#2052) to keep the always-loaded context
 under its ceiling. Deliberately **not** in `sync_rules.py`'s
 `UNIVERSAL_RULE_FILES`, so no session loads it whole; it lives under `rules/`
 so `check_rule_drift.py` keeps checking its R-ids. A prompt whose first line
@@ -188,7 +189,13 @@ always allowed to end.
 This mechanism is scoped to `gh pr merge` only. It does not
 touch, and was never meant to touch, any other permission-gated action.
 
+The line reads no flags. `tools/hooks/batch_auth.py` (harmonic-forge#336, reforged after a live
+gate FAIL and further fixed in harmonic-forge#356) is the mechanism; its docstring holds the full
+design, the documented permission-precedence reasons the first version did not work, and known gaps.
+
 ## `IMC` — per-issue waiver of the Tooling Exception review
+
+Each IMC key is a BATCH key too: BATCH grants the merge, and the waiver opens R-0415's verified close.
 
 <!-- R-0384 -->
 The hook records a waiver (`~/.claude/state/imc/<KEY>.json`, 12h to start a
@@ -213,6 +220,8 @@ proof against a session that can write files.
 <!-- /R-0384 -->
 
 ## `FORCE` — the operator's preclose override
+
+The grant is recorded only in a LANE=1 session.
 
 <!-- R-0418 -->
 The hook writes one grant per issue (`force_grant.py`, 1h TTL) only for an
@@ -352,3 +361,55 @@ BATCH, R-0351, R-0415 and `close` approve nothing here. Order: plan grant,
 handoff, Lane 2 renders and bumps, Lane 1 shows `ui_version.py diff`, digest
 line, record, status green, Lane 3, merge. A new head digest needs a new line.
 <!-- /R-0420 -->
+
+## Retired tokens
+
+**`L2P`** — formerly "Lane 2 posted its plan, plan-first issues only."
+Superseded by `L2S` (operator, 2026-08-16). Not kept as an alias: two tokens
+for one state is the ambiguity this consolidation removes. A legacy `L2P` in
+an older issue thread reads as `L2S`.
+
+Note `L2S` carries **no** "plan-first only" scoping — `L3S` never had any, and
+the two are now the same form. It applies wherever Lane 2 produces a spec for
+review.
+
+### `L2B` is the one real blocked-token shape for Lane 2 — not `L2F`
+
+Confirmed live, harmonic-forge#583: `tools/gh/l2_post.py`'s own heading map
+has only ever minted `L2B` (never `L2F`) for `--kind blocked`, and it is
+exactly the `L<N>B` row of `rules/lane-shorthand.md`'s table, applied to
+lane 2. `L2F` is not a token that table defines anywhere. It appears only in a
+consuming project's own copy of the lane-status-shorthand table (HRSE2's
+`.claude/rules/hrse2-extended/lane-protocol.md`, a different repo) — a stray
+that copy should correct to `L2B` to match `rules/lane-shorthand.md`, the
+declared authority, and a consuming project's copy is not supposed to diverge
+from it. Not corrected here: fixing another repo's file is out of this
+issue's own declared scope (`harmonic-forge/tools/gh/` only).
+
+## Repo prefix set
+
+<!-- R-0122 -->
+The source of truth is the account's repos **with archived ones excluded** —
+`gh repo list <account> --json name,isArchived`. `conscious-architect-core` is
+archived and therefore has no prefix.
+<!-- /R-0122 -->
+
+- A repo archived later **drops out automatically**; no doc edit needed.
+- A repo added later **has no letter** and must be assigned one explicitly.
+  The rule covers removal, not creation — anything consuming this should say
+  so rather than silently emitting an unprefixed number.
+
+### `K`, `Y`, `D` and `P` point at other accounts — never treat empty as absent
+
+Every `vitalharmony` prefix resolves by prepending the owner. `K`, `Y`, `D` and `P` do
+not: they are **different accounts with separate credentials**, and credential
+isolation across engagements is a standing rule.
+
+The failure mode is specific and quiet. A session holding vitalharmony
+credentials that queries `K123` (or `Y123`, `D123`) receives an **empty result, not an error** —
+verified live: `gh repo list harmonicarchitect` returns nothing under
+vitalharmony auth. It will conclude "no such issue" rather than "wrong
+credentials."
+
+**Never treat an empty result on a cross-account prefix as absence. Fail
+loudly and say which account was queried.**

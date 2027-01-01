@@ -86,22 +86,29 @@ class ShorthandKeepsTheGrammar(unittest.TestCase):
                 self.assertTrue(directives.get(key), f"{key} has no Meaning paragraph")
 
     def test_each_grant_section_keeps_its_direction(self):
-        """Survivor 7: Scope 1 keeps Direction in every grant section, and no
-        kept line points "below" at a span that moved out of the file."""
+        """Each grant keyword has one row, with a direction, in the Grant lines
+        table (harmonic-forge#2052), and no kept line points "below" at a span
+        that moved out of the file."""
         text = SHORTHAND.read_text(encoding="utf-8")
+        start = text.index("\n## Grant lines\n")
+        rows = [[cell.strip() for cell in line.strip("|").split("|")]
+                for line in text[start:text.index("\n## ", start + 1)].splitlines() if line.startswith("| `")]
         for key in ("BATCH", "IMC", "FORCE", "PARK", "RESUME", "SCAN", "UI"):
             with self.subTest(key=key):
-                start = text.index(_heading(key))
-                end = text.index("\n## ", start + 1)
-                self.assertRegex(text[start:end], r"(?m)^Direction: operator → ")
+                lead = "`BATCH IMC " if key == "IMC" else f"`{key} "
+                mine = [r for r in rows if r[0].startswith(lead) and (key == "IMC" or " IMC " not in r[0])]
+                self.assertEqual(len(mine), 1)
+                self.assertRegex(mine[0][-1], r"^operator → \S")
         self.assertNotIn("R-0341 below", text)
 
     def test_each_grant_section_points_at_its_reference(self):
         text = SHORTHAND.read_text(encoding="utf-8")
         for key in ("BATCH", "IMC", "FORCE", "PARK", "RESUME", "SCAN", "UI"):
             with self.subTest(key=key):
-                self.assertIn(f"Mechanism: `rules/lane-tooling-reference.md` § `{key}`, "
-                              "returned when you type the line.", text)
+                self.assertIn(_heading(key), text)
+                self.assertIn(_heading(key), REFERENCE.read_text(encoding="utf-8"))
+        self.assertIn("Mechanism: the section of the same name in `rules/lane-tooling-reference.md`, "
+                      "returned when the line is typed.", text)
 
 
 class FirstLineReturnsItsSection(unittest.TestCase):

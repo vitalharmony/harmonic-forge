@@ -908,6 +908,54 @@ a backgrounded preclose panel, `kill-check` or CI run on an issue whose newest
 marker is a PASS or Lane 1's own post is never re-announced. There the task
 entry is the only record. This rule adds no shared state.
 <!-- /R-0376 -->
+
+### Belt events queue behind the task in hand
+
+<!-- R-0375 -->
+**Belt events queue the same way as an unmarked mid-turn message (R-0116), in all three lanes.** A belt event that
+arrives while a lane is mid-task (a Monitor line, or work the suspenders loop
+discovers) waits behind the current task. The task runs to its finish line,
+which is that lane's status post: `L2D`/`L2S`/`L2B` for Lane 2,
+`L3S`/`L3P`/`L3F`/`L3B` for Lane 3, and for Lane 1 the post that ends the
+task (a handoff, a review, a `ready-for-l3`, an AE and sweep, a rework, or
+the close comment). R-0116's three carve-outs apply to operator chat only,
+and `NOW` remains the operator's interrupt; a belt event on **another** issue
+is not a carve-out. **A belt event on the issue the lane is working right now
+is read immediately, before the finish line.** It is not a new item: it amends
+the task in hand (for Lane 2, a `rework` changes the spec being implemented;
+for Lane 1, a FAIL `gate-result` changes what done means, and never reaches
+Lane 2, R-0207), so deferring it finishes the task on
+the wrong premise. It is also the one case the belt never re-offers: the
+lane's own status post becomes the newest classified comment, so
+`queue_cycle` drops the issue and emits `left-queue-for-<lane>`.
+R-0116's honesty requirement applies: name the queued event and what it waits
+behind, e.g. `"queued-for-l2 H1897 — queued behind H1887, finishing to L2D"`.
+
+**A background wait is not an in-flight step.** Where the current task's only
+remaining work is a wait running in the background (R-0376), the lane is not
+mid-task for this rule, and R-0376 has precedence for the wait's duration: a
+queued belt event may be picked up as read-only work, including its post.
+What this rule reserves to the waiting task is the lane's writes (the one
+checkout, which R-0376 fences), not its attention. The waiting task resumes
+ahead of the picked-up item the moment its wait completes. Handing another
+lane work on a second item during a wait is intended.
+
+A deferred `queued-for-<lane>` line on another issue is an open task entry
+(as R-0376's recovery is) for the finish line. The belt re-offers it to a new
+session at once, else every 4 hours if unchanged, and retracts it
+(`left-queue-for-<lane>`) once it clears. That holds for Lane 2/3 inbound,
+whose markers Lane 1 posts, and for Lane 1 inbound: plan, spec, a gate
+result neither PASS nor BLOCKED, a sticky-wicket trigger, Lane 2's
+completion and blocked, and `deferral-trigger`. It does not hold for Lane 1's own waits (R-0376),
+nor for a same-issue event. A comment-watch line is emitted once against a
+persistent watermark, so a lane handles one carrying owed work as it does
+today: for Lane 1, every owed kind its queue does not carry; for Lane 2, the
+Plan-First ratification `discussion`.
+<!-- /R-0375 -->
+<!-- R-0409 -->
+A belt or suspenders tick with nothing owed to this lane ends with the final message exactly `·`, after `ScheduleWakeup` on a loop tick. An owed relay is named once, never on every tick.
+<!-- /R-0409 -->
+
 <!-- R-0477 -->
 A gating CI run queued with 0 jobs for 15+ minutes while GitHub Actions reports operational is stranded: when the operator has authorized re-runs for the issue, or the run blocks an AE the operator already gave, Lane 1 retriggers it in the same tick (close and reopen the PR), or, when an R-0376 wait on another item holds Lane 1, at that task's finish line, and never reports it as still settling.
 <!-- /R-0477 -->

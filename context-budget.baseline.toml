@@ -1,7 +1,7 @@
 # Always-loaded context surface, locked in (harmonic-forge#521).
 #
 # Regenerate with:
-#   python3 ~/harmonic-forge/tools/memory/context_budget_ratchet.py \
+#   python3 <forge checkout>/tools/memory/context_budget_ratchet.py \
 #     --repo . --update
 #
 # A DECREASE needs no acknowledgement — re-run --update and commit.
@@ -9,16 +9,16 @@
 # `bytes` are re-measured here, not copied. An entry that does not
 # match the real delta fails the check.
 
-total_bytes = 46320
+total_bytes = 38256
 ceiling_bytes = 48000
 target_bytes = 24000
 outside_files = ["~/.claude/CLAUDE.md", "~/Harmonic_Projects/operator-memory/MEMORY.md"]
 
 [files]
-".claude/rules/lane-shorthand.md" = 21128
-"CLAUDE.md" = 889
+".claude/rules/lane-shorthand.md" = 16354
+"CLAUDE.md" = 879
 "~/.claude/CLAUDE.md" = 6955
-"~/Harmonic_Projects/operator-memory/MEMORY.md" = 17348
+"~/Harmonic_Projects/operator-memory/MEMORY.md" = 14068
 
 [[increase]]
 date = "2026-09-09"
