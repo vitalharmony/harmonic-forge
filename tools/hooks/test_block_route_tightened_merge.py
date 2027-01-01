@@ -153,6 +153,33 @@ class RefuseStricterDiff(_Case):
         self.assertEqual(self.premerge(key), [])
 
 
+class FirstHandoffIsTheBaseline(_Case):
+    """harmonic-forge#1312 criterion 4: a first handoff looser than the route
+    before it is recorded, so a diff stricter than that handoff is refused. Kill
+    check: `route_store` drops the first-handoff exemption."""
+
+    def setUp(self):
+        super().setUp()
+        self.key = f"{HRSE}#2600"
+
+    def first_handoff(self):
+        route_store.record_if_not_looser(self.key, gates.Route(2, "te-label", "r"),
+                                         decider="l1-post", checkpoint="handoff")
+
+    def test_an_under_declared_handoff_is_refused_at_merge(self):
+        self.seed(self.key, 1, "unparsed-path", "filing")
+        self.first_handoff()
+        result = self.run_hook(FakeGitHub(HRSE))
+        self.assertTrue(self.denied(result))
+        self.assertIn("path 2 (gate te-label)", result["systemMessage"])
+
+    def test_a_first_handoff_after_a_pre_merge_event_is_the_baseline(self):
+        self.seed(self.key, 1, "product", "pre-merge")
+        self.first_handoff()
+        self.assertEqual(route_store.current(self.key)["attrs"]["path"], 2)
+        self.assertTrue(self.denied(self.run_hook(FakeGitHub(HRSE))))
+
+
 class FloorOnlyEventKeepsTheBaseline(_Case):
     """harmonic-forge#1267: a floor-only event copies its checkpoint, so it never
     becomes the baseline a tightening is compared against."""

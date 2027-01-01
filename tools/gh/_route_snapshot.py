@@ -103,7 +103,9 @@ def record_threat(repo: str, issue: int, body: str) -> None:
 
 
 def record_snapshot(repo: str, issue: int, route: gates.Route) -> Optional[str]:
-    """Record `route` at the handoff checkpoint, tighten-only.
+    """Record `route` at the handoff checkpoint: the issue's first handoff sets
+    the route whatever the filing route was (harmonic-forge#1312), and every
+    later one is tighten-only.
 
     The comparison is `route_store.record_if_not_looser`'s, made against the
     newest EVALUATED route (an operator override is a floor that `current()`
