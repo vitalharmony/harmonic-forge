@@ -591,8 +591,6 @@ CHECK_STEPS: tuple[tuple[str, str], ...] = (
     ("approval_mod_tests", "! command -v claude > /dev/null || claude plugin test tools/approval/mod"),
     ("platform_link_report", "python3 tools/onboard/platform_link_report.py --project ."),
     ("check_cross_registry", "python3 tools/rules/check_cross_registry.py"),
-    ("check_protections",
-     "test ! -f tools/registry/check_protections.py || python3 tools/registry/check_protections.py"),
     ("context_budget_ratchet", "python3 tools/memory/context_budget_ratchet.py --repo . --gate"),
     ("check_receipt", 'python3 tools/hooks/check_receipt.py record --repo-root . --head "$head"'),
 )

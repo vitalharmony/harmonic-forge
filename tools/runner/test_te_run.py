@@ -1749,6 +1749,10 @@ class CheckSteps(unittest.TestCase):
                 if line.endswith(("# worktree-busy lock (harmonic-forge#1560)",
                                   "# worktree-busy integrity (harmonic-forge#1560)")):  # te_run runs in a clone
                     continue
+                # harmonic-forge#2205: the boundary has no gh login, so an approval comment
+                # cannot be read there. The `--offline` step in `precheck` still runs.
+                if line.endswith("python3 tools/registry/check_protections.py"):
+                    continue
                 # harmonic-forge#1271: te_run is out of its scope. harmonic-forge#1682: only
                 # the deployed-copy form (resolver line, then a run of "$hs" that falls back
                 # to the bare command), so a return to the relative path fails here.

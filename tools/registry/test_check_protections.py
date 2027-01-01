@@ -1,8 +1,11 @@
-"""The protection check (harmonic-forge#2205), on scratch repos of two commits."""
+"""The protection check (harmonic-forge#2205), on scratch repos with an `origin/main` and a branch."""
 from __future__ import annotations
 
 import contextlib
 import io
+import json
+import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -85,9 +88,15 @@ class Case(unittest.TestCase):
         self.git("add", "-A")
         self.git("commit", "-q", "--allow-empty", "-m", "x")
 
-    def run_check(self, before: dict[str, str], after: dict[str, str], *args: str) -> tuple[int, str]:
+    def branch(self, before: dict[str, str], after: dict[str, str]) -> None:
+        """`before` on origin/main, then two commits: `after`, and one that changes nothing."""
         self.commit(before)
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
         self.commit(after)
+        self.commit(after)
+
+    def run_check(self, before: dict[str, str], after: dict[str, str], *args: str) -> tuple[int, str]:
+        self.branch(before, after)
         return self.main(*args)
 
     def main(self, *args: str) -> tuple[int, str]:
@@ -152,8 +161,8 @@ class WhatIsWeaker(Case):
 
 
 class WhatApproves(Case):
-    def refused(self, want: str) -> None:
-        code, said = self.run_check(BASE, CHANGES["optional"](APPROVAL))
+    def refused(self, want: str, change: str = "optional") -> None:
+        code, said = self.run_check(BASE, CHANGES[change](APPROVAL))
         self.assertEqual(code, 1)
         self.assertIn(want, said)
 
@@ -177,10 +186,11 @@ class WhatApproves(Case):
         self.refused("does not start with the line for this change")
 
     def test_another_change(self):
-        for change in ("retired", "optional, lane-only"):
-            with self.subTest(change):
-                self.approve(change)
-                self.refused("does not start with the line for this change")
+        for approved, made in (("retired", "optional"), ("optional, lane-only", "optional"),
+                               ("optional", "optional, lane-only")):
+            with self.subTest(approved=approved, made=made):
+                self.approve(approved)
+                self.refused("does not start with the line for this change", made)
 
     def test_a_reference_the_base_already_had(self):
         self.approve("optional")
@@ -210,8 +220,16 @@ class Offline(Case):
 
 
 class WhatCannotBeRead(Case):
+    def test_no_origin_main(self):
+        self.branch(BASE, CHANGES["optional"](""))
+        self.git("update-ref", "-d", "refs/remotes/origin/main")
+        code, said = self.main()
+        self.assertEqual(code, 1)
+        self.assertIn("the base could not be read: git rev-parse failed", said)
+
     def test_no_parent_commit(self):
         self.commit(BASE)
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
         code, said = self.main()
         self.assertEqual(code, 1)
         self.assertIn("the base could not be read: HEAD has no parent", said)
@@ -233,6 +251,44 @@ class WhatCannotBeRead(Case):
                 self.assertIn(f"{C.FOLDER}/{CORE} {want}", said)
 
 
+class AsAProcess(Case):
+    """A copy of the script in the scratch repo, with a `gh` that answers from a file."""
+
+    def run_script(self, *args: str) -> tuple[int, str]:
+        for name in ("rules", "gh", "onboard", "hooks"):
+            (self.root / "tools" / name).symlink_to(C.FORGE_ROOT / "tools" / name)
+        script = self.root / C.FOLDER / "check_protections.py"
+        shutil.copyfile(C.__file__, script)
+        gh = self.root / "bin" / "gh"
+        gh.parent.mkdir()
+        gh.write_text(f'#!/bin/sh\necho "$@" >> {self.root}/asked\ncat {self.root}/answer\n', encoding="utf-8")
+        gh.chmod(0o755)
+        done = subprocess.run([sys.executable, "-B", str(script), *args], capture_output=True, text=True,
+                              env={**os.environ, "PATH": f"{gh.parent}:{os.environ['PATH']}"})
+        return done.returncode, done.stdout + done.stderr
+
+    def test_a_refusal_is_a_failed_process(self):
+        self.branch(BASE, CHANGES["optional"](""))
+        code, said = self.run_script("--offline")
+        self.assertEqual(code, 1, said)
+        self.assertIn("guard: optional: no new `approval` reference", said)
+
+    def test_the_named_comment_is_read_from_github(self):
+        self.approve("optional")
+        self.branch(BASE, CHANGES["optional"](APPROVAL))
+        (self.root / "answer").write_text(json.dumps(self.comment), encoding="utf-8")
+        code, said = self.run_script()
+        self.assertEqual(code, 0, said)
+        self.assertEqual((self.root / "asked").read_text(encoding="utf-8"),
+                         f"api repos/{C.FORGE_REPO}/issues/comments/345\n")
+
+    def test_a_failed_read_is_refused(self):
+        self.branch(BASE, CHANGES["optional"](APPROVAL))
+        code, said = self.run_script()  # no answer file, so `gh` fails
+        self.assertEqual(code, 1, said)
+        self.assertIn(f"`{REF}` cannot be read", said)
+
+
 class Wiring(unittest.TestCase):
     def test_ci_reads_no_comment_and_the_local_checks_do(self):
         tasks = tomllib.loads((C.FORGE_ROOT / "mise.toml").read_text(encoding="utf-8"))["tasks"]
@@ -241,7 +297,11 @@ class Wiring(unittest.TestCase):
             lines = [line.partition("  #")[0] for line in tasks[task]["run"].splitlines() if call in line]
             with self.subTest(task):
                 self.assertEqual(len(lines), 0 if task == "ci-check" else 1)
-                self.assertTrue(all((f"{call} --offline" in line) == offline for line in lines))
+                for line in lines:
+                    self.assertEqual(f"{call} --offline" in line, offline)
+                    run = subprocess.run(["bash", "-c", f"set -e\npython3() {{ return 1; }}\n{line}\necho went on"],
+                                         cwd=C.FORGE_ROOT, capture_output=True, text=True)
+                    self.assertEqual((run.returncode, run.stdout), (1, ""), line)
 
 
 if __name__ == "__main__":

@@ -186,6 +186,8 @@ def main(argv: list[str] | None = None, root: Path = FORGE_ROOT) -> int:
     parser.add_argument("--offline", action="store_true", help="Read no approval comment from GitHub.")
     args = parser.parse_args(argv)
     try:
+        # With no `origin/main`, base_commit() would compare with the last commit alone.
+        size.output(root, "rev-parse", "--verify", "refs/remotes/origin/main")
         before = at_base(root, size.base_commit(root))
         items = weakened(before, in_tree(root, before))
     except size.NoBase as exc:
