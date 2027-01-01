@@ -88,7 +88,8 @@ Routine items are one question. Then record every answer in `<review>`:
 |---|---|
 | Yes, on a row of the ledger | `python3 tools/release_review/cuts.py settle --folder <review> --id <id> --repo <repo> --verdict <v> --status open`, and `--status closed` once it is done |
 | Yes, on a target with no row, such as a memory note | none now. If `cuts.md` lists it, it stays open: run `settle` with `--status closed` once it is done |
-| Keep it as it is | `settle` with `--verdict keep --status closed` |
+| Keep it as it is, on a row of the ledger or a target `cuts.md` lists | `settle` with `--verdict keep --status closed` |
+| Keep it as it is, on any other target | none if `keep` was the proposal, otherwise the command for a no |
 | No | `python3 tools/release_review/cuts.py decline --folder <review> --id <id> --repo <repo> --verdict <v> --change "<line>" --signal <n> --reason "<why>"` |
 | No answer | the same with `lapse` in place of `decline` |
 | "Reopen it" | `python3 tools/release_review/cuts.py reopen --folder <review> --id <id> --repo <repo>` |
