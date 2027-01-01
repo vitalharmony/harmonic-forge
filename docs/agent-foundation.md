@@ -36,8 +36,8 @@ R-0407 in `3-lane-protocol.md` says which of these a lane session reads.
 | `rules/universal-claude.md` | Claude-Code-CLI mechanics specifically. |
 | `rules/testing-gate.md` | What a verification claim has to be backed by. |
 | `rules/code-standard.md` | What good code is, and the proof each level of work needs. Linked into no session. |
-| `rules/lane-shorthand.md` | Lane shorthand (`L2S`/`L3F`/`H<N>`/`F<N>`), `BATCH`, and EOQ for chat and belt events. |
-| `rules/lane-tooling-reference.md` | Reference for `lane_state.py`'s derived states, moved out of `lane-shorthand.md` (harmonic-forge#909). Linked into no session. |
+| `rules/lane-shorthand.md` | Lane shorthand (`L2S`/`L3F`/`H<N>`/`F<N>`), the grant lines' grammar, and EOQ for chat messages. |
+| `rules/lane-tooling-reference.md` | Reference for `lane_state.py`'s derived states, each grant line's mechanism, the retired tokens and how the repo prefixes are derived, moved out of `lane-shorthand.md` (harmonic-forge#909, harmonic-forge#1775, harmonic-forge#2052). Linked into no session. |
 
 The transaction-log view — recent commits on HEAD, rendered from git — is
 read with `mise run transaction-log`; forge does not inject it at session

@@ -86,22 +86,54 @@ class ShorthandKeepsTheGrammar(unittest.TestCase):
                 self.assertTrue(directives.get(key), f"{key} has no Meaning paragraph")
 
     def test_each_grant_section_keeps_its_direction(self):
-        """Survivor 7: Scope 1 keeps Direction in every grant section, and no
-        kept line points "below" at a span that moved out of the file."""
+        """Each grant keyword has one row, with a direction, in the Grant lines
+        table (harmonic-forge#2052), and no kept line points "below" at a span
+        that moved out of the file."""
         text = SHORTHAND.read_text(encoding="utf-8")
+        start = text.index("\n## Grant lines\n")
+        rows = [[cell.strip() for cell in line.strip("|").split("|")]
+                for line in text[start:text.index("\n## ", start + 1)].splitlines() if line.startswith("| `")]
         for key in ("BATCH", "IMC", "FORCE", "PARK", "RESUME", "SCAN", "UI"):
             with self.subTest(key=key):
-                start = text.index(_heading(key))
-                end = text.index("\n## ", start + 1)
-                self.assertRegex(text[start:end], r"(?m)^Direction: operator → ")
+                lead = "`BATCH IMC " if key == "IMC" else f"`{key} "
+                mine = [r for r in rows if r[0].startswith(lead) and (key == "IMC" or " IMC " not in r[0])]
+                self.assertEqual(len(mine), 1)
+                self.assertRegex(mine[0][-1], r"^operator → \S")
         self.assertNotIn("R-0341 below", text)
+
+    def test_the_shortened_lines_keep_their_limits(self):
+        """harmonic-forge#2052 review pass 1: each limit was cut with the prose around it."""
+        text = SHORTHAND.read_text(encoding="utf-8")
+        for limit in ("a `BATCH` line carrying IMC as the prompt's first line, unindented",
+                      "except one on the issue the lane is working right now, which is read immediately",
+                      "The letter is one of the vitalharmony prefixes below"):
+            with self.subTest(limit=limit):
+                self.assertIn(limit, text)
+
+    def test_each_injected_meaning_says_when_its_grant_exists(self):
+        """harmonic-forge#2052 review pass 2: `Meaning:` is hook input, so the
+        condition must be in that paragraph, not only elsewhere in the file."""
+        directives = els.parse_named_directives(SHORTHAND.read_text(encoding="utf-8"))
+        first = "only for an operator-typed first line passing R-0117"
+        for key, limits in {
+            "FORCE": (first, "requires and consumes the grant of its own mode"),
+            "PARK": (first, "in a LANE-set session, bound to that session and that key"),
+            "RESUME": ("on a RESUME: receipt only",),
+            "SCAN": (first,),
+            "UI": (first + " in Lane 1", "Once recorded"),
+        }.items():
+            for limit in limits:
+                with self.subTest(key=key, limit=limit):
+                    self.assertIn(limit, " ".join(directives[key].split()))
 
     def test_each_grant_section_points_at_its_reference(self):
         text = SHORTHAND.read_text(encoding="utf-8")
         for key in ("BATCH", "IMC", "FORCE", "PARK", "RESUME", "SCAN", "UI"):
             with self.subTest(key=key):
-                self.assertIn(f"Mechanism: `rules/lane-tooling-reference.md` § `{key}`, "
-                              "returned when you type the line.", text)
+                self.assertIn(_heading(key), text)
+                self.assertIn(_heading(key), REFERENCE.read_text(encoding="utf-8"))
+        self.assertIn("Mechanism: the section of the same name in `rules/lane-tooling-reference.md`, "
+                      "returned when the line is typed.", text)
 
 
 class FirstLineReturnsItsSection(unittest.TestCase):

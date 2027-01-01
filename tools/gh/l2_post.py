@@ -156,11 +156,11 @@ LEAD_REQUIRED_KINDS = ("completion", "blocked")
 #: rejected as a heading precisely because it looks safe and is not.
 #:
 #: `plan`'s heading is `## L2S`, not `## L2P` (harmonic-forge#583 AC6/AC9):
-#: `L2P` was retired in favor of `L2S` (`rules/lane-shorthand.md`'s "Retired"
-#: section, operator, 2026-08-16 -- "not kept as an alias: two tokens for one
+#: `L2P` was retired in favor of `L2S` (`rules/lane-tooling-reference.md`'s
+#: "Retired tokens" section, operator, 2026-08-16 -- "not kept as an alias: two tokens for one
 #: state is the ambiguity this consolidation removes") three weeks before
 #: this tool was found still minting it. `L2S`/`L2D`/`L<N>B` are the only
-#: live tokens that table names; a hand-written string here cannot silently
+#: live tokens `rules/lane-shorthand.md` names; a hand-written string here cannot silently
 #: reintroduce a retired one without a matching change to this map, which
 #: `test_l2p_is_never_minted_again` below guards directly.
 _HEADINGS = {
