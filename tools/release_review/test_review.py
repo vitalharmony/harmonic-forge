@@ -14,6 +14,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from review_fixtures import DRIFT, FORGE, HRSE, NOW, Fixture, git
+import cuts
 import review
 
 sys.path.insert(0, str(review.measure.FORGE / "tools" / "transaction-log"))
@@ -418,6 +419,44 @@ class CommandTests(Case):
         for tag, new in ((None, False), ("v0.4.0", True)):
             one = review.Range(FORGE, self.forge, tag, "a", "b", "tag", 1)
             self.assertIs(review._new_release(one, [review.ledger.Past("by-hand", [{"repo": FORGE}], None)]), new)
+
+    def test_declined_and_lapsed_targets_come_back_as_open_from_one_file(self) -> None:
+        self.guard_programs(*VERSIONS)
+        self.assertEqual(self.run_review("--to", "v0.4.0")[0], 0)
+        first = self.root / "forge-v0.4.0"
+        for repo, target, status, *verdicts in (
+                (FORGE, "rule:R-0001", "declined", "fix"), (FORGE, "memory:note.md", "lapsed", "fix"),
+                ("host", "state:belt", "declined", "fix"), (HRSE, "rule:R-0002", "declined", "fix"),
+                (FORGE, "rule:R-0003", "declined", "fix", "retire")):
+            for verdict in verdicts:
+                cuts.record(first, status, {"id": target, "repo": repo, "verdict": verdict, "change": "x",
+                                            "reason": "y", "signal": None, "revisit": "z"})
+        self.commit(self.forge, "v0.5.0")
+        self.assertEqual(self.run_review("--to", "v0.5.0")[0], 0)
+        compared = self.read("forge-v0.5.0", "diff.json")
+        self.assertEqual({repo: one["open"] for repo, one in compared.items()},
+                         {FORGE: ["memory:note.md", "rule:R-0001"], "host": ["state:belt"]})
+        self.assertEqual([str(p.relative_to(self.root)) for p in self.root.rglob("cuts.json")], ["cuts.json"])
+        cuts.settle(self.root / "forge-v0.5.0", "memory:note.md", FORGE, "fix", "closed", "2026-12-31")
+        self.commit(self.forge, "v0.6.0")
+        self.assertEqual(self.run_review("--to", "v0.6.0")[0], 0)
+        self.assertEqual(self.read("forge-v0.6.0", "diff.json")[FORGE]["open"], ["rule:R-0001"])
+
+    def test_a_first_review_of_a_repo_stays_a_baseline_and_a_torn_cuts_file_is_refused(self) -> None:
+        other = self.checkout("hrse", HRSE)
+        self.commit(other, "v3.0.0")
+        self.commit(other, "v3.1.0")
+        self.guard_programs(*VERSIONS)
+        self.assertEqual(self.run_review("--to", "v0.4.0")[0], 0)
+        cuts.record(self.root / "forge-v0.4.0", "declined", {
+            "id": "rule:R-1", "repo": HRSE, "verdict": "fix", "change": "x", "reason": "y", "signal": 1, "revisit": "z"})
+        self.assertEqual(self.run_review("--to", "v3.1.0", repos=(other,))[0], 0)
+        self.assertNotIn("open", self.read("hrse-v3.1.0", "diff.json")[HRSE])
+        self.write(self.root, "cuts.json", "{")
+        self.commit(self.forge, "v0.5.0")
+        code, shown = self.run_review("--to", "v0.5.0")
+        self.assertEqual((code, (self.root / "forge-v0.5.0").exists()), (2, False))
+        self.assertIn("cuts.json", shown)
 
     def test_a_missing_thresholds_file_is_refused(self):
         code, shown = self.run_review("--to", "v0.4.0", "--thresholds", str(self.top / "none.toml"))

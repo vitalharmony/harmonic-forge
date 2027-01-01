@@ -32,6 +32,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import code_numbers
+import cuts
 import ledger
 import measure
 import release_signals
@@ -168,7 +169,8 @@ def measurements(ranges: list[Range], heads: dict[str, str], baselines: dict[str
 
 def build(ranges: list[Range], past: list[ledger.Past], limits: dict[str, float],
           work: Path, now: datetime.datetime) -> None:
-    """Measure, then write diff.json and ledger.json into `work`."""
+    """Measure, then write diff.json and ledger.json into `work`, a folder under the review root."""
+    declined = cuts.load(work.parent)
     heads = {one.repo: _commit(one.path, "HEAD") for one in ranges}  # read once: it can move during the run
     # Rows are measured now, whatever `--to` names, so the baseline is the last run and not the
     # nearest release: that keeps every decision on one line of ledgers.
@@ -186,6 +188,8 @@ def build(ranges: list[Range], past: list[ledger.Past], limits: dict[str, float]
         previous = ledger.rows_of(hit[0] if hit else None, repo)
         ledger.carry(mine, previous)
         compared[repo] = ledger.diff_rows(mine, previous, limits)
+        if "open" in compared[repo]:  # a baseline stays one
+            compared[repo]["open"] = cuts.open_ids(declined, repo, compared[repo]["open"])
         kept += mine
     written = {"schema": 1, "repos": repos, "rows": kept}
     ledger.check(written)
