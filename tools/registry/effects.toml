@@ -1024,7 +1024,7 @@ path = "tools/lane/lane1"
   match = []
   class = "shared-state"
   gap = "refreshes the lane checkout's branch"
-  cite = ["tools/lane/lane1:46"]
+  cite = ["tools/lane/lane1:53"]
 
 [[tool]]
 path = "tools/lane/lane1-rebase"
@@ -1425,7 +1425,7 @@ sourced_by = "tools/lane/_cli_launch.sh:43"
 path = "tools/lane/_baseline_render.py"
 [[library]]
 path = "tools/lane/_cli_launch.sh"
-sourced_by = "tools/lane/lane1:60"
+sourced_by = "tools/lane/lane1:72"
 [[library]]
 path = "tools/lane/_gh_config_dir.sh"
 sourced_by = "tools/lane/lane1:41"
@@ -1439,10 +1439,10 @@ path = "tools/lane/_lane_forge_root.sh"
 sourced_by = "tools/lane/_cli_launch.sh:629"
 [[library]]
 path = "tools/lane/_lane_cleanup.sh"
-sourced_by = "tools/lane/lane1:62"
+sourced_by = "tools/lane/lane1:74"
 [[library]]
 path = "tools/lane/_lane_identity.sh"
-sourced_by = "tools/lane/lane1:56"
+sourced_by = "tools/lane/lane1:68"
 [[library]]
 path = "tools/lane/_lane_refresh.sh"
 sourced_by = "tools/lane/lane1:45"

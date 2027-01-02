@@ -273,8 +273,8 @@ session a protection that crashes or hangs refuses the call; any other hook that
 through with a warning ([the exceptions, and how to recover](docs/hook-lockout-recovery.md)).
 The start text opens by saying that the pieces are loaded, not enforced, and a session with
 `LANE` set that the lane launcher did not start is told to use the launcher. Updating the forge
-checkout runs the sync by itself. It skips a repo where git does not ignore that file, and it
-never removes a permission rule.
+checkout runs the sync by itself, and each lane launch runs it for its own repo. It skips a
+repo where git does not ignore that file, and it never removes a permission rule.
 
 The sync needs `lane_hook_overlay` in your
 [`instance.toml`](docs/agent-foundation.md#per-user-instance-settings-harmonic-forge1505),

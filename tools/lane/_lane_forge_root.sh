@@ -44,6 +44,17 @@ if [ "$_lane_forge_root_source" != "launcher checkout" ]; then
   echo "${_lane_name:-lane launcher}: forge root $_lane_forge_root (from $_lane_forge_root_source) -- its tools/hooks and sync_rules.py run for this session; the hook set stays $_lane_dir's (harmonic-forge#1526)" >&2
 fi
 
+# This repo's hooks and permission rules, in its untracked settings
+# (harmonic-forge#2208): a line lost since the last sync comes back here. Twice, and
+# each place covers what the other cannot: before the pull, whose own silent sync
+# would otherwise repair the line unannounced; and after it, because the pull can
+# change what the settings should hold while its own sync is cut off or not
+# installed. A failure of either is reported once, after the second. The sync finds
+# the repo that this folder belongs to. Never stops the launch.
+# `lane_sync_repo` is in _lane_refresh.sh, which every launcher sources first.
+_lane_sync_exit=0
+lane_sync_repo "$_lane_forge_root" || _lane_sync_exit=$?
+
 ## Platform-rules sync -- immediately before the final exec (harmonic-forge#651)
 #
 # A fast-forward-only pull of the forge root itself. The 2026-09-14 incident
@@ -58,6 +69,13 @@ fi
 if ! timeout 30 python3 "$_lane_forge_root/sync_rules.py" --pull >&2; then
   echo "${_lane_name:-lane launcher}: sync_rules.py --pull failed or timed out -- continuing with the current $_lane_forge_root checkout" >&2
 fi
+# The second sync of this repo's hooks and permission rules (above). Exit 4 is a repo
+# that projects.toml does not register.
+lane_sync_repo "$_lane_forge_root" || _lane_sync_exit=$?
+case "$_lane_sync_exit" in
+  0|4) ;;
+  *) echo "${_lane_name:-lane launcher}: the sync of forge's hooks and permission rules did not finish cleanly -- to see why, run: python3 $_lane_forge_root/tools/onboard/sync_pieces.py --project $PWD" >&2 ;;
+esac
 # The launch folder's own copies and links (harmonic-forge#2199): a rule with
 # `paths:` is a copy, which the pull above leaves stale. Only a folder whose
 # links already come from this forge root: a root set for one session never
@@ -67,4 +85,4 @@ if [ .claude/rules/lane-shorthand.md -ef "$_lane_forge_root/rules/lane-shorthand
   timeout 30 python3 "$_lane_forge_root/sync_rules.py" --project . >/dev/null 2>&1 \
     || echo "${_lane_name:-lane launcher}: the platform sync of $PWD did not finish cleanly -- to see why, run: python3 $_lane_forge_root/sync_rules.py --project $PWD" >&2
 fi
-unset _lane_root_out
+unset _lane_root_out _lane_sync_exit
