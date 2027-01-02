@@ -2,7 +2,9 @@
 # or a session, declared once. `tools/registry/pieces.py` holds the format and
 # validates this file. It names no repo. A name is permanent: a removed piece
 # moves to [[retired]] with its date, and its name is never used again. A retired hook
-# keeps a script that does nothing, and its `file` line there, for one release.
+# keeps a script that does nothing, and its `file` line there, for one release. A hook
+# moved to the user settings, an agent or Codex keeps its old line in each repo's
+# settings.local.json until someone removes it by hand (harmonic-forge#2206).
 # Lowering, retiring or moving a `protection` needs the operator's approval, as an
 # `approval` reference on its entry: `check_protections.py` (harmonic-forge#2205).
 #

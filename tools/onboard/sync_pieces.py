@@ -12,8 +12,12 @@ hook whose text is the same in two settings files runs once, so a repo that alre
 one is not a special case. Left out: the operator pieces that `lane_hook_overlay` turns
 off, a piece whose `needs` the checkout does not meet, and an optional piece that the
 repo's `[project.opt_out]` names with a reason. Any other opt-out is reported and its
-piece stays. A hook line that forge wrote and no longer wants is removed; a permission
-rule never is.
+piece stays.
+
+A permission rule is never removed. A hook line that forge wrote and no longer wants is, and
+so is any line for a script that the forge root does not have, which can only refuse calls.
+One exception: a hook moved to the user settings, an agent or Codex keeps its old line, which
+looks like one that a person added, until someone removes it by hand.
 
 It runs only from the registered forge root, on `main` or a tag: from a feature
 worktree it would push unmerged pieces everywhere. It validates every manifest
@@ -120,14 +124,17 @@ class Source:
             self._build(frozenset(self._levels))
         except (generate_lists.Refused, hookset_root.SetError, OSError) as exc:
             raise Invalid(str(exc)) from exc
-        files = {p["file"] for p in every if p["kind"] == "hook"
-                 and any(w.get("list", "lane") in ("lane", "repo") for w in p.get("wiring", []))}
-        files |= {e["file"] for data in manifests.values() for e in data.get("retired", []) if "file" in e}
-        names = "|".join(map(re.escape, sorted(files)))
+        #: the scripts whose lines the sync writes, then also those of the retired hooks
+        self._files = {p["file"] for p in every if p["kind"] == "hook"
+                       and any(w.get("list", "lane") in ("lane", "repo") for w in p.get("wiring", []))}
+        #: what some machine's sync writes, so what an opt-out can leave out
+        self._synced = {p["name"] for p in every if "lane_only" not in p
+                        and (p["kind"] == "permission" or p.get("file") in self._files)}
+        self._files |= {e["file"] for data in manifests.values() for e in data.get("retired", []) if "file" in e}
         self._own = []
         for form in (hookset_root.PLAIN_COMMAND, hookset_root.GUARDED_COMMAND):
             before, after = map(re.escape, form.split(f"{hookset_root.PLACEHOLDER}/{{script}}"))
-            self._own.append(re.compile(f'{before}(?P<root>[^"]+)/(?:{names}){after}'))
+            self._own.append(re.compile(f'{before}(?P<root>[^"]+)/(?P<file>tools/[\\w/-]+\\.py){after}'))
         self._elsewhere = []  # the registered checkouts that are not forge's
         for project in projects:
             if project.checkout and project.checkout != FORGE_ROOT:
@@ -157,6 +164,8 @@ class Source:
             if level != "optional":
                 bad.append(f"{project.name}: opt-out of {name!r} ignored: it is {level}, and only "
                            "an optional piece can be left out")
+            elif name not in self._synced:
+                bad.append(f"{project.name}: opt-out of {name!r} ignored: this sync does not write it")
             elif not isinstance(reason, str) or not reason.strip():
                 bad.append(f"{project.name}: opt-out of {name!r} ignored: it gives no reason")
             else:
@@ -175,14 +184,18 @@ class Source:
             if p["name"] not in left_out and all(map(met, p.get("needs", [])))))
 
     def owns(self, command: str) -> bool:
-        """Whether forge wrote this line: a declared or retired hook, under a root that forge
-        writes (`${HOME}/` or absolute) and that is not in another registered repo, which may
-        have a script of the same name."""
-        root = next((m["root"] for own in self._own if (m := own.fullmatch(command))), None)
-        if root is None:
+        """Whether this line is forge's to remove: a declared or retired hook, under a root that
+        forge writes (`${HOME}/` or absolute) and that is not in another registered repo, which
+        may have a script of the same name. Under this forge root, so is a script that is gone."""
+        found = next((m for own in self._own if (m := own.fullmatch(command))), None)
+        if found is None:
             return False
-        path = Path(re.sub(r"^\$(?:HOME|\{HOME\})(?=/)", lambda _: str(hookset_root.shell_home()), root))
-        return path.is_absolute() and not any(path.resolve().is_relative_to(c) for c in self._elsewhere)
+        root = Path(re.sub(r"^\$(?:HOME|\{HOME\})(?=/)", lambda _: str(hookset_root.shell_home()), found["root"]))
+        declared = found["file"] in self._files
+        if root.is_absolute() and root.resolve() == FORGE_ROOT:
+            return declared or not (FORGE_ROOT / found["file"]).exists()
+        return declared and root.is_absolute() and not any(
+            root.resolve().is_relative_to(c) for c in self._elsewhere)
 
 
 def merged(settings: dict, wanted: Wanted, owns: Callable[[str], bool]) -> dict:
@@ -313,6 +326,9 @@ def sync(projects: list[manifest.Project], source: Source) -> int:
     """Every checkout of `projects`; one failure never stops the rest. The exit code."""
     code = 0
     for project in projects:
+        for line in source.opt_outs(project)[1]:  # first: a misplaced table can swallow `path`
+            code = 1
+            print(f"sync_pieces: {line}", file=sys.stderr)
         if project.checkout is None:
             continue
         try:
@@ -321,9 +337,6 @@ def sync(projects: list[manifest.Project], source: Source) -> int:
             code = 1
             print(f"sync_pieces: {project.name}: skipped, {exc}", file=sys.stderr)
             continue
-        for line in source.opt_outs(project)[1]:
-            code = 1
-            print(f"sync_pieces: {line}", file=sys.stderr)
         for checkout in checkouts:
             try:
                 try:

@@ -230,8 +230,9 @@ class WhatIsKept(Base):
             {"hooks": [{"type": "command", "command": "./mine.sh"}]},
             {"matcher": "", "hooks": [{"type": "command",
                                        "command": 'python3 "${HOME}/one/tools/hooks/own_hook.py"'}]},
+            # A script that exists and that no list wires.
             {"hooks": [{"type": "command",
-                        "command": 'python3 "${HOME}/harmonic-forge/tools/hooks/no_such_piece.py"'}]},
+                        "command": 'python3 "${HOME}/harmonic-forge/tools/hooks/unlisted.py"'}]},
             # Wired for the user settings only, so the sync would not put it back.
             {"hooks": [{"type": "command",
                         "command": 'python3 "${HOME}/harmonic-forge/tools/hooks/pieces_notice.py"'}]},
@@ -239,6 +240,7 @@ class WhatIsKept(Base):
             {"hooks": [{"type": "command", "command": "./mine.sh && " + DIGEST}]},
             {"hooks": [{"type": "command", "command": DIGEST.replace('"', '"./wrap.py" "', 1)}]},
             {"hooks": []}]
+        (self.forge / "tools/hooks/unlisted.py").write_text("")
         path = self.put(self.one, {**SAVED, "hooks": {"SessionStart": others, "Notification": []}})
         path.chmod(0o600)
         self.assertEqual(self.run_sync()[0], 0)
@@ -284,6 +286,28 @@ class WhatIsKept(Base):
         self.assertEqual(got["SessionStart"][0], {"hooks": [mine]})
         self.assertEqual([c for e, _m, c in commands({"hooks": got}) if "role_digest" in c], [DIGEST] * 2)
         self.assertNotIn("SessionEnd", got)
+
+    def test_a_line_for_a_script_that_is_gone_goes_under_this_root_only(self) -> None:
+        def lines(roots, files=("tools/hooks/gone.py", "tools/gh/gone.py")):
+            return [{"hooks": [{"type": "command", "command": form.replace("@FORGE_ROOT@", root)
+                                .replace("{script}", file)}]}
+                    for root in roots for file in files
+                    for form in (S.hookset_root.PLAIN_COMMAND, S.hookset_root.GUARDED_COMMAND)]
+        gone = lines(("${HOME}/harmonic-forge", "$HOME/harmonic-forge", str(self.forge)))
+        mine = lines(("${HOME}/work/one", "${CLAUDE_PROJECT_DIR}", ".", "/not/registered"))
+        self.put(self.one, {"hooks": {"SessionStart": mine + gone, "SessionEnd": gone}})
+        self.assertEqual(self.run_sync()[0], 0)
+        got = self.got(self.one)["hooks"]
+        self.assertEqual(got["SessionStart"], mine + listed("core", "operator")["SessionStart"])
+        self.assertNotIn("gone.py", json.dumps(got.get("SessionEnd", [])))
+
+    def test_a_registered_repo_that_contains_forge_doubles_nothing(self) -> None:
+        git("init", "-q", cwd=self.home / "work")
+        self.registry.write_text(self.registry.read_text()
+                                 + f'[[project]]\nname = "outer"\nprefix = "Q"\npath = "{self.home}/work"\n')
+        for _ in range(2):
+            self.run_sync()
+            self.assertEqual(len(commands(self.got(self.one))), ALL)
 
     def test_a_permission_saved_while_the_sync_runs_survives(self) -> None:  # AC4
         self.put(self.one, SAVED)
@@ -332,6 +356,8 @@ class WhatIsLeftOut(Base):
                 ('batch_gate = "x"', "batch_gate.py", "it is protection"),
                 ('role_digest = "x"', "role_digest.py", "it is standard"),
                 ('old-piece = "x"', None, "it is retired or unknown"),
+                ('afk = "x"', None, "this sync does not write it"),  # an optional skill
+                ('require_html_gmail_draft = "x"', None, "this sync does not write it"),  # user settings
                 ('nope = "x"', None, "it is retired or unknown"),
                 ('mypy_cwd_trap = " "', "mypy_cwd_trap.py", "it gives no reason"),
                 ("mypy_cwd_trap = true", "mypy_cwd_trap.py", "it gives no reason")):
@@ -344,6 +370,26 @@ class WhatIsLeftOut(Base):
                 self.assertEqual(len(commands(self.got(self.one))), ALL)
                 if script:
                     self.assertIn(script, self.scripts(self.one))
+
+    def test_a_bad_opt_out_of_a_repo_without_a_checkout_is_named(self) -> None:
+        """Written above `path`, the table takes `path` as one more opt-out."""
+        row = f'path = "{self.one}"\n'
+        self.registry.write_text(self.registry.read_text().replace(
+            row, '[project.opt_out]\nbatch_gate = "x"\n' + row))
+        code, text = self.run_sync()
+        self.assertEqual(code, 1, text)
+        self.assertIn("one: opt-out of 'batch_gate' ignored: it is protection", text)
+        self.assertIn("one: opt-out of 'path' ignored: it is retired or unknown", text)
+        self.assertEqual(len(commands(self.got(self.two))), ALL)
+
+    def test_the_needed_file_is_looked_for_in_the_checkout_that_is_written(self) -> None:
+        lane2 = self.home / "work/one-lane2"
+        git("worktree", "add", "-q", "--detach", str(lane2), cwd=self.one)
+        (self.one / "only-here.toml").write_text("")
+        with self.needing("file:only-here.toml"):
+            self.assertEqual(self.run_sync()[0], 0)
+        self.assertIn("mypy_cwd_trap.py", self.scripts(self.one))
+        self.assertNotIn("mypy_cwd_trap.py", self.scripts(lane2))
 
     def needing(self, need: str) -> contextlib.AbstractContextManager:
         def change(core, _operator):
@@ -381,6 +427,7 @@ class WhatIsLeftOut(Base):
         def retire(core, _operator):
             core["retired"] = [{"name": "old-hook", "date": datetime.date(2026, 12, 26), "file": file}]
         self.put(self.one, held)
+        (self.forge / file).write_text("")
         self.assertEqual(self.run_sync()[0], 0)
         self.assertIn(Path(file).name, self.scripts(self.one))  # not declared: not forge's to remove
         with self.manifests(retire):

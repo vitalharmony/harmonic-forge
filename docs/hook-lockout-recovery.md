@@ -76,6 +76,7 @@ edit removes it. Recover from an ordinary terminal:
    In a plain session this is the whole recovery: its settings name the same
    scripts, so a fixed script takes effect on the next tool call. Do not delete
    the lines from `.claude/settings.local.json`: the next sync writes them back.
+   If the script is gone for good, the next sync removes its line.
 
    A revert runs no git hook, so the hook lines forge wrote into each registered
    repo's `.claude/settings.local.json` stay as they were. Bring them up to date

@@ -8,7 +8,8 @@ This one lives in the user settings file, so it still runs. It prints one line w
 session's checkout is
 
 - registered, and its hook lines or permission rules are not what the sync would
-  leave there, or
+  leave there, or the sync cannot say what that is (`lane_hook_overlay` is not
+  declared, or a manifest is invalid), or
 - not registered, and has the git origin of a repo that is. An origin is read only
   through `manifest_git.origin_of`: a GitHub URL in a form it refuses (a user name
   in it, an SSH host alias) is not recognized, and the clone gets no line.
@@ -63,7 +64,11 @@ def notice(cwd: str) -> str | None:
         checkout = root if root != main and root in here.worktrees else main
         path = checkout / sync_pieces.SETTINGS
         settings = json.loads(path.read_bytes()) if path.exists() else {}
-        source = sync_pieces.Source(projects)
+        try:
+            source = sync_pieces.Source(projects)
+        except sync_pieces.Invalid as exc:
+            return (f"Forge cannot keep its hook lines and permission rules up to date in {checkout}: "
+                    f"{'; '.join(str(exc).splitlines())}")
         healthy = sync_pieces.merged(settings, source.wanted(here, checkout), source.owns)
         new, old = healthy["hooks"], settings.get("hooks", {})
         if healthy.get("permissions") == settings.get("permissions") and old.keys() == new.keys() and all(

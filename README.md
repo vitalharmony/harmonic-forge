@@ -289,7 +289,8 @@ A repo can leave out a piece whose level is `optional` in
 mypy_cwd_trap = "no Python in this repo"
 ```
 
-An opt-out of any other piece, or one without a reason, is named by the sync and ignored.
+An opt-out of any other piece, of one that the sync does not write (a skill, an agent or a rule,
+for example), or without a reason, is named by the sync and ignored.
 
 To be told when those hooks go missing, add the entry in
 [`user_pieces_notice.json`](tools/hooks/user_pieces_notice.json) to your user settings file; its

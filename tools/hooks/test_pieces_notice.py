@@ -249,6 +249,16 @@ class Quiet(Base):
                 self.quiet(self.clone(f"work/{name}", origin))
 
 
+class NoSync(Base):
+    def test_a_machine_whose_sync_writes_nothing_is_told(self) -> None:
+        self.declare(None)
+        for cwd in (self.one, self.lane2):
+            with self.subTest(cwd=cwd):
+                said = self.line(cwd)
+                self.assertIn(f"Forge cannot keep its hook lines and permission rules up to date in {cwd}", said)
+                self.assertIn("lane_hook_overlay", said)
+
+
 class NeverBlocks(Base):
     """AC4: exit 0, an empty stdout and one line on stderr."""
 
