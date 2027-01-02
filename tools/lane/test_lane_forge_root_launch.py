@@ -162,11 +162,11 @@ def _git(cwd: Path, *args: str) -> str:
 
 
 class RepoSync(unittest.TestCase):
-    """harmonic-forge#2208 AC2 and AC4: after the pull, one sync of this repo, whatever
-    the pull did; it says at most one line and never stops the launch. The sync is a stub."""
+    """harmonic-forge#2208 AC2 and AC4: before the pull, one sync of this repo, whatever
+    the pull then does; it says at most one line and never stops the launch. The sync is a stub."""
 
-    def _launch(self, lane: str = "2", code: int = 0, said: str = "unchanged", pull: str = "",
-                pull_limit: str | None = None) -> tuple[str, list[str], Path]:
+    def _launch(self, lane: str = "2", code: int = 0, said: str = "unchanged", pull: str = "", sync: str = "",
+                limited: str = "") -> tuple[str, list[str], Path]:
         with tll._FixtureTree() as tree:
             root = tree.root / "other-forge"
             for name in ("hooks", "gh"):
@@ -176,49 +176,54 @@ class RepoSync(unittest.TestCase):
             note = f"import sys, time\nwith open({str(root / 'calls')!r}, 'a') as fh:\n    fh.write(%s + '\\n')\n"
             (root / "sync_rules.py").write_text(note % "'pull'" + pull)
             (root / "tools/onboard/sync_pieces.py").write_text(
-                "import time\ntime.sleep(1)\n" * bool(pull_limit) + note % "' '.join(sys.argv[1:])"
+                note % "' '.join(sys.argv[1:])" + sync
                 + "".join(f"print('sync_pieces: /{n}/{SETTINGS}: {said}')\n" for n in "abc")
                 + f"print('noise', file=sys.stderr)\nsys.exit({code})\n")
-            if pull_limit:  # a stand-in `timeout` that shortens the pull's limit only
+            if limited:  # a stand-in `timeout` that shortens the limit of this one call
                 stub = tree.stub_bin / "timeout"
-                stub.write_text('#!/bin/sh\ncase "$*" in *--pull*) shift; set -- ' + pull_limit
-                                + f' "$@";; esac\nexec {shutil.which("timeout")} "$@"\n')
+                stub.write_text('#!/bin/sh\ncase "$*" in *"' + limited
+                                + f'"*) shift; set -- 0.5 "$@";; esac\nexec {shutil.which("timeout")} "$@"\n')
                 stub.chmod(0o755)
             cell = tree.run(lane, [], LANE_CLI="claude", HARMONIC_FORGE_ROOT=str(root))
             self.assertTrue(cell["launched"], cell.get("stderr"))
             self.assertNotIn("noise", cell["stderr"])
-            return cell["stderr"], (root / "calls").read_text().splitlines(), tree.main
+            return cell["stderr"], (root / "calls").read_text().splitlines(), Path(cell["cwd"])
 
-    def test_the_main_checkout_is_synced_once_after_the_pull(self):
-        for lane in ("1", "2"):
+    def test_the_launch_folder_is_synced_once_before_the_pull(self):
+        for lane in ("1", "2", "3"):
             with self.subTest(lane=lane):
-                said, calls, main = self._launch(lane)
-                self.assertEqual(calls, ["pull", f"--project {main}"])
+                said, calls, folder = self._launch(lane)
+                self.assertEqual(calls, [f"--project {folder}", "pull"])
                 self.assertEqual((said.count(BROUGHT), said.count(NOT_CLEAN)), (0, 0), said)
 
     def test_several_written_files_are_one_line(self):
-        said, _calls, main = self._launch(said="written")
-        self.assertEqual(said.count(f"lane2: forge's hooks and permission rules in {main} {BROUGHT}"), 1, said)
+        said, _calls, folder = self._launch(said="written")
+        self.assertEqual(said.count(f"lane2: this repo's forge hooks and permission rules {BROUGHT}"), 1, said)
         self.assertEqual(said.count(BROUGHT), 1, said)
 
-    def test_a_pull_that_fails_is_followed_by_the_sync(self):
-        said, calls, main = self._launch(pull="sys.exit(2)\n")
+    def test_a_pull_that_fails_comes_after_the_sync(self):
+        said, calls, folder = self._launch(pull="sys.exit(2)\n")
         self.assertIn("--pull failed or timed out", said)
-        self.assertEqual(calls, ["pull", f"--project {main}"])
+        self.assertEqual(calls, [f"--project {folder}", "pull"])
 
-    def test_a_pull_that_reaches_its_limit_is_followed_by_a_complete_sync(self):
-        said, calls, main = self._launch(pull="time.sleep(60)\n", pull_limit="0.5", said="written")
+    def test_a_pull_that_reaches_its_limit_cuts_no_sync_short(self):
+        said, calls, folder = self._launch(pull="time.sleep(60)\n", limited="sync_rules.py --pull", said="written")
         self.assertIn("--pull failed or timed out", said)
-        self.assertEqual(calls, ["pull", f"--project {main}"])
+        self.assertEqual(calls, [f"--project {folder}", "pull"])
         self.assertEqual((said.count(BROUGHT), said.count(NOT_CLEAN)), (1, 0), said)
+
+    def test_a_sync_that_hangs_ends_at_its_own_limit(self):
+        said, calls, folder = self._launch(sync="time.sleep(60)\n", limited="sync_pieces.py")
+        self.assertEqual(calls, [f"--project {folder}", "pull"])
+        self.assertEqual((said.count(BROUGHT), said.count(NOT_CLEAN)), (0, 1), said)
 
     def test_a_failed_sync_is_one_line_and_the_launch_goes_on(self):
         """3 included: a forge checkout that may not sync has repaired nothing."""
         for code, lines in ((1, 1), (2, 1), (3, 1), (4, 0)):
             with self.subTest(code=code):
-                said, _calls, main = self._launch(code=code)
+                said, _calls, folder = self._launch(code=code)
                 self.assertEqual(said.count(NOT_CLEAN), lines, said)
-                self.assertEqual(said.count(f"tools/onboard/sync_pieces.py --project {main}"), lines, said)
+                self.assertEqual(said.count(f"tools/onboard/sync_pieces.py --project {folder}"), lines, said)
 
 
 class RepoSyncForReal(unittest.TestCase):
@@ -294,6 +299,36 @@ class RepoSyncForReal(unittest.TestCase):
         _git(self.root, "checkout", "-q", "main")  # the newer piece is real: main does bring it in
         self.launch()
         self.assertIn(new, self.files[0].read_text())
+
+    def test_a_lane_folder_that_is_a_separate_clone_is_repaired(self):
+        _git(self.tree.main, "worktree", "remove", "--force", str(self.tree.lane2))
+        _git(self.tree.root, "clone", "-q", _git(self.tree.main, "remote", "get-url", "origin"), str(self.tree.lane2))
+        with (self.tree.lane2 / ".git/info/exclude").open("a") as fh:
+            fh.write(SETTINGS + "\n")
+        bc.write_codex_hooks(self.tree.lane2)
+        self.files.insert(0, self.files.pop(1))  # the line is lost in the clone
+        self.launch()
+        whole = self.lose_a_line()
+        self.assertEqual(self.launch().count(BROUGHT), 1)
+        self.assertEqual([path.read_text() for path in self.files], whole)
+
+    def test_a_line_that_the_pull_would_repair_is_announced_once(self):
+        """The pull moves `main`, and git then runs forge's own silent sync."""
+        _git(self.root, "config", "core.hooksPath", ".githooks")
+        self.launch()
+        self.commit_upstream()
+        whole = self.lose_a_line()
+        before = _git(self.root, "rev-parse", "HEAD")
+        self.assertEqual(self.launch().count(BROUGHT), 1)
+        self.assertNotEqual(_git(self.root, "rev-parse", "HEAD"), before)
+        self.assertEqual([path.read_text() for path in self.files], whole)
+
+    def commit_upstream(self) -> None:
+        """One more commit on the origin's `main`, which the forge root does not have."""
+        other = self.tree.root / "upstream"
+        _git(self.tree.root, "clone", "-q", str(self.tree.root / "forge-origin.git"), str(other))
+        _git(other, "commit", "-q", "--allow-empty", "-m", "newer")
+        _git(other, "push", "-q", "origin", "main")
 
     def test_an_unregistered_repo_launches_with_no_line(self):
         self.register(self.tree.root / "elsewhere")

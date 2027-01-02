@@ -227,7 +227,60 @@ class WhatIsWritten(Base):
         self.assertFalse((self.one / S.SETTINGS).exists())
         code, text = self.run_sync("--project", str(self.home))
         self.assertEqual(code, 4)
-        self.assertIn("is not a registered checkout", text)
+        self.assertIn("is in no registered repo", text)
+
+    def clean(self, folder: Path, *checkouts: Path, code: int = 0) -> None:
+        """`--project folder` exits `code` and leaves every one of `checkouts` whole."""
+        for checkout in checkouts:
+            self.put(checkout, {"hooks": {}})
+        got, text = self.run_sync("--project", str(folder))
+        self.assertEqual(got, code, text)
+        for checkout in checkouts:
+            self.assertEqual(len(commands(self.got(checkout))), ALL, checkout)
+
+    def separate(self) -> None:
+        """`one`, with its git folder somewhere else."""
+        git("init", "-q", "--separate-git-dir", str(self.home / "store/one.git"), cwd=self.one)
+
+    def test_project_takes_any_folder_of_the_repo(self) -> None:  # harmonic-forge#2208 AC1
+        lane2, feature = self.home / "work/one-lane2", self.home / "elsewhere/feature"
+        for path in (lane2, feature):
+            git("worktree", "add", "-q", "--detach", str(path), cwd=self.one)
+        (feature / "deep").mkdir()
+        for folder in (self.one, lane2, feature, feature / "deep"):
+            with self.subTest(folder=folder):
+                self.clean(folder, self.one, lane2)
+        self.assertFalse((self.two / S.SETTINGS).exists())
+
+    def test_project_takes_a_separate_clone_at_a_lane_path(self) -> None:  # harmonic-forge#2208 AC1
+        lane2 = self.home / "work/one-lane2"
+        git("clone", "-q", str(self.one), str(lane2), cwd=self.home)
+        self.clean(lane2, self.one, lane2)
+
+    def test_project_takes_a_repo_whose_git_folder_is_elsewhere(self) -> None:  # harmonic-forge#2208 AC1
+        (self.home / "store").mkdir()
+        self.separate()
+        lane2, feature = self.home / "work/one-lane2", self.home / "elsewhere/feature"
+        for path in (lane2, feature):
+            git("worktree", "add", "-q", "--detach", str(path), cwd=self.one)
+        for folder in (self.one, lane2):
+            with self.subTest(folder=folder):
+                self.clean(folder, self.one, lane2)
+        code, text = self.run_sync("--project", str(feature))  # git names no main checkout for it
+        self.assertEqual(code, 2, text)
+        self.assertIn("nothing written", text)
+
+    def test_a_bad_worktree_dir_stops_only_its_own_repo(self) -> None:  # harmonic-forge#2208 AC4
+        lane2 = self.home / "work/one-lane2"
+        git("worktree", "add", "-q", "--detach", str(lane2), cwd=self.one)
+        self.add_to_one('worktree_dir = "~no-such-user/w"\n')
+        self.clean(self.two, self.two)
+        self.assertEqual(self.run_sync("--project", str(lane2))[0], 1)
+
+    def test_a_repo_that_nobody_registered_has_its_own_exit_code(self) -> None:  # harmonic-forge#2208 AC4
+        other = self.make_repo("work/other")
+        self.assertEqual(self.run_sync("--project", str(other))[0], 4)
+        self.assertFalse((other / S.SETTINGS).exists())
 
     def test_a_second_run_leaves_the_file_alone(self) -> None:  # AC2
         path = self.put(self.one, SAVED)

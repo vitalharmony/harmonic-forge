@@ -3,7 +3,7 @@
 settings (harmonic-forge#2218 and harmonic-forge#2206, pieces 3a and 5a of harmonic-forge#2202).
 
     sync_pieces.py --all             every repo in projects.toml that has a checkout
-    sync_pieces.py --project <dir>   one registered repo
+    sync_pieces.py --project <dir>   the registered repo that this folder belongs to
 
 A plain `claude` session gets only the hooks its own repo names. This writes every hook
 and permission rule of the piece manifests that is not lane-only, with the text the lanes
@@ -27,8 +27,8 @@ repeated key for example, is skipped and named.
 
 Exit: 0 done; 1 a file was skipped for an error, an opt-out was refused, or the lock was
 held; 2 a manifest is invalid, `lane_hook_overlay` is not declared, or git cannot say where
-the forge root is; 3 this checkout may not sync; 4 `--project` names a folder that is not
-a registered checkout.
+the forge root or the main checkout of `--project` is; 3 this checkout may not sync;
+4 `--project` names a folder of no registered repo.
 
 Size analysis: it has one responsibility, to bring a repo's settings file to what the
 manifests say. It is better kept together because what is written, which lines count as
@@ -59,7 +59,7 @@ import hookset_root
 import instance
 import manifest
 import pieces
-from manifest_git import _git_lines
+from manifest_git import _git_lines, checkout_root, main_checkout
 
 #: The one `fact:` need this can answer: the repo runs its own Lane 3.
 LANE_3 = "fact:lane-3"
@@ -359,7 +359,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     which = parser.add_mutually_exclusive_group(required=True)
     which.add_argument("--all", action="store_true", help="every registered repo with a checkout")
-    which.add_argument("--project", type=Path, help="the main checkout of one registered repo")
+    which.add_argument("--project", type=Path, help="any folder of one registered repo")
     args = parser.parse_args(argv)
     try:
         with _lock() as held:
@@ -373,9 +373,18 @@ def main(argv: list[str] | None = None) -> int:
             projects = manifest.load()
             source = Source(projects)
             if args.project:
-                projects = [p for p in projects if p.checkout == args.project.expanduser().resolve()]
+                folder = args.project.expanduser().resolve()
+                mine = []
+                for project in projects:  # by path first: a lane path can hold a separate clone
+                    with contextlib.suppress(Exception):  # `sync` names a bad `worktree_dir`
+                        if folder == project.checkout or folder in project.worktrees:
+                            mine.append(project)
+                if not mine and (root := checkout_root(folder)):
+                    main_folder = main_checkout(root)
+                    mine = [p for p in projects if p.checkout == main_folder]
+                projects = mine
                 if not projects:
-                    print(f"sync_pieces: {args.project} is not a registered checkout", file=sys.stderr)
+                    print(f"sync_pieces: {args.project} is in no registered repo", file=sys.stderr)
                     return 4
             return sync(projects, source)
     except (Invalid, manifest.ManifestError) as exc:
