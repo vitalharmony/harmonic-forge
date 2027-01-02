@@ -88,7 +88,9 @@ Prose rules proved insufficient on their own, repeatedly, so the constraints
 that kept getting violated became executable hooks in `tools/hooks/`. Each hook
 wired by the lane hooksets or this repo's `.claude/settings.json`, the event it
 runs on, the file that wires it and the rules it enforces is in the
-[hook reference](docs/reference/hooks.md). Codex wiring is not listed there.
+[hook reference](docs/reference/hooks.md). Codex wiring is not listed there. Everything
+forge puts in a repo or a session, hooks included, is in the
+[piece list](docs/reference/pieces.md).
 
 ### Shared tooling
 - **`tools/gh/`** — repo-agnostic GitHub helpers. `gh_issue.py` (create + board

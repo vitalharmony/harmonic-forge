@@ -58,4 +58,5 @@ globs = [
     "tools/lane/lane_hooks.operator.json",
     # operator piece manifest
     "tools/registry/pieces.operator.toml",
+    "tools/registry/no_lane_hooks.operator.json",
 ]

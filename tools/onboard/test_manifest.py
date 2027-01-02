@@ -593,7 +593,7 @@ class LiveManifestTests(unittest.TestCase):
             # harmonic-forge#1950: forge's generated reference files.
             "harmonic-forge": {
                 "rebase_regenerate": {f"docs/reference/{name}.md": "docs-generate" for name in (
-                    "adrs", "agents-and-skills", "hooks", "repos", "rules", "tasks", "tools-gh")},
+                    "adrs", "agents-and-skills", "hooks", "pieces", "repos", "rules", "tasks", "tools-gh")},
                 "rebase_provision_task": "rebase-provision"}}
         # harmonic-forge#806: kenekted-docs' checkout basename is `docs`; the lane launchers
         # derive worktrees from that basename, so it keeps the default template.
