@@ -51,6 +51,19 @@
 # start (or refuse) on its own terms, never die inside this helper from an
 # unhandled non-zero exit.
 
+# lane_sync_repo <forge root> -- the launch folder's forge hooks and permission
+# rules (harmonic-forge#2208): one line when the sync wrote any of them, and the
+# sync's own exit status. The limit cannot cut a write short: that is an atomic
+# replace. Called before anything that runs git's silent post-merge sync.
+lane_sync_repo() {
+  local said="" rc=0
+  said="$(timeout 30 python3 "$1/tools/onboard/sync_pieces.py" --project "$PWD" 2>/dev/null)" || rc=$?
+  if [[ "$said"$'\n' == *": written"$'\n'* ]]; then
+    echo "${_lane_name:-lane launcher}: this repo's forge hooks and permission rules were brought up to date" >&2
+  fi
+  return "$rc"
+}
+
 lane_refresh() {
   local mode="$1"
   LANE_REFRESH_STATUS=""

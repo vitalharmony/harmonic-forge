@@ -47,14 +47,11 @@ fi
 # This repo's hooks and permission rules, in its untracked settings
 # (harmonic-forge#2208): a line lost since the last sync comes back here. Before
 # the pull, whose own silent sync would otherwise repair the line unannounced, and
-# so outside the pull's limit too. This limit cannot cut a write short: that is an
-# atomic replace. The sync finds the repo that this folder belongs to. Exit 4 is a
-# repo that projects.toml does not register. Never stops the launch.
+# so outside the pull's limit too. The sync finds the repo that this folder belongs
+# to. Exit 4 is a repo that projects.toml does not register. Never stops the launch.
+# `lane_sync_repo` is in _lane_refresh.sh, which every launcher sources first.
 _lane_sync_exit=0
-_lane_sync_said="$(timeout 30 python3 "$_lane_forge_root/tools/onboard/sync_pieces.py" --project "$PWD" 2>/dev/null)" || _lane_sync_exit=$?
-if [[ "$_lane_sync_said"$'\n' == *": written"$'\n'* ]]; then
-  echo "${_lane_name:-lane launcher}: this repo's forge hooks and permission rules were brought up to date" >&2
-fi
+lane_sync_repo "$_lane_forge_root" || _lane_sync_exit=$?
 case "$_lane_sync_exit" in
   0|4) ;;
   *) echo "${_lane_name:-lane launcher}: the sync of forge's hooks and permission rules did not finish cleanly -- to see why, run: python3 $_lane_forge_root/tools/onboard/sync_pieces.py --project $PWD" >&2 ;;
@@ -83,4 +80,4 @@ if [ .claude/rules/lane-shorthand.md -ef "$_lane_forge_root/rules/lane-shorthand
   timeout 30 python3 "$_lane_forge_root/sync_rules.py" --project . >/dev/null 2>&1 \
     || echo "${_lane_name:-lane launcher}: the platform sync of $PWD did not finish cleanly -- to see why, run: python3 $_lane_forge_root/sync_rules.py --project $PWD" >&2
 fi
-unset _lane_root_out _lane_sync_exit _lane_sync_said
+unset _lane_root_out _lane_sync_exit

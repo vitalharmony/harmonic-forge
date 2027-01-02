@@ -44,6 +44,12 @@ source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/_gh_config_dir.sh"
 
 # shellcheck source=_lane_refresh.sh
 source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/_lane_refresh.sh"
+# harmonic-forge#2208: in a forge checkout the fast-forward below runs the silent
+# post-merge sync, so a lost line comes back here first, and the launch says so.
+# A sync that failed is named by the launch's own call, in _lane_forge_root.sh.
+if [ -f tools/onboard/sync_pieces.py ]; then
+  lane_sync_repo "$PWD" || true
+fi
 lane_refresh branch
 export LANE_REFRESH_STATUS LANE_REFRESH_FROM LANE_REFRESH_TO
 # Operator ruling 2026-09-26: lane1 always reminds -- the dev backend (:8002)

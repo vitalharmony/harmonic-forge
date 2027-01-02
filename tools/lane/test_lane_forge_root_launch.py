@@ -259,8 +259,8 @@ class RepoSyncForReal(unittest.TestCase):
         _git(self.root, "add", "-A")
         _git(self.root, "commit", "-q", "--no-verify", "-m", "x")
 
-    def launch(self) -> str:
-        cell = self.tree.run("2", [], LANE_CLI="claude", HARMONIC_FORGE_ROOT=str(self.root))
+    def launch(self, lane: str = "2") -> str:
+        cell = self.tree.run(lane, [], LANE_CLI="claude", HARMONIC_FORGE_ROOT=str(self.root))
         self.assertTrue(cell["launched"], cell.get("stderr"))
         self.assertNotIn(NOT_CLEAN, cell["stderr"])
         return cell["stderr"]
@@ -322,6 +322,43 @@ class RepoSyncForReal(unittest.TestCase):
         self.assertEqual(self.launch().count(BROUGHT), 1)
         self.assertNotEqual(_git(self.root, "rev-parse", "HEAD"), before)
         self.assertEqual([path.read_text() for path in self.files], whole)
+
+    def lane1_in_the_forge_checkout(self) -> None:
+        """Forge itself becomes the launch folder, one commit behind its origin, git hooks on."""
+        origin = self.tree.root / "github.com/vitalharmony/forge.git"  # the launcher reads the account from it
+        (self.tree.root / "forge-origin.git").rename(origin)
+        (self.tree.root / "forge-origin.git").symlink_to(origin)
+        _git(self.root, "remote", "set-url", "origin", str(origin))
+        text = (self.root / "projects.toml").read_text()
+        (self.root / "projects.toml").write_text(text.replace(
+            'name = "forge"\n', 'name = "forge"\nrepo = "vitalharmony/forge"\naccount = "vitalharmony"\n', 1))
+        with (self.root / ".git/info/exclude").open("a") as fh:
+            fh.write(SETTINGS + "\n")
+        bc.write_codex_hooks(self.root)
+        self.commit()
+        _git(self.root, "push", "-q", "origin", "main")
+        _git(self.root, "config", "core.hooksPath", ".githooks")
+        self.tree.main, self.tree.lane_dir = self.root, self.root / "tools/lane"
+        self.files = [self.root / SETTINGS]
+
+    def test_lane_1_in_the_forge_checkout_says_what_its_own_update_would_repair(self):
+        self.lane1_in_the_forge_checkout()
+        self.launch("1")
+        self.commit_upstream()
+        whole = self.lose_a_line()
+        before = _git(self.root, "rev-parse", "HEAD")
+        said = self.launch("1")
+        self.assertEqual(said.count(BROUGHT), 1, said)
+        self.assertNotEqual(_git(self.root, "rev-parse", "HEAD"), before)
+        self.assertEqual([path.read_text() for path in self.files], whole)
+        self.assertNotIn(BROUGHT, self.launch("1"))
+
+    def test_lane_1_in_a_forge_checkout_that_may_not_sync_launches_with_one_line(self):
+        self.lane1_in_the_forge_checkout()
+        _git(self.root, "checkout", "-q", "-b", "feature")
+        cell = self.tree.run("1", [], LANE_CLI="claude", HARMONIC_FORGE_ROOT=str(self.root))
+        self.assertTrue(cell["launched"], cell.get("stderr"))
+        self.assertEqual(cell["stderr"].count(NOT_CLEAN), 1, cell["stderr"])
 
     def commit_upstream(self) -> None:
         """One more commit on the origin's `main`, which the forge root does not have."""
