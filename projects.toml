@@ -70,6 +70,12 @@
 #                 Absent means no board. Not the GitHub board, which is
 #                 `board_owner` and `board_number`. Set here only; refused in
 #                 `.claude/forge.toml`.
+# [project.opt_out]  Optional forge pieces this repo leaves out of its plain
+#                 sessions (harmonic-forge#2206): `<piece name> = "<reason>"`. Only a
+#                 piece whose level is `optional` can be left out, and only with a
+#                 reason; `tools/onboard/sync_pieces.py` names any other and keeps its
+#                 piece. Put the table after the entry's own keys. Set here only;
+#                 refused in `.claude/forge.toml`.
 # audience        Who that page is for: `operator-only` or `client`. Required with
 #                 `board_path`. Set here only; refused in `.claude/forge.toml`.
 #
@@ -81,7 +87,7 @@
 # and is read by two consumers only: the lane launcher's account lookup and
 # `ci_plan`. Every gate, hook, credential slot, belt workspace and global lookup
 # (BATCH prefixes, the belt, the sweep) reads this file alone. Machine-local,
-# instance and operator (`token_exception`, `board_path`, `audience`) keys are
+# instance and operator (`token_exception`, `board_path`, `audience`, `opt_out`) keys are
 # refused there, a repo registered here keeps its `account`,
 # `name`, `prefix` and `workspace`, and the overlay must name its checkout's real
 # origin. The merge rule, discovery and guards are in the resolver's docstring,

@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """SessionStart: say so when forge's pieces are missing here (harmonic-forge#2220).
 
-`sync_pieces.py` writes forge's hook lines into each registered repo's untracked
-settings. When those lines are lost, or a second clone of a registered repo was
-never registered, a plain session starts with no pieces and no forge hook to say
-so. This one lives in the user settings file, so it still runs. It prints one line
-when the session's checkout is
+`sync_pieces.py` writes forge's hook lines and permission rules into each registered
+repo's untracked settings. When those are lost, or a second clone of a registered repo
+was never registered, a plain session starts with no pieces and no forge hook to say so.
+This one lives in the user settings file, so it still runs. It prints one line when the
+session's checkout is
 
-- registered, and its hook lines are not what the sync would leave there, or
+- registered, and its hook lines or permission rules are not what the sync would
+  leave there, or
 - not registered, and has the git origin of a repo that is. An origin is read only
   through `manifest_git.origin_of`: a GitHub URL in a form it refuses (a user name
   in it, an SSH host alias) is not recognized, and the clone gets no line.
@@ -62,13 +63,14 @@ def notice(cwd: str) -> str | None:
         checkout = root if root != main and root in here.worktrees else main
         path = checkout / sync_pieces.SETTINGS
         settings = json.loads(path.read_bytes()) if path.exists() else {}
-        new = sync_pieces.merged(settings, *sync_pieces.wanted())["hooks"]
-        old = settings.get("hooks", {})
-        if old.keys() == new.keys() and all(
+        source = sync_pieces.Source(projects)
+        healthy = sync_pieces.merged(settings, source.wanted(here, checkout), source.owns)
+        new, old = healthy["hooks"], settings.get("hooks", {})
+        if healthy.get("permissions") == settings.get("permissions") and old.keys() == new.keys() and all(
                 len(old[e]) == len(new[e]) and all(b in new[e] for b in old[e])
                 and all(b in old[e] for b in new[e]) for e in new):
             return None
-        return (f"Forge's hook lines are missing or out of date in {checkout}. "
+        return (f"Forge's hook lines or permission rules are missing or out of date in {checkout}. "
                 f"To restore them, or see why the sync skips this file, run: {sync}{shlex.quote(str(here.checkout))}")
     line = (f"Forge: {main} is a clone of {origin} that is not registered, so forge's "
             "sync does not keep its hook lines here.")

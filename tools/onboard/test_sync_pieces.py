@@ -1,8 +1,15 @@
 #!/usr/bin/env python3
-"""The hook-line sync (harmonic-forge#2218), against throwaway repos and a throwaway HOME."""
+"""The sync of hooks and permission rules (harmonic-forge#2218, harmonic-forge#2206),
+against throwaway repos and a throwaway HOME.
+
+Size analysis: one responsibility, the tests of `sync_pieces.py`. It is better kept together
+because every case builds on the same throwaway forge, repos and registry.
+"""
 from __future__ import annotations
 
 import contextlib
+import copy
+import datetime
 import fcntl
 import io
 import json
@@ -22,7 +29,6 @@ sys.path.insert(0, str(HERE))
 
 import sync_pieces as S
 
-SHORTHAND = 'python3 "${HOME}/harmonic-forge/tools/hooks/expand_lane_shorthand.py"'
 DIGEST = 'python3 "${HOME}/harmonic-forge/tools/hooks/role_digest.py"'
 SAVED = {"permissions": {"allow": ["Bash(ls:*)"]}, "model": "é"}
 
@@ -39,6 +45,26 @@ def commands(settings: dict) -> list[tuple[str, str | None, str]]:
             for block in blocks for handler in block["hooks"]]
 
 
+def pieces_of(*sides: str) -> list[dict]:
+    return [p for side in sides for p in S.pieces.load(REAL / f"tools/registry/pieces.{side}.toml")["piece"]]
+
+
+def listed(*sides: str) -> dict[str, list[dict]]:
+    """The hooks of the checked-in lists, as a machine with the usual root has them."""
+    events: dict[str, list[dict]] = {}
+    for side in sides:
+        file = "no_lane_hooks.json" if side == "core" else "no_lane_hooks.operator.json"
+        text = (REAL / "tools/registry" / file).read_text().replace("@FORGE_ROOT@", "${HOME}/harmonic-forge")
+        for event, blocks in json.loads(text)["hooks"].items():
+            events.setdefault(event, []).extend(blocks)
+    return events
+
+
+SCRIPT = r"tools/[\w/]+\.py"
+RULES = json.loads((REAL / "tools/registry/no_lane_hooks.json").read_text())["permissions"]
+ALL = len(commands({"hooks": listed("core", "operator")}))
+
+
 class Base(unittest.TestCase):
     """HOME links a stub forge root; projects.toml names it and two repos, `one` and `two`."""
 
@@ -47,8 +73,8 @@ class Base(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.home = Path(tmp.name).resolve()
         self.forge = self.make_repo("work/forge")
-        for name in ("3-lane-protocol.md", "sync_rules.py", "tools/hooks/role_digest.py",
-                     "tools/hooks/expand_lane_shorthand.py"):
+        for name in ("3-lane-protocol.md", "sync_rules.py",
+                     *{p["file"] for p in pieces_of("core", "operator") if p["kind"] == "hook"}):
             (self.forge / name).parent.mkdir(parents=True, exist_ok=True)
             (self.forge / name).write_text("")
         self.commit(self.forge)
@@ -56,7 +82,8 @@ class Base(unittest.TestCase):
         self.one, self.two = self.make_repo("work/one"), self.make_repo("work/two")
         self.registry = self.home / "projects.toml"
         self.register("~/harmonic-forge")
-        for patch in (mock.patch.dict(os.environ, {"HOME": str(self.home),
+        self.declare("operator")
+        for patch in (mock.patch.dict(os.environ, {"HOME": str(self.home), "XDG_CONFIG_HOME": "",
                                                    "FORGE_PROJECTS_MANIFEST": str(self.registry)}),
                       mock.patch.object(S, "FORGE_ROOT", self.forge)):
             patch.start()
@@ -68,6 +95,30 @@ class Base(unittest.TestCase):
         self.registry.write_text("".join(
             f'[[project]]\nname = "{n}"\nprefix = "{p}"\npath = "{path}"\n' for n, p, path in rows)
             + '[[project]]\nname = "pathless"\nprefix = "E"\n')
+
+    def declare(self, overlay: str | None, config: str = ".config") -> None:
+        """This machine's `lane_hook_overlay`; None leaves it out."""
+        path = self.home / config / "harmonic-forge/instance.toml"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f'lane_hook_overlay = "{overlay}"\n' if overlay else "")
+
+    def add_to_one(self, text: str) -> None:
+        """More of `one`'s entry in the registry."""
+        row = f'path = "{self.one}"\n'
+        self.register("~/harmonic-forge")
+        self.registry.write_text(self.registry.read_text().replace(row, row + text))
+
+    def manifests(self, change) -> contextlib.AbstractContextManager:
+        """The shipped manifests after `change(core, operator)`."""
+        held = [copy.deepcopy(S.pieces.load(path)) for path in S.pieces.MANIFESTS]
+        change(*held)
+        by_name = {path.name: data for path, data in zip(S.pieces.MANIFESTS, held)}
+        real = S.pieces.load  # the validator reads projects.toml through it too
+        return mock.patch.object(S.pieces, "load", lambda path: (
+            copy.deepcopy(by_name[path.name]) if path.name in by_name else real(path)))
+
+    def scripts(self, repo: Path) -> set[str]:
+        return {Path(s).name for _e, _m, c in commands(self.got(repo)) for s in re.findall(r"[\w/]+\.py", c)}
 
     def make_repo(self, name: str) -> Path:
         repo = self.home / name
@@ -99,33 +150,60 @@ class Base(unittest.TestCase):
 
 
 class WhatIsWritten(Base):
-    def test_every_checkout_gets_both_hooks_on_every_start_event(self) -> None:  # AC1
+    def test_every_checkout_gets_every_hook_and_rule_of_the_generated_lists(self) -> None:  # AC1
         lane2 = self.home / "work/one-lane2"
         git("worktree", "add", "-q", "--detach", str(lane2), cwd=self.one)
         code, text = self.run_sync()
         self.assertEqual(code, 0, text)
         for repo in (self.one, lane2, self.two, self.forge):
-            self.assertEqual(commands(self.got(repo)), [
-                ("UserPromptSubmit", None, SHORTHAND), ("SessionStart", "compact", DIGEST),
-                ("SessionStart", "startup|resume|clear|fork", DIGEST)], repo)
+            self.assertEqual(self.got(repo), {"hooks": listed("core", "operator"), "permissions": RULES}, repo)
             self.assertEqual(git("status", "--short", cwd=repo), "")
 
     def test_the_text_is_what_forges_own_tracked_settings_say(self) -> None:  # AC1
         """A hook whose text differs between two settings files runs twice."""
         self.run_sync()
-        tracked = commands(json.loads((REAL / ".claude/settings.json").read_text()))
-        written = commands(self.got(self.one))
-        self.assertEqual(len(written), 3)
-        for event, _matcher, command in written:
-            self.assertIn((event, command), [(e, c) for e, _m, c in tracked])
+        written = {(e, c) for e, _m, c in commands(self.got(self.one))}
+        both = 0
+        for event, _matcher, command in commands(json.loads((REAL / ".claude/settings.json").read_text())):
+            scripts = re.findall(SCRIPT, command)
+            if any((event, script) in {(e, s) for e, c in written for s in re.findall(SCRIPT, c)}
+                   for script in scripts):
+                both += 1
+                self.assertIn((event, command), written)
+        self.assertGreater(both, 20)
 
-    def test_each_handler_is_whole(self) -> None:  # AC1
+    def test_a_hook_added_to_a_manifest_needs_no_other_edit(self) -> None:  # AC1
+        file = "tools/hooks/remind_gate_readiness_sweep.py"  # a real script that no manifest declares
+        (self.forge / file).write_text("")
+        new = {"name": "brand-new", "kind": "hook", "file": file, "level": "standard", "codex": False,
+               "wiring": [{"event": "Stop", "order": 999, "guarded": False}]}
+        with self.manifests(lambda core, _operator: core["piece"].append(new)):
+            code, text = self.run_sync()
+        self.assertEqual(code, 0, text)
+        for repo in (self.one, self.two, self.forge):
+            self.assertIn(f'python3 "${{HOME}}/harmonic-forge/{file}"', [c for _e, _m, c in commands(self.got(repo))])
+
+    def test_the_overlay_decides_the_operator_hooks(self) -> None:  # AC1
+        operator = commands({"hooks": listed("operator")})
+        learning = [row for row in operator if "gate_feedback_memory_write" in row[2]]
+        belt = [row for row in operator if row not in learning]
+        self.assertTrue(learning and belt)
+        for overlay, want in (("none", []), ("belt", belt), ("learning", learning), ("operator", operator)):
+            with self.subTest(overlay=overlay):
+                self.declare(overlay)
+                self.assertEqual(self.run_sync()[0], 0)
+                self.assertCountEqual(commands(self.got(self.one)), commands({"hooks": listed("core")}) + want)
+
+    def test_only_a_protection_refuses_when_it_fails(self) -> None:  # AC2
         self.run_sync()
-        self.assertEqual(self.got(self.one)["hooks"], {
-            "UserPromptSubmit": [{"hooks": [{"type": "command", "command": SHORTHAND, "timeout": 25}]}],
-            "SessionStart": [
-                {"matcher": matcher, "hooks": [{"type": "command", "command": DIGEST, "timeout": 10}]}
-                for matcher in ("compact", "startup|resume|clear|fork")]})
+        protections = {p["file"] for p in pieces_of("core", "operator") if p["level"] == "protection"}
+        seen = {True: 0, False: 0}
+        for event, blocks in self.got(self.one)["hooks"].items():
+            for handler in (h for b in blocks for h in b["hooks"]):
+                refuses = event == "PreToolUse" and re.search(SCRIPT, handler["command"])[0] in protections
+                seen[refuses] += 1
+                self.assertEqual(handler.get("onFailure"), "block" if refuses else None, handler)
+        self.assertTrue(all(seen.values()), seen)
 
     def test_project_writes_that_repo_only(self) -> None:
         code, text = self.run_sync("--project", str(self.two))
@@ -153,19 +231,46 @@ class WhatIsKept(Base):
             {"matcher": "", "hooks": [{"type": "command",
                                        "command": 'python3 "${HOME}/one/tools/hooks/own_hook.py"'}]},
             {"hooks": [{"type": "command",
-                        "command": 'python3 "${HOME}/harmonic-forge/tools/hooks/deny_bare_cd.py"'}]},
+                        "command": 'python3 "${HOME}/harmonic-forge/tools/hooks/no_such_piece.py"'}]},
+            # Wired for the user settings only, so the sync would not put it back.
+            {"hooks": [{"type": "command",
+                        "command": 'python3 "${HOME}/harmonic-forge/tools/hooks/pieces_notice.py"'}]},
             {"hooks": [{"type": "command", "command": DIGEST + " && ./mine.sh"}]},
             {"hooks": [{"type": "command", "command": "./mine.sh && " + DIGEST}]},
             {"hooks": [{"type": "command", "command": DIGEST.replace('"', '"./wrap.py" "', 1)}]},
             {"hooks": []}]
-        path = self.put(self.one, {**SAVED, "hooks": {"SessionStart": others, "Stop": []}})
+        path = self.put(self.one, {**SAVED, "hooks": {"SessionStart": others, "Notification": []}})
         path.chmod(0o600)
         self.assertEqual(self.run_sync()[0], 0)
         got = self.got(self.one)
-        self.assertEqual({k: got[k] for k in SAVED}, SAVED)
-        self.assertEqual(got["hooks"]["SessionStart"][:-2], others)
-        self.assertEqual(got["hooks"]["Stop"], [])
+        self.assertEqual({k: v for k, v in got.items() if k != "hooks"},
+                         {**SAVED, "permissions": {**SAVED["permissions"], **RULES}})
+        self.assertEqual(got["hooks"]["SessionStart"], others + listed("core", "operator")["SessionStart"])
+        self.assertEqual(got["hooks"]["Notification"], [])
         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+
+    def test_a_rule_the_user_saved_stays_and_none_is_doubled(self) -> None:  # AC1
+        held = {"deny": ["Bash(mine:*)", RULES["deny"][3]], "ask": ["Mine"]}
+        self.put(self.one, {"permissions": held})
+        for _ in range(2):
+            self.assertEqual(self.run_sync()[0], 0)
+            self.assertEqual(self.got(self.one)["permissions"], {
+                "deny": held["deny"] + [r for r in RULES["deny"] if r not in held["deny"]],
+                "ask": held["ask"] + RULES["ask"]})
+
+    def test_a_repos_own_script_of_the_same_name_stays(self) -> None:
+        """Under its own folder; the same script under an old forge root is forge's."""
+        lane2 = self.home / "work/one-lane2"
+        git("worktree", "add", "-q", "--detach", str(lane2), cwd=self.one)
+        mine = [{"hooks": [{"type": "command", "command": DIGEST.replace("${HOME}/harmonic-forge", root)}]}
+                for root in ("${CLAUDE_PROJECT_DIR}", "$CLAUDE_PROJECT_DIR", ".", str(self.one), str(lane2),
+                             "${HOME}/work/one", "$HOME/work/two")]
+        old = [{"hooks": [{"type": "command", "command": DIGEST.replace("${HOME}/harmonic-forge", root)}]}
+               for root in ("/old/root", "$HOME/harmonic-forge", "${HOME}/old", str(self.forge))]
+        self.put(self.one, {"hooks": {"SessionStart": mine + old}})
+        self.assertEqual(self.run_sync()[0], 0)
+        self.assertEqual(self.got(self.one)["hooks"]["SessionStart"],
+                         mine + listed("core", "operator")["SessionStart"])
 
     def test_a_line_under_an_old_root_or_form_is_replaced(self) -> None:
         old = {"type": "command", "command": DIGEST.replace("${HOME}/harmonic-forge", "/old/root")}
@@ -193,8 +298,8 @@ class WhatIsKept(Base):
         with mock.patch.object(S, "_write_temp", save_late):
             code, text = self.run_sync("--project", str(self.one))
         self.assertEqual(code, 0, text)
-        self.assertEqual(self.got(self.one)["permissions"], late["permissions"])
-        self.assertEqual(len(commands(self.got(self.one))), 3)
+        self.assertEqual(self.got(self.one)["permissions"], {**late["permissions"], **RULES})
+        self.assertEqual(len(commands(self.got(self.one))), ALL)
 
     def test_a_file_that_never_stops_changing_is_skipped_as_it_is(self) -> None:
         real, count = S._write_temp, iter(range(99))
@@ -208,13 +313,100 @@ class WhatIsKept(Base):
         self.assertFalse((self.one / ".git" / S.TEMP_NAME).exists())
 
 
+class WhatIsLeftOut(Base):
+    """`mypy_cwd_trap` is an optional hook of the shipped manifest."""
+
+    def test_an_optional_piece_with_a_reason_is_left_out_of_that_repo(self) -> None:  # AC3
+        self.run_sync()
+        self.assertIn("mypy_cwd_trap.py", self.scripts(self.one))
+        self.add_to_one('[project.opt_out]\nmypy_cwd_trap = "no Python here"\n')
+        code, text = self.run_sync()
+        self.assertEqual(code, 0, text)
+        self.assertNotIn("mypy_cwd_trap.py", self.scripts(self.one))
+        self.assertIn("mypy_cwd_trap.py", self.scripts(self.two))
+
+    def test_any_other_opt_out_is_named_and_its_piece_stays(self) -> None:  # AC3
+        def retire(core, _operator):
+            core["retired"] = [{"name": "old-piece", "date": datetime.date(2026, 12, 26)}]
+        for entry, script, why in (
+                ('batch_gate = "x"', "batch_gate.py", "it is protection"),
+                ('role_digest = "x"', "role_digest.py", "it is standard"),
+                ('old-piece = "x"', None, "it is retired or unknown"),
+                ('nope = "x"', None, "it is retired or unknown"),
+                ('mypy_cwd_trap = " "', "mypy_cwd_trap.py", "it gives no reason"),
+                ("mypy_cwd_trap = true", "mypy_cwd_trap.py", "it gives no reason")):
+            with self.subTest(entry=entry), self.manifests(retire):
+                self.add_to_one(f"[project.opt_out]\n{entry}\n")
+                code, text = self.run_sync()
+                self.assertEqual(code, 1, text)
+                (line,) = [row for row in text.splitlines() if "opt-out" in row]
+                self.assertIn(f"one: opt-out of '{entry.split()[0]}' ignored: {why}", line)
+                self.assertEqual(len(commands(self.got(self.one))), ALL)
+                if script:
+                    self.assertIn(script, self.scripts(self.one))
+
+    def needing(self, need: str) -> contextlib.AbstractContextManager:
+        def change(core, _operator):
+            next(p for p in core["piece"] if p["name"] == "mypy_cwd_trap")["needs"] = [need]
+        return self.manifests(change)
+
+    def test_a_piece_whose_file_is_absent_waits_for_it(self) -> None:
+        with self.needing("file:setup/tool.toml"):
+            self.assertEqual(self.run_sync()[0], 0)
+            self.assertNotIn("mypy_cwd_trap.py", self.scripts(self.one))
+            (self.one / "setup").mkdir()
+            (self.one / "setup/tool.toml").write_text("")
+            self.assertEqual(self.run_sync()[0], 0)
+        self.assertIn("mypy_cwd_trap.py", self.scripts(self.one))
+        self.assertNotIn("mypy_cwd_trap.py", self.scripts(self.two))
+
+    def test_a_piece_that_needs_lane_3_goes_where_lane_3_runs(self) -> None:
+        for runs in ("true", "false"):
+            self.add_to_one("[project.protocol]\n" + "".join(f'{key} = "x"\n' for key in (
+                "l1_post_task", "lane_comment_task", "gate_checkout_task", "lane3_begin_task",
+                "lane3_end_task", "gate_task")) + f'worktree_name = "{{checkout}}-lane{{lane}}"\nruns_lane3 = {runs}\n')
+            with self.subTest(runs=runs), self.needing("fact:lane-3"):
+                code, text = self.run_sync()
+                self.assertEqual(code, 0, text)
+                self.assertEqual("mypy_cwd_trap.py" in self.scripts(self.one), runs == "true")
+                self.assertNotIn("mypy_cwd_trap.py", self.scripts(self.two))  # no protocol table
+
+    def test_a_retired_hooks_line_goes_and_its_script_does_nothing(self) -> None:  # AC5
+        file = "tools/hooks/remind_gate_readiness_sweep.py"  # a retired hook this repo keeps
+        lines = [DIGEST.replace("tools/hooks/role_digest.py", file),
+                 f'f="${{HOME}}/harmonic-forge/{file}"; [ -f "$f" ] && python3 "$f" || true']
+        held = {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
+            {"type": "command", "command": line} for line in lines]}]}}
+
+        def retire(core, _operator):
+            core["retired"] = [{"name": "old-hook", "date": datetime.date(2026, 12, 26), "file": file}]
+        self.put(self.one, held)
+        self.assertEqual(self.run_sync()[0], 0)
+        self.assertIn(Path(file).name, self.scripts(self.one))  # not declared: not forge's to remove
+        with self.manifests(retire):
+            self.assertEqual(self.run_sync()[0], 0)
+        self.assertNotIn(Path(file).name, self.scripts(self.one))
+        ran = subprocess.run([sys.executable, str(REAL / file)], input='{"tool_name": "Bash"}',
+                             capture_output=True, text=True, timeout=20)
+        self.assertEqual((ran.returncode, ran.stdout, ran.stderr), (0, "", ""))
+
+    def test_a_hook_made_lane_only_leaves_the_file(self) -> None:
+        self.run_sync()
+
+        def change(core, _operator):
+            next(p for p in core["piece"] if p["name"] == "mypy_cwd_trap")["lane_only"] = "a reason"
+        with self.manifests(change):
+            self.assertEqual(self.run_sync()[0], 0)
+        self.assertNotIn("mypy_cwd_trap.py", self.scripts(self.one))
+
+
 class WhatIsRefused(Base):
     def assert_skipped(self, reason: str) -> None:
         """`one` is named with `reason`, and `two` is still written."""
         code, text = self.run_sync()
         self.assertEqual(code, 1, text)
         self.assertRegex(text, re.escape(f"{self.one / S.SETTINGS}: skipped, ") + reason)
-        self.assertEqual(len(commands(self.got(self.two))), 3)
+        self.assertEqual(len(commands(self.got(self.two))), ALL)
 
     def assert_nothing_written(self, code: int, reason: str) -> None:
         got, text = self.run_sync()
@@ -235,9 +427,22 @@ class WhatIsRefused(Base):
         (self.forge / "tools/hooks/role_digest.py").unlink()
         self.assert_nothing_written(2, "role_digest.py")
 
-    def test_a_hook_no_manifest_declares_writes_nothing(self) -> None:
-        with mock.patch.object(S, "SYNCED", (*S.SYNCED, "nope")):
-            self.assert_nothing_written(2, "no manifest declares nope")
+    def test_an_overlay_that_is_not_declared_writes_nothing(self) -> None:
+        for overlay in (None, "other"):
+            with self.subTest(overlay=overlay):
+                self.declare(overlay)
+                self.assert_nothing_written(2, "lane_hook_overlay")
+
+    def test_a_piece_that_cannot_be_placed_writes_nothing(self) -> None:
+        """A fact the sync cannot answer, and a list that cannot be built."""
+        def change(**fields):
+            def apply(core, _operator):
+                next(p for p in core["piece"] if p["name"] == "mypy_cwd_trap").update(fields)
+            return self.manifests(apply)
+        with change(needs=["fact:frontend"]):
+            self.assert_nothing_written(2, "mypy_cwd_trap: the sync cannot tell whether a repo has fact:frontend")
+        with change(learning=True):
+            self.assert_nothing_written(2, "only an operator list names learning hooks")
 
     def test_a_worktree_dir_that_names_no_folder_stops_only_its_repo(self) -> None:
         row = f'path = "{self.one}"\n'
@@ -246,7 +451,7 @@ class WhatIsRefused(Base):
         code, text = self.run_sync()
         self.assertEqual(code, 1, text)
         self.assertIn("one: skipped", text)
-        self.assertEqual(len(commands(self.got(self.two))), 3)
+        self.assertEqual(len(commands(self.got(self.two))), ALL)
 
     def test_a_broken_registry_writes_nothing(self) -> None:
         self.registry.write_text("[[project]]\nname = 1\n")
@@ -284,7 +489,8 @@ class WhatIsRefused(Base):
 
     def test_a_file_git_does_not_ignore_is_skipped(self) -> None:  # AC6
         (self.one / ".gitignore").unlink()
-        with mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "XDG_CONFIG_HOME": str(self.home)}):
+        self.declare("operator", "xdg")
+        with mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "XDG_CONFIG_HOME": str(self.home / "xdg")}):
             self.assert_skipped("git does not ignore it")
         self.assertFalse((self.one / S.SETTINGS).exists())
 
@@ -325,6 +531,8 @@ class WhatIsRefused(Base):
         for text, reason in (("{", "cannot read it as JSON"), ("[]", "it is not a JSON object"),
                              ('{"hooks": []}', "`hooks` is not an object"),
                              ('{"hooks": {"Stop": {}}}', "`hooks.Stop` is not a list"),
+                             ('{"permissions": []}', "`permissions` is not an object"),
+                             ('{"permissions": {"deny": "x"}}', "`permissions.deny` is not a list"),
                              ('{"a": 1, "a": 2}', "Python cannot write it back"),
                              ('{"a": 1e999}', "Python cannot write it back"),
                              ('{"a": 0.12345678901234567890}', "Python cannot write it back"),
@@ -353,7 +561,7 @@ class WhatIsRefused(Base):
             code, text = self.run_sync()
             self.assertEqual(code, 1)
             self.assertRegex(text, "two-lane3/.*skipped, the file is not in a git checkout of this folder")
-            self.assertEqual(len(commands(self.got(self.two))), 3)
+            self.assertEqual(len(commands(self.got(self.two))), ALL)
             self.assertFalse((folder / S.SETTINGS).exists())
             git("init", "-q", cwd=self.home / "work")
             (self.home / "work/.gitignore").write_text(".claude/\n")

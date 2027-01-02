@@ -125,7 +125,9 @@ Claude lane launch builds. `"operator"` merges
 `tools/lane/lane_hooks.operator.json` (the belt and learning hooks) into the core
 `tools/lane/lane_hooks.json`; `"belt"` or `"learning"` merges only that side of
 it (harmonic-forge#2158); `"none"` builds the core set only. Each of those three
-prints, on every launch, which hooks are not wired. The belt and learning hooks
+prints, on every launch, which hooks are not wired. It decides the same for the hooks
+`tools/onboard/sync_pieces.py` writes for plain sessions (harmonic-forge#2206), and the
+sync writes nothing while it is not declared. The belt and learning hooks
 also read this value themselves, so a side that is off does nothing in a session
 whose project settings wire them. Restart running lane sessions after changing it: a
 loop armed while belt was off is unknown to the belt's duplicate check. Only a valid

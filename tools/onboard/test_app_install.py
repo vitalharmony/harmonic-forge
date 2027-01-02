@@ -26,7 +26,7 @@ from test_quickstart_text import SETTINGS
 SCHEMA = ROOT / "schemas" / "gate-adapter.schema.json"
 POINTER = "rules/universal-agent.md"
 #: Spelled out, never read from the code: a key dropped there must fail here.
-LEFT_BEHIND = ("path", "worktree_dir", "token_exception", "board_path", "audience")
+LEFT_BEHIND = ("path", "worktree_dir", "token_exception", "board_path", "audience", "opt_out")
 
 
 class InstallCase(DoctorCase):

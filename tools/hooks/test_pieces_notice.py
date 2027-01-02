@@ -115,6 +115,22 @@ class LostLines(Base):
         self.put(self.one, settings)
         self.assertIn("missing or out of date", self.line(self.one))
 
+    def test_one_lost_permission_rule_is_enough(self) -> None:
+        for field in ("ask", "deny"):
+            with self.subTest(field=field):
+                settings = self.got(self.one)
+                settings["permissions"][field].pop()
+                self.put(self.one, settings)
+                self.assertIn("missing or out of date", self.line(self.one))
+                self.assertEqual(self.run_sync()[0], 0)
+                self.quiet(self.one)
+
+    def test_an_opted_out_hook_is_not_missed(self) -> None:
+        self.add_to_one('repo = "o/one"\naccount = "o"\n[project.opt_out]\nmypy_cwd_trap = "no Python here"\n')
+        self.assertIn("missing or out of date", self.line(self.one))  # until the next sync
+        self.assertEqual(self.run_sync()[0], 0)
+        self.quiet(self.one)
+
     def test_a_lane_worktree_is_judged_by_its_own_file(self) -> None:
         (self.lane2 / S.SETTINGS).unlink()
         said = self.line(self.lane2)

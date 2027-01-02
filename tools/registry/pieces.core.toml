@@ -1,7 +1,8 @@
 # The core piece manifest (harmonic-forge#2217): each thing forge puts in a repo
 # or a session, declared once. `tools/registry/pieces.py` holds the format and
 # validates this file. It names no repo. A name is permanent: a removed piece
-# moves to [[retired]] with its date, and its name is never used again.
+# moves to [[retired]] with its date, and its name is never used again. A retired hook
+# keeps a script that does nothing, and its `file` line there, for one release.
 # Lowering, retiring or moving a `protection` needs the operator's approval, as an
 # `approval` reference on its entry: `check_protections.py` (harmonic-forge#2205).
 #

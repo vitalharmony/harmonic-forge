@@ -18,6 +18,11 @@ is absent is false. A `hook` piece has one `[[piece.wiring]]` per registration i
 its side's lane hook list, or in the list that `list` names when no lane list holds
 the hook. A `permission` piece has `ask` or `deny`, the rules it holds.
 
+A retired hook keeps a script that does nothing, named by `file` on its [[retired]]
+entry, for one release: a running session still calls it, and a script that is gone
+refuses the call. The next release removes both. Nothing here can tell a retired hook
+from another retired piece, so `file` is optional and the reviewer checks it.
+
 Size analysis: it has one responsibility, to say whether the manifests are valid and
 complete. It is better kept together because every check reads the same field tables.
 """
@@ -101,7 +106,8 @@ WIRING_FIELDS = {
     "matcher": ("text", False), "timeout": ("count", False), "list": ("list", False),
 }
 NOT_PIECE_FIELDS = {"files": ("text", True), "reason": ("text", True)}
-RETIRED_FIELDS = {"name": ("name", True), "date": ("date", True), "approval": ("approval", False)}
+RETIRED_FIELDS = {"name": ("name", True), "date": ("date", True), "approval": ("approval", False),
+                  "file": ("text", False)}
 VERSION_FIELDS = {"module": ("text", True), "forge_min": ("text", True), "data": ("text", True)}
 TOP_FIELDS = ("schema", "side", "piece", "retired", "not_piece", "versions")
 
@@ -239,6 +245,8 @@ def problems(manifests: dict[str, dict], root: Path = FORGE_ROOT) -> list[str]:
     dated: dict[str, str] = {}
     for label, _side, entry in retired:
         found += _field_problems(entry, RETIRED_FIELDS, label)
+        if _text(entry.get("file")) and (problem := _file_problem(entry["file"], root)):
+            found.append(f"{label}: {problem}")
         if _text(entry.get("name")):
             if entry["name"] in dated:
                 found.append(f"{label}: retired twice, also {dated[entry['name']]}")
@@ -297,6 +305,7 @@ def undeclared(manifests: dict[str, dict], root: Path = FORGE_ROOT) -> list[str]
     units = _units(root)
     declared = {u for u, kinds in units.items()
                 if any(kind in kinds and (f == u or f.startswith(f"{u}/")) for f, kind in files)}
+    declared |= units.keys() & {e["file"] for e in _entries(manifests, "retired") if _text(e.get("file"))}
     found, listed = [], set()
     for entry in _entries(manifests, "not_piece"):
         if not _text(entry.get("files")):

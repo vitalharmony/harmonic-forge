@@ -191,9 +191,6 @@ class LiveWiring(unittest.TestCase):
         for where, path in (("repo", ".claude/settings.json"), ("codex", ".codex/hooks.json")):
             with self.subTest(list=where):
                 live = [row for row in _handlers(_json(path)["hooks"]) if self.script(row) not in lane]
-                # This repo's own hook: named through the project folder, not the forge root.
-                live = [(*row[:4], row[4].replace("${CLAUDE_PROJECT_DIR}", "${HOME}/harmonic-forge"))
-                        if self.script(row) == "block_batch_stop.py" else row for row in live]
                 declared = [row for side in self.sides for row in self.declared(side, where, "${HOME}/harmonic-forge")]
                 self.assertTrue(declared)
                 self.assertEqual(sorted((e, m, t, c) for e, _o, m, t, c in self.text(declared)),
@@ -283,6 +280,12 @@ class Complete(unittest.TestCase):
                 self.assertEqual(self.found(*([] if kind else [unit])), [])
                 if not kind:
                     (self.root / path).unlink()
+
+    def test_a_retired_hooks_script_is_declared_by_its_entry(self):
+        self.add("tools/hooks/old.py")
+        self.assertEqual(len(self.found()), 1)
+        self.data["retired"] = [{"name": "old", "file": "tools/hooks/old.py"}]
+        self.assertEqual(self.found(), [])
 
     def test_a_python_cache_is_not_a_piece(self):
         for path in ("tools/hooks/__pycache__/x.pyc", "skills/gone/__pycache__/x.pyc",
@@ -562,6 +565,18 @@ class Manifest(Case):
         manifests[CORE]["retired"] = [tomllib.loads(
             'name = "x"\ndate = 2026-12-26\napproval = "harmonic-forge#1 comment 2"')]
         self.assertEqual(P.problems(manifests), [])
+
+
+    def test_a_retired_hooks_script_must_exist(self):
+        for file, want in (("tools/hooks/remind_gate_readiness_sweep.py", None),
+                           ("tools/hooks/no_such_hook.py", "no_such_hook.py"), ("../x", "../x")):
+            with self.subTest(file=file):
+                manifests = _manifests()
+                manifests[CORE]["retired"] = [{**tomllib.loads('name = "x"\ndate = 2026-12-26'), "file": file}]
+                if want:
+                    self.one(manifests, CORE, want)
+                else:
+                    self.assertEqual(P.problems(manifests), [])
 
 
 class Module(Case):

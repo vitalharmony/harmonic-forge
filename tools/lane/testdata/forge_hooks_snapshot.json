@@ -303,7 +303,7 @@
     {
       "event": "Stop",
       "matcher": null,
-      "command": "python3 \"${CLAUDE_PROJECT_DIR}/tools/hooks/block_batch_stop.py\"",
+      "command": "python3 \"${HOME}/harmonic-forge/tools/hooks/block_batch_stop.py\"",
       "timeout": 10
     },
     {
@@ -413,7 +413,7 @@
     {
       "event": "Stop",
       "matcher": null,
-      "command": "python3 \"${CLAUDE_PROJECT_DIR}/tools/hooks/block_batch_stop.py\"",
+      "command": "python3 \"${HOME}/harmonic-forge/tools/hooks/block_batch_stop.py\"",
       "reason": "harmonic-forge only: not in the Forge lane hook set, so it stays in forge's settings"
     }
   ]

@@ -11,6 +11,12 @@ instead of letting it through. A refusal hook that silently stops running is
 the failure this prevents. The cost is that a hook which fails on every call
 locks the session out of the tools it guards.
 
+A plain session, one that no lane launcher started, gets its hooks from the repo's
+`.claude/settings.local.json`, which `tools/onboard/sync_pieces.py` writes
+(harmonic-forge#2206). There the key is on the PreToolUse hooks whose level is
+`protection` ([the piece list](reference/pieces.md)) and on no other, so a crash of a
+`standard` or `optional` hook lets the call through with a warning.
+
 ## Symptom
 
 Every guarded tool call is refused with a message like:
@@ -67,6 +73,10 @@ edit removes it. Recover from an ordinary terminal:
    Revert or fix the broken module (`git -C ~/harmonic-forge revert <sha>`, or
    restore the file from the last good commit).
 
+   In a plain session this is the whole recovery: its settings name the same
+   scripts, so a fixed script takes effect on the next tool call. Do not delete
+   the lines from `.claude/settings.local.json`: the next sync writes them back.
+
    A revert runs no git hook, so the hook lines forge wrote into each registered
    repo's `.claude/settings.local.json` stay as they were. Bring them up to date
    by hand:
@@ -84,6 +94,9 @@ edit removes it. Recover from an ordinary terminal:
    the same way.
 
 ## Exceptions: hooks whose crash does not reach the CLI
+
+Two of these are protections, so for them a crash does not refuse the call in any
+session: `auto_ae_toggle.py` and `precheck_gate.py`. Their reasons are below.
 
 Some keyed hooks catch their own failures and exit 0, so a crash in them
 allows the call instead of refusing it, key or no key. Four groups:

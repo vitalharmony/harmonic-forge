@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
-"""Write forge's hook lines into each registered repo's untracked settings
-(harmonic-forge#2218, piece 3a of harmonic-forge#2202).
+"""Write forge's hooks and permission rules into each registered repo's untracked
+settings (harmonic-forge#2218 and harmonic-forge#2206, pieces 3a and 5a of harmonic-forge#2202).
 
     sync_pieces.py --all             every repo in projects.toml that has a checkout
     sync_pieces.py --project <dir>   one registered repo
 
-A plain `claude` session gets only the hooks its own repo names. This writes the
-hooks in `SYNCED`, with the text the lanes use, into `.claude/settings.local.json`
-of each repo's main checkout and lane worktrees. A hook whose text is the same in
-two settings files runs once, so a repo that already names one is not a special case.
+A plain `claude` session gets only the hooks its own repo names. This writes every hook
+and permission rule of the piece manifests that is not lane-only, with the text the lanes
+use, into `.claude/settings.local.json` of each repo's main checkout and lane worktrees. A
+hook whose text is the same in two settings files runs once, so a repo that already names
+one is not a special case. Left out: the operator pieces that `lane_hook_overlay` turns
+off, a piece whose `needs` the checkout does not meet, and an optional piece that the
+repo's `[project.opt_out]` names with a reason. Any other opt-out is reported and its
+piece stays. A hook line that forge wrote and no longer wants is removed; a permission
+rule never is.
 
 It runs only from the registered forge root, on `main` or a tag: from a feature
 worktree it would push unmerged pieces everywhere. It validates every manifest
@@ -16,8 +21,13 @@ before it opens a repo, and it never writes a file that git tracks or does not i
 It rewrites a settings file whole, so one that Python cannot write back as it was, a
 repeated key for example, is skipped and named.
 
-Exit: 0 done; 1 a file was skipped for an error, or the lock was held; 2 a manifest
-is invalid, or git cannot say where the forge root is; 3 this checkout may not sync.
+Exit: 0 done; 1 a file was skipped for an error, an opt-out was refused, or the lock was
+held; 2 a manifest is invalid, `lane_hook_overlay` is not declared, or git cannot say where
+the forge root is; 3 this checkout may not sync.
+
+Size analysis: it has one responsibility, to bring a repo's settings file to what the
+manifests say. It is better kept together because what is written, which lines count as
+forge's own and how the two are merged must agree, and one change usually touches all three.
 """
 from __future__ import annotations
 
@@ -31,21 +41,23 @@ import re
 import stat
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from pathlib import Path
 
 FORGE_ROOT = Path(__file__).resolve().parents[2]
-for _folder in ("onboard", "registry", "lane"):
+for _folder in ("onboard", "registry", "lane", "settings"):
     sys.path.insert(0, str(FORGE_ROOT / "tools" / _folder))
 
+import generate_lists
 import hookset_root
+import instance
 import manifest
 import pieces
 from manifest_git import _git_lines
 
-#: The hooks this delivers. The manifest will name more before the piece that
-#: delivers them ships, so they are listed here until then (harmonic-forge#2202, 5a).
-SYNCED = ("expand_lane_shorthand", "role_digest")
+#: The one `fact:` need this can answer: the repo runs its own Lane 3.
+LANE_3 = "fact:lane-3"
 SETTINGS = ".claude/settings.local.json"
 TEMP_NAME = "forge-sync-settings.tmp"
 LOCK_WAIT_S = 5.0
@@ -74,40 +86,108 @@ def may_sync() -> str | None:
     return None
 
 
-def wanted() -> tuple[dict[str, list[dict]], re.Pattern[str]]:
-    """(event -> the blocks to write, a pattern for any command that is forge's own)."""
-    try:
-        manifests = {path.name: pieces.load(path) for path in pieces.MANIFESTS}
-    except pieces.ManifestError as exc:
-        raise Invalid(str(exc)) from exc
-    if found := pieces.problems(manifests):
-        raise Invalid("\n".join(found))
-    hooks = [p for m in manifests.values() for p in m["piece"]
-             if p["kind"] == "hook" and p["name"] in SYNCED]
-    if missing := set(SYNCED) - {p["name"] for p in hooks}:
-        raise Invalid(f"no manifest declares {', '.join(sorted(missing))}")
-    stored: dict[str, list[dict]] = {}
-    rows = [(w["order"], p["file"], w) for p in hooks for w in p["wiring"]]
-    for _order, file, wiring in sorted(rows, key=lambda row: row[0]):
-        form = hookset_root.GUARDED_COMMAND if wiring["guarded"] else hookset_root.PLAIN_COMMAND
-        handler = {"type": "command", "command": form.replace("{script}", file)}
-        if "timeout" in wiring:
-            handler["timeout"] = wiring["timeout"]
-        block = {"matcher": wiring["matcher"]} if "matcher" in wiring else {}
-        stored.setdefault(wiring["event"], []).append({**block, "hooks": [handler]})
-    try:
-        blocks = hookset_root.render_checked({"hooks": stored}, FORGE_ROOT)["hooks"]
-    except (hookset_root.SetError, OSError) as exc:
-        raise Invalid(str(exc)) from exc
-    texts = [form.replace("{script}", p["file"]) for p in hooks
-             for form in (hookset_root.PLAIN_COMMAND, hookset_root.GUARDED_COMMAND)]
-    own = "|".join('[^"]+'.join(map(re.escape, text.split(hookset_root.PLACEHOLDER)))
-                   for text in texts)
-    return blocks, re.compile(own)
+@dataclass(frozen=True)
+class Wanted:
+    """What one checkout's file must hold."""
+    hooks: dict[str, list[dict]]  # event -> forge's blocks
+    rules: dict[str, list[str]]   # `ask` and `deny` -> the permission rules
 
 
-def merged(settings: dict, blocks: dict[str, list[dict]], own: re.Pattern[str]) -> dict:
-    """`settings` with forge's own handlers replaced by `blocks`; all else as it was."""
+class Source:
+    """What the manifests, read once, hold for plain sessions on this machine."""
+
+    def __init__(self, projects: list[manifest.Project]) -> None:
+        """Everything that can be wrong with a manifest is found here, before any write."""
+        try:
+            manifests = {path.name: pieces.load(path) for path in pieces.MANIFESTS}
+            if found := pieces.problems(manifests):
+                raise Invalid("\n".join(found))
+            overlay = instance.lane_hook_overlay()[0]
+        except ValueError as exc:  # a ManifestError is one
+            raise Invalid(str(exc)) from exc
+        every = [p for data in manifests.values() for p in data["piece"]]
+        self._levels = {p["name"]: p["level"] for p in every}
+        #: side -> its pieces that this machine's plain sessions can get
+        self._pieces = {data["side"]: [
+            p for p in data["piece"] if p["kind"] in ("hook", "permission") and "lane_only" not in p
+            and (data["side"] == "core" or overlay in ("operator", "learning" if p.get("learning") else "belt"))]
+            for data in manifests.values()}
+        for piece in (p for held in self._pieces.values() for p in held):
+            if unknown := [n for n in piece.get("needs", []) if not n.startswith("file:") and n != LANE_3]:
+                raise Invalid(f"{piece['name']}: the sync cannot tell whether a repo has {', '.join(unknown)}")
+        self._built: dict[frozenset[str], Wanted] = {}
+        try:
+            self._build(frozenset(self._levels))
+        except (generate_lists.Refused, hookset_root.SetError, OSError) as exc:
+            raise Invalid(str(exc)) from exc
+        files = {p["file"] for p in every if p["kind"] == "hook"
+                 and any(w.get("list", "lane") in ("lane", "repo") for w in p.get("wiring", []))}
+        files |= {e["file"] for data in manifests.values() for e in data.get("retired", []) if "file" in e}
+        names = "|".join(map(re.escape, sorted(files)))
+        self._own = []
+        for form in (hookset_root.PLAIN_COMMAND, hookset_root.GUARDED_COMMAND):
+            before, after = map(re.escape, form.split(f"{hookset_root.PLACEHOLDER}/{{script}}"))
+            self._own.append(re.compile(f'{before}(?P<root>[^"]+)/(?:{names}){after}'))
+        self._elsewhere = []  # the registered checkouts that are not forge's
+        for project in projects:
+            if project.checkout and project.checkout != FORGE_ROOT:
+                self._elsewhere.append(project.checkout)
+                with contextlib.suppress(Exception):  # `sync` names a bad `worktree_dir`
+                    self._elsewhere += project.worktrees
+
+    def _build(self, names: frozenset[str]) -> Wanted:
+        """The hooks and rules of the pieces in `names`, as the generated lists hold them."""
+        if names not in self._built:
+            hooks: dict[str, list[dict]] = {}
+            rules: dict[str, list[str]] = {"ask": [], "deny": []}
+            for side, held in self._pieces.items():
+                made = generate_lists.no_lane_list(side, {"piece": [p for p in held if p["name"] in names]})
+                for event, blocks in hookset_root.render_checked(made, FORGE_ROOT)["hooks"].items():
+                    hooks.setdefault(event, []).extend(blocks)
+                for field, listed in made.get("permissions", {}).items():
+                    rules[field] += listed
+            self._built[names] = Wanted(hooks, rules)
+        return self._built[names]
+
+    def opt_outs(self, project: manifest.Project) -> tuple[set[str], list[str]]:
+        """(the pieces `project` may leave out, a line for each opt-out that is not one)."""
+        good, bad = set(), []
+        for name, reason in project.opt_out:
+            level = self._levels.get(name, "retired or unknown")
+            if level != "optional":
+                bad.append(f"{project.name}: opt-out of {name!r} ignored: it is {level}, and only "
+                           "an optional piece can be left out")
+            elif not isinstance(reason, str) or not reason.strip():
+                bad.append(f"{project.name}: opt-out of {name!r} ignored: it gives no reason")
+            else:
+                good.add(name)
+        return good, bad
+
+    def wanted(self, project: manifest.Project, checkout: Path) -> Wanted:
+        """What `checkout`, one of `project`'s, must hold."""
+        def met(need: str) -> bool:
+            if need == LANE_3:
+                return bool(project.protocol and project.protocol.runs_lane3)
+            return (checkout / need.removeprefix("file:")).exists()
+        left_out = self.opt_outs(project)[0]
+        return self._build(frozenset(
+            p["name"] for held in self._pieces.values() for p in held
+            if p["name"] not in left_out and all(map(met, p.get("needs", [])))))
+
+    def owns(self, command: str) -> bool:
+        """Whether forge wrote this line: a declared or retired hook, under a root that forge
+        writes (`${HOME}/` or absolute) and that is not in another registered repo, which may
+        have a script of the same name."""
+        root = next((m["root"] for own in self._own if (m := own.fullmatch(command))), None)
+        if root is None:
+            return False
+        path = Path(re.sub(r"^\$(?:HOME|\{HOME\})(?=/)", lambda _: str(hookset_root.shell_home()), root))
+        return path.is_absolute() and not any(path.resolve().is_relative_to(c) for c in self._elsewhere)
+
+
+def merged(settings: dict, wanted: Wanted, owns: Callable[[str], bool]) -> dict:
+    """`settings` with forge's own handlers replaced by `wanted.hooks`, and each rule of
+    `wanted.rules` it lacks added; all else as it was. It never removes a rule."""
     out = copy.deepcopy(settings)
     hooks = out.setdefault("hooks", {})
     if not isinstance(hooks, dict):
@@ -120,8 +200,7 @@ def merged(settings: dict, blocks: dict[str, list[dict]], own: re.Pattern[str]) 
             handlers = block.get("hooks") if isinstance(block, dict) else None
             if isinstance(handlers, list):
                 others = [h for h in handlers if not (
-                    isinstance(h, dict) and isinstance(h.get("command"), str)
-                    and own.fullmatch(h["command"]))]
+                    isinstance(h, dict) and isinstance(h.get("command"), str) and owns(h["command"]))]
                 if handlers and not others:
                     continue
                 block["hooks"] = others
@@ -130,8 +209,17 @@ def merged(settings: dict, blocks: dict[str, list[dict]], own: re.Pattern[str]) 
             del hooks[event]
         else:
             hooks[event] = kept
-    for event, new in blocks.items():
+    for event, new in wanted.hooks.items():
         hooks.setdefault(event, []).extend(copy.deepcopy(new))
+    held = out.get("permissions", {})
+    if not isinstance(held, dict):
+        raise Skip("`permissions` is not an object")
+    for field, rules in wanted.rules.items():
+        listed = held.get(field, [])
+        if not isinstance(listed, list):
+            raise Skip(f"`permissions.{field}` is not a list")
+        if missing := [rule for rule in rules if rule not in listed]:
+            out.setdefault("permissions", {})[field] = [*listed, *missing]
     return out
 
 
@@ -170,7 +258,7 @@ def _git_dir(checkout: Path) -> Path:
     return Path(top[1])
 
 
-def sync_checkout(checkout: Path, blocks: dict[str, list[dict]], own: re.Pattern[str]) -> str:
+def sync_checkout(checkout: Path, wanted: Wanted, owns: Callable[[str], bool]) -> str:
     """Bring one checkout's file up to date: "written" or "unchanged", else raises Skip."""
     temp = _git_dir(checkout) / TEMP_NAME
     path = checkout / SETTINGS
@@ -182,7 +270,7 @@ def sync_checkout(checkout: Path, blocks: dict[str, list[dict]], own: re.Pattern
             raise Skip(f"cannot read it as JSON: {exc}") from exc
         if not isinstance(settings, dict):
             raise Skip("it is not a JSON object")
-        result = merged(settings, blocks, own)
+        result = merged(settings, wanted, owns)
         if result == settings:
             return "unchanged"
         same = json.dumps(settings, indent=2, ensure_ascii=False).encode("utf-8")
@@ -221,8 +309,7 @@ def _lock() -> Iterator[bool]:
         yield True
 
 
-def sync(projects: list[manifest.Project], blocks: dict[str, list[dict]],
-         own: re.Pattern[str]) -> int:
+def sync(projects: list[manifest.Project], source: Source) -> int:
     """Every checkout of `projects`; one failure never stops the rest. The exit code."""
     code = 0
     for project in projects:
@@ -234,6 +321,9 @@ def sync(projects: list[manifest.Project], blocks: dict[str, list[dict]],
             code = 1
             print(f"sync_pieces: {project.name}: skipped, {exc}", file=sys.stderr)
             continue
+        for line in source.opt_outs(project)[1]:
+            code = 1
+            print(f"sync_pieces: {line}", file=sys.stderr)
         for checkout in checkouts:
             try:
                 try:
@@ -243,7 +333,8 @@ def sync(projects: list[manifest.Project], blocks: dict[str, list[dict]],
                         print(f"sync_pieces: {project.name}: no checkout on this machine")
                         break
                     continue
-                print(f"sync_pieces: {checkout / SETTINGS}: {sync_checkout(checkout, blocks, own)}")
+                done = sync_checkout(checkout, source.wanted(project, checkout), source.owns)
+                print(f"sync_pieces: {checkout / SETTINGS}: {done}")
             except Exception as exc:  # whatever it is, the next checkout still runs
                 code = 1
                 print(f"sync_pieces: {checkout / SETTINGS}: skipped, {exc}", file=sys.stderr)
@@ -265,14 +356,14 @@ def main(argv: list[str] | None = None) -> int:
             if reason := may_sync():
                 print(f"sync_pieces: nothing written: {reason}", file=sys.stderr)
                 return 3
-            blocks, own = wanted()
             projects = manifest.load()
+            source = Source(projects)
             if args.project:
                 projects = [p for p in projects if p.checkout == args.project.expanduser().resolve()]
                 if not projects:
                     print(f"sync_pieces: {args.project} is not a registered checkout", file=sys.stderr)
                     return 1
-            return sync(projects, blocks, own)
+            return sync(projects, source)
     except (Invalid, manifest.ManifestError) as exc:
         print(f"sync_pieces: nothing written: {exc}", file=sys.stderr)
         return 2
