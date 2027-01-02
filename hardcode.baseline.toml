@@ -23,13 +23,19 @@ count = 1
 [[finding]]
 rule = "codex-path"
 path = "tools/rules/registry.toml"
-text = "hooks = [{ script = \"block_lane2_status_claims.py\", events = [\"PreToolUse:Bash\"], wired_in = \".claude/settings.json, .codex/hooks.json, tools/lane/lane_hooks.json\" }]"
+text = "hooks = [{ script = \"block_lane2_status_claims.py\", events = [\"PreToolUse:Bash\"], wired_in = [\".codex/hooks.json\", \"tools/lane/lane_hooks.json\"] }]"
 count = 1
 
 [[finding]]
 rule = "codex-path"
 path = "tools/rules/registry.toml"
-text = "{ script = \"auto_ae_toggle.py\", events = [\"UserPromptSubmit\", \"PreToolUse\"], wired_in = [\"harmonic-forge/.claude/settings.json\", \"harmonic-forge/.codex/hooks.json\", \"HRSE2/.claude/settings.json\", \"tools/lane/lane_hooks.json\"] },"
+text = "{ script = \"auto_ae_toggle.py\", events = [\"UserPromptSubmit\", \"PreToolUse\"], wired_in = [\".codex/hooks.json\", \"tools/lane/lane_hooks.json\"] },"
+count = 1
+
+[[finding]]
+rule = "codex-path"
+path = "tools/rules/registry.toml"
+text = "{ script = \"block_missing_preclose_inspection.py\", events = [\"PreToolUse\"], wired_in = [\".codex/hooks.json\", \"tools/lane/lane_hooks.json\"] },"
 count = 1
 
 [[finding]]
@@ -589,12 +595,6 @@ rule = "gh-slot"
 path = "tools/rules/registry.toml"
 text = "statement = \"Lane 2's implementation work for a given issue happens in a disposable ~/Harmonic_Projects/.worktrees/<repo>-<issue>-impl worktree created fresh per issue, never directly in <repo>-lane2/.\""
 count = 1
-
-[[finding]]
-rule = "gh-slot"
-path = "tools/rules/registry.toml"
-text = "{ script = \"block_lane1_status_claims.py\", events = [\"PreToolUse\"], wired_in = [\"HRSE2/.claude/settings.json\", \"HRSE2-lane2/.claude/settings.json\", \"HRSE2-lane3/.claude/settings.json\", \"tools/lane/lane_hooks.json\"] },"
-count = 3
 
 [[finding]]
 rule = "gh-slot"
@@ -1728,66 +1728,6 @@ count = 1
 rule = "project-name"
 path = "tools/rules/registry.toml"
 text = "statement = \"A session running sprint-plan makes every correction the run finds, in HRSE2 and harmonic-forge alike, whichever lane or repo it is; it never narrows the run to its own repo. It runs forge's canonical sprint-plan drift_check through HRSE2's .claude/skills link, never the vendored .agents copy, fixes the drift on a docs branch, and publishes the board as the skill's final step directs (R-0402), unless the operator asked for --no-summary.\""
-count = 1
-
-[[finding]]
-rule = "project-name"
-path = "tools/rules/registry.toml"
-text = "{ script = \"auto_ae_toggle.py\", events = [\"UserPromptSubmit\", \"PreToolUse\"], wired_in = [\"harmonic-forge/.claude/settings.json\", \"harmonic-forge/.codex/hooks.json\", \"HRSE2/.claude/settings.json\", \"tools/lane/lane_hooks.json\"] },"
-count = 1
-
-[[finding]]
-rule = "project-name"
-path = "tools/rules/registry.toml"
-text = "{ script = \"block_data_migration_close.py\", events = [\"PreToolUse\"], wired_in = [\"harmonic-forge/.claude/settings.json\", \"tools/lane/lane_hooks.json\"] },"
-count = 2
-
-[[finding]]
-rule = "project-name"
-path = "tools/rules/registry.toml"
-text = "{ script = \"block_inline_prose.py\", events = [\"PreToolUse\"], wired_in = [\"harmonic-forge/.claude/settings.json\", \"HRSE2/.claude/settings.json\", \"tools/lane/lane_hooks.json\"] },"
-count = 1
-
-[[finding]]
-rule = "project-name"
-path = "tools/rules/registry.toml"
-text = "{ script = \"block_missing_preclose_inspection.py\", events = [\"PreToolUse\"], wired_in = [\"harmonic-forge/.claude/settings.json\", \"HRSE2/.claude/settings.json\", \"tools/lane/lane_hooks.json\"] },"
-count = 1
-
-[[finding]]
-rule = "project-name"
-path = "tools/rules/registry.toml"
-text = "{ script = \"deny_cross_session_contact.py\", events = [\"PreToolUse\"], wired_in = [\"harmonic-forge/.claude/settings.json\", \"HRSE2/.claude/settings.json\", \"tools/lane/lane_hooks.json\"] },"
-count = 1
-
-[[finding]]
-rule = "project-name"
-path = "tools/rules/registry.toml"
-text = "{ script = \"expand_lane_shorthand.py\", events = [\"UserPromptSubmit\"], wired_in = [\"harmonic-forge/.claude/settings.json\", \"HRSE2/.claude/settings.json\", \"tools/lane/lane_hooks.json\"] },"
-count = 3
-
-[[finding]]
-rule = "project-name"
-path = "tools/rules/registry.toml"
-text = "{ script = \"expand_lane_shorthand.py\", events = [\"UserPromptSubmit\"], wired_in = [\"harmonic-forge/.claude/settings.json\", \"tools/lane/lane_hooks.json\"] },"
-count = 6
-
-[[finding]]
-rule = "project-name"
-path = "tools/rules/registry.toml"
-text = "{ script = \"grant_reference.py\", events = [\"UserPromptSubmit\"], wired_in = [\"harmonic-forge/.claude/settings.json\", \"tools/lane/lane_hooks.json\"] },"
-count = 1
-
-[[finding]]
-rule = "project-name"
-path = "tools/rules/registry.toml"
-text = "{ script = \"precheck_gate.py\", events = [\"PreToolUse\"], wired_in = [\"harmonic-forge/.claude/settings.json\", \"tools/lane/lane_hooks.json\"] },"
-count = 1
-
-[[finding]]
-rule = "project-name"
-path = "tools/rules/registry.toml"
-text = "{ script = \"tasklist_hold.py\", events = [\"PreToolUse\"], wired_in = [\"harmonic-forge/.claude/settings.json\", \"tools/lane/lane_hooks.json\"] },"
 count = 1
 
 [[finding]]

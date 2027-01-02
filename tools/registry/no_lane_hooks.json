@@ -1,0 +1,396 @@
+{
+  "schema": 1,
+  "permissions": {
+    "ask": [
+      "REPL"
+    ],
+    "deny": [
+      "Bash(rm -rf /)",
+      "Bash(rm -rf / *)",
+      "Bash(rm -rf ~*)",
+      "Bash(rm -rf $HOME*)",
+      "Bash(rm -rf /home*)",
+      "Bash(rm -rf /etc*)",
+      "Bash(rm -rf /usr*)",
+      "Bash(rm -rf /var*)",
+      "Bash(rm -rf /boot*)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"@FORGE_ROOT@/tools/hooks/block_lane1_status_claims.py\"",
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "python3 \"@FORGE_ROOT@/tools/hooks/block_irreversible_ops.py\"",
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "python3 \"@FORGE_ROOT@/tools/hooks/batch_gate.py\"",
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "python3 \"@FORGE_ROOT@/tools/gh/block_closing_keywords.py\"",
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "python3 \"@FORGE_ROOT@/tools/hooks/enforce_gate_ci_on_raw_post.py\"",
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "python3 \"@FORGE_ROOT@/tools/hooks/mypy_cwd_trap.py\"",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python3 \"@FORGE_ROOT@/tools/hooks/block_inline_prose.py\""
+          },
+          {
+            "type": "command",
+            "command": "python3 \"@FORGE_ROOT@/tools/hooks/block_data_migration_close.py\"",
+            "timeout": 25,
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "python3 \"@FORGE_ROOT@/tools/hooks/block_missing_preclose_inspection.py\"",
+            "timeout": 25,
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "python3 \"@FORGE_ROOT@/tools/hooks/block_route_tightened_merge.py\"",
+            "timeout": 25,
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "python3 \"@FORGE_ROOT@/tools/hooks/block_gate_and_write_same_command.py\"",
+            "timeout": 10,
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "python3 \"@FORGE_ROOT@/tools/hooks/block_undetermined_phase_close.py\"",
+            "timeout": 25,
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "python3 \"@FORGE_ROOT@/tools/hooks/block_stale_script_execution.py\"",
+            "timeout": 25
+          },
+          {
+            "type": "command",
+            "command": "python3 \"@FORGE_ROOT@/tools/hooks/lane3_cloud_cli_policy.py\"",
+            "timeout": 10,
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "python3 \"@FORGE_ROOT@/tools/hooks/model_tier_gate.py\"",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python3 \"@FORGE_ROOT@/tools/hooks/block_raw_board_scan.py\""
+          },
+          {
+            "type": "command",
+            "command": "python3 \"@FORGE_ROOT@/tools/hooks/block_unbounded_poll.py\""
+          },
+          {
+            "type": "command",
+            "command": "python3 \"@FORGE_ROOT@/tools/hooks/precheck_gate.py\"",
+            "timeout": 10,
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "f=\"@FORGE_ROOT@/tools/hooks/precheck_lint.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "f=\"@FORGE_ROOT@/tools/hooks/block_blind_repeat.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "Bash|Read",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"@FORGE_ROOT@/tools/hooks/compaction_reload_probe.py\"",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"@FORGE_ROOT@/tools/hooks/block_lane1_status_claims.py\"",
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "python3 \"@FORGE_ROOT@/tools/hooks/model_tier_gate.py\"",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Bash|Write|Edit|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"@FORGE_ROOT@/tools/hooks/precheck_store_guard.py\"",
+            "timeout": 10,
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "f=\"@FORGE_ROOT@/tools/hooks/worktree_busy_guard.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Bash|Monitor|Write|Edit|MultiEdit|NotebookEdit|CronCreate|ScheduleWakeup|RemoteTrigger",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"@FORGE_ROOT@/tools/hooks/auto_ae_toggle.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+            "timeout": 10,
+            "onFailure": "block"
+          }
+        ]
+      },
+      {
+        "matcher": "SendMessage",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"@FORGE_ROOT@/tools/hooks/deny_cross_session_contact.py\"",
+            "onFailure": "block"
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"@FORGE_ROOT@/tools/hooks/guard_gh_rest_budget.py\"",
+            "timeout": 15
+          },
+          {
+            "type": "command",
+            "command": "python3 \"@FORGE_ROOT@/tools/hooks/block_unchecked_push.py\"",
+            "timeout": 30
+          },
+          {
+            "type": "command",
+            "command": "f=\"@FORGE_ROOT@/tools/hooks/afk_defer.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"@FORGE_ROOT@/tools/hooks/record_provenance.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "f=\"@FORGE_ROOT@/tools/hooks/batch_preflight.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+            "timeout": 60
+          },
+          {
+            "type": "command",
+            "command": "f=\"@FORGE_ROOT@/tools/hooks/batch_consume.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+            "timeout": 30
+          },
+          {
+            "type": "command",
+            "command": "f=\"@FORGE_ROOT@/tools/hooks/report_open_dependents_on_close.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+            "timeout": 60
+          },
+          {
+            "type": "command",
+            "command": "f=\"@FORGE_ROOT@/tools/hooks/record_precheck_outcome.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"@FORGE_ROOT@/tools/hooks/expand_lane_shorthand.py\"",
+            "timeout": 25
+          },
+          {
+            "type": "command",
+            "command": "f=\"@FORGE_ROOT@/tools/hooks/grant_reference.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "f=\"@FORGE_ROOT@/tools/hooks/auto_ae_toggle.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "f=\"@FORGE_ROOT@/tools/hooks/surface_dry_run_failures.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "f=\"@FORGE_ROOT@/tools/hooks/prompt_marker.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "f=\"@FORGE_ROOT@/tools/hooks/provenance_prompt.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "f=\"@FORGE_ROOT@/tools/hooks/start_gate.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "f=\"@FORGE_ROOT@/tools/hooks/afk_toggle.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"@FORGE_ROOT@/tools/hooks/tier_model_stop_backstop.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+            "timeout": 25
+          },
+          {
+            "type": "command",
+            "command": "f=\"@FORGE_ROOT@/tools/hooks/enforce_handoff_owed.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "f=\"@FORGE_ROOT@/tools/hooks/require_probed_operator_commands.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "f=\"@FORGE_ROOT@/tools/hooks/require_local_times.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python3 \"@FORGE_ROOT@/tools/hooks/block_batch_stop.py\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"@FORGE_ROOT@/tools/hooks/record_session_model.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"@FORGE_ROOT@/tools/hooks/compaction_marker.py\"",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python3 \"@FORGE_ROOT@/tools/hooks/role_digest.py\"",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "startup|resume|clear|fork",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"@FORGE_ROOT@/tools/hooks/tmp_pressure_notice.py\"",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python3 \"@FORGE_ROOT@/tools/hooks/role_digest.py\"",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "f=\"@FORGE_ROOT@/tools/hooks/start_gate.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python3 \"@FORGE_ROOT@/tools/hooks/report_red_main.py\"",
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"@FORGE_ROOT@/tools/hooks/record_failed_command.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "f=\"@FORGE_ROOT@/tools/hooks/record_provenance.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "f=\"@FORGE_ROOT@/tools/hooks/record_precheck_outcome.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

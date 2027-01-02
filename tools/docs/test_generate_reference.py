@@ -31,7 +31,7 @@ BLOCK = re.compile(r"<!-- generated:([a-z-]+) -->\n.*?<!-- /generated -->", re.S
 #: The generator's sources and targets, which is all docs-check reads.
 CHECKOUT_PATHS = ("sync_rules.py", "mise.toml", "projects.toml", "README.md",
                   "harmonic-forge.md", ".claude/settings.json", "agents", "skills", "rules",
-                  "docs/reference", "docs/decisions", "tools/docs", "tools/onboard",
+                  "docs/reference", "docs/decisions", "tools/docs", "tools/onboard", "tools/registry",
                   "tools/rules/registry.toml", "tools/lane/lane_hooks.json",
                   "tools/lane/lane_hooks.operator.json")
 

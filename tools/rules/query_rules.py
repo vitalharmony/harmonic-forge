@@ -18,7 +18,9 @@ across checkouts** — several hooks are HRSE2-only; `model_tier_gate` and
 `block_missing_preclose_inspection` is absent from both lane-2 worktrees.
 A scalar `enforcement` field would therefore be false somewhere no matter
 what it said. So the registry stores `hooks = [{script, events, wired_in}]`
-and every count here names the scope it was taken in.
+and every count here names the scope it was taken in. `wired_in` holds only what
+the piece manifests declare (harmonic-forge#2204); `--hooks-report` is the live
+answer for each checkout.
 
 Per-checkout scopes come from `registry_sources.wiring_locations()`
 (harmonic-forge#1572), named by resolved path; only `--hooks-report` reads the

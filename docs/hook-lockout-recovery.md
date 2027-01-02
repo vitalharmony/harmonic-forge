@@ -4,7 +4,9 @@ Every PreToolUse handler forge registers declares `"onFailure": "block"`
 (harmonic-forge#1608). The files are `.claude/settings.json`,
 `tools/lane/lane_hooks.json` and `tools/lane/lane_hooks.operator.json`, and
 `tools/lane/lane_hookset.py` refuses a lane set with a PreToolUse handler that
-lacks the key. With the key, a hook that cannot run refuses the tool call
+lacks the key. The two lane lists are generated: change
+`tools/registry/pieces.core.toml` or `pieces.operator.toml`, then run
+`mise run pieces-generate`. With the key, a hook that cannot run refuses the tool call
 instead of letting it through. A refusal hook that silently stops running is
 the failure this prevents. The cost is that a hook which fails on every call
 locks the session out of the tools it guards.
