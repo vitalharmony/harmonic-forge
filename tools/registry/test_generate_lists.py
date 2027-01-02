@@ -44,15 +44,16 @@ CORE_ROWS = (
     hook("plain", on("SessionStart", 1), on("PostToolUse", 1, BASH)),
     hook("repo", on("PreToolUse", 1, BASH + 'list = "repo"\n')),
     hook("inagent", on("PreToolUse", 1, BASH + 'list = "agent"\n')),
-    hook("codexonly", on("PreToolUse", 1, 'list = "codex"\n'), codex=True),
+    hook("codexonly", on("PreToolUse", 1, 'list = "codex"\n'), codex=True, extra='lane_only = "why"\n'),
     hook("unwired", codex=True),
     permission("asks", "ask", "REPL"),
     permission("denies", "deny", "Bash(rm -rf /)"),
     '[[not_piece]]\nfiles = "tools/hooks/helper.py"\nreason = "imported"\n')
 OPERATOR_ROWS = (hook("learns", on("PreToolUse", 1), extra="learning = true\n"),
-                 hook("everywhere", on("Stop", 1, 'list = "user"\n')))
+                 hook("everywhere", on("Stop", 1, 'list = "user"\n'), extra="learning = true\n"),
+                 hook("learnsrepo", on("Stop", 1, 'list = "repo"\n'), extra="learning = true\n"))
 NAMES = ("late", "guard", "crashes", "edits", "again", "laneonly", "plain", "repo", "inagent", "codexonly",
-         "unwired", "learns", "everywhere")
+         "unwired", "learns", "everywhere", "learnsrepo")
 
 
 def table(script: str, value: str = '"old"') -> str:
@@ -147,7 +148,7 @@ class NoLaneListTests(Base):
 
     def test_the_permission_rules_and_the_learning_hooks(self):
         self.assertEqual(self.built(G.NO_LANE["core"])["permissions"], {"ask": ["REPL"], "deny": ["Bash(rm -rf /)"]})
-        self.assertEqual(self.built(G.NO_LANE["operator"])["learning"], ["learns.py"])
+        self.assertEqual(self.built(G.NO_LANE["operator"])["learning"], ["learns.py", "learnsrepo.py"])
 
     def test_a_hook_of_another_list_is_in_neither(self):
         text = "".join(G.build(self.root)[f] for f in G.NO_LANE.values())
@@ -171,6 +172,25 @@ class NothingDroppedTests(Base):
             with self.subTest(field):
                 self.put(OPERATOR, 'schema = 1\nside = "operator"\n' + permission("mine", field, "Bash(shred *)"))
                 self.refused("mine: only a core list holds permission rules")
+
+    def test_a_permission_rule_for_some_sessions_only(self):
+        for field in ("ask", "deny"):
+            for extra in ('lane_only = "why"\n', "learning = true\n"):
+                with self.subTest(field=field, extra=extra):
+                    self.core(*CORE_ROWS[:5], permission("mine", field, "Bash(shred *)") + extra)
+                    self.refused("mine: only a core list holds permission rules, and for every session")
+
+    def test_a_second_piece_of_one_script_or_another_spelling_of_it(self):
+        second = hook("late", on("Stop", 9)).replace('name = "late"', 'name = "late-too"')
+        for row, said in ((second, "late-too: another hook piece has tools/hooks/late.py"),
+                          (second.replace("hooks/late", "hooks/./late"), "does not name a forge hook script")):
+            with self.subTest(said):
+                self.core(*CORE_ROWS[:5], row)
+                self.refused(said)
+
+    def test_two_manifests_of_one_side(self):
+        self.put(CORE, 'schema = 1\nside = "operator"\n' + hook("late", on("PreToolUse", 9)))
+        self.refused("one of each side")
 
     def test_a_lane_only_hook_registered_in_the_repo_list(self):
         repo = on("Stop", 9, 'list = "repo"\n')
@@ -216,8 +236,16 @@ class WiredInTests(Base):
 
     def test_a_table_in_a_comment_is_left_alone(self):
         fresh = table("late.py", json.dumps([G.LANE["core"]]))
-        text = self.rule(fresh, f'# Example: {table("guard.py")}\nhard = true  # not {table("guard.py")}\n')
+        text = self.rule(fresh, f'# Example: {table("guard.py")}\nhard = true  # not {table("guard.py")}\n'
+                         f'note = "{{"  # nor script = "guard.py", wired_in = "old"\n')
         self.assertEqual(G.build(self.root)[G.REGISTRY], text)
+
+    def test_a_comment_inside_a_value_is_never_lost(self):
+        lines = '{ script = "late.py", wired_in = [\n  "%s",  # why\n] }'
+        text = self.rule(lines % G.LANE["core"])
+        self.assertEqual(G.build(self.root)[G.REGISTRY], text)
+        self.rule(lines % "old")
+        self.refused("put each hook table on a line of its own")
 
     def test_a_layout_the_pattern_misreads_is_refused(self):
         for name, hooks, more in (("keys reversed", '{ wired_in = "old", script = "guard.py" }', ""),
@@ -238,13 +266,7 @@ class WiredInTests(Base):
         for hooks in (table("gone.py", f'["{G.LANE["core"]}"]'), table("gone.py", "[]"), '{ script = "gone.py" }'):
             with self.subTest(hooks):
                 self.rule(hooks)
-                self.refused("gone.py: no manifest knows this script")
-
-    def test_two_pieces_of_one_script_add_up(self):
-        self.put(OPERATOR, 'schema = 1\nside = "operator"\n'
-                 + hook("late", on("Stop", 1)).replace('name = "late"', 'name = "late-too"'))
-        self.rule(table("late.py"))
-        self.assertEqual(self.values(), {"late": [G.LANE["core"], G.LANE["operator"]]})
+                self.refused("gone.py: no manifest declares this script as a hook")
 
     def test_another_repos_script_with_a_known_file_name_keeps_its_value(self):
         text = self.rule(table("other/tools/hooks/guard.py"))

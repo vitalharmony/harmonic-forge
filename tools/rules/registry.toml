@@ -28,7 +28,8 @@
 #                 would be false in some scope. Every table has `wired_in`:
 #                 a list is written from the piece manifests (`mise run
 #                 pieces-generate`; start with `[]`), and a string is typed
-#                 by hand, for a script that no manifest knows.
+#                 by hand, for a script that no manifest declares as a
+#                 hook (another repo's, or the status line).
 #   restates      This rule restates another (AC4). The count of prose rules
 #                 restating a hook-enforced one is what sizes the corpus trim.
 #
