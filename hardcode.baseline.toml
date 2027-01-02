@@ -22,6 +22,12 @@ count = 1
 
 [[finding]]
 rule = "codex-path"
+path = "tools/registry/generate_lists.py"
+text = "CODEX = \".codex/hooks.json\""
+count = 1
+
+[[finding]]
+rule = "codex-path"
 path = "tools/rules/registry.toml"
 text = "hooks = [{ script = \"block_lane2_status_claims.py\", events = [\"PreToolUse:Bash\"], wired_in = [\".codex/hooks.json\", \"tools/lane/lane_hooks.json\"] }]"
 count = 1
