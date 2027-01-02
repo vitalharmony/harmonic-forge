@@ -66,6 +66,8 @@ class Project:
     min_version: str | None = None  # harmonic-forge#1527: vX.Y.Z; `doctor` reports it
     board_path: str | None = None  # harmonic-forge#1878: the status-hub page
     audience: str | None = None  # harmonic-forge#1878: who the page is for
+    # harmonic-forge#2206: (piece, reason) pairs as written; `sync_pieces.py` judges them.
+    opt_out: tuple[tuple[str, object], ...] = ()
     protocol: Protocol | None = None
 
     @property
@@ -145,6 +147,10 @@ def build_projects(entries: list, label: str) -> list[Project]:
                 raise ManifestError(
                     f"{label}: {entry['name']} active_milestones must be a list of milestone titles")
             entry["active_milestones"] = tuple(value)
+        if "opt_out" in entry:
+            if not isinstance(entry["opt_out"], dict):
+                raise ManifestError(f"{label}: {entry['name']} [project.opt_out] must be a table")
+            entry["opt_out"] = tuple(entry["opt_out"].items())
         check_min_version(entry.get("min_version"), label, str(entry["name"]))
         protocol_entry = entry.pop("protocol", None)
         protocol = load_protocol(protocol_entry, label, str(entry["name"]))

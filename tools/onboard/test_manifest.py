@@ -120,6 +120,20 @@ class StatusBoardTests(unittest.TestCase):
         self.refuses('board_path = "/x"', "board_path", "audience")
 
 
+class OptOutTests(unittest.TestCase):
+    """harmonic-forge#2206: the values are kept as written; the sync judges them."""
+
+    def test_the_table_loads_as_pairs(self) -> None:
+        self.assertEqual(mf.load(write(MINIMAL))[0].opt_out, ())
+        path = write(MINIMAL + '    [project.opt_out]\n    a-piece = "a reason"\n    other = 3\n')
+        self.assertEqual(mf.load(path)[0].opt_out, (("a-piece", "a reason"), ("other", 3)))
+
+    def test_anything_but_a_table_is_refused(self) -> None:
+        for value in ('["a-piece"]', '"a-piece"', "true"):
+            with self.subTest(value=value), self.assertRaisesRegex(mf.ManifestError, "opt_out.* must be a table"):
+                mf.load(write(MINIMAL + f"    opt_out = {value}\n"))
+
+
 class ActiveMilestonesTests(unittest.TestCase):
     """harmonic-forge#952: an optional, explicit list; absent means no filtering."""
 

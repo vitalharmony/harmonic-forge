@@ -303,7 +303,7 @@
     {
       "event": "Stop",
       "matcher": null,
-      "command": "python3 \"${CLAUDE_PROJECT_DIR}/tools/hooks/block_batch_stop.py\"",
+      "command": "python3 \"${HOME}/harmonic-forge/tools/hooks/block_batch_stop.py\"",
       "timeout": 10
     },
     {
@@ -390,7 +390,7 @@
       "event": "PreToolUse",
       "matcher": "Bash",
       "command": "python3 \"${HOME}/harmonic-forge/tools/hooks/guard_gh_rest_budget.py\"",
-      "reason": "harmonic-forge only: not in the Forge lane hook set, so it stays in forge's settings"
+      "reason": "in the Forge lane hook set since harmonic-forge#2206; forge's settings keep it for a session with no lane"
     },
     {
       "event": "PreToolUse",
@@ -402,7 +402,7 @@
       "event": "PreToolUse",
       "matcher": "Bash",
       "command": "python3 \"${HOME}/harmonic-forge/tools/hooks/block_unchecked_push.py\"",
-      "reason": "harmonic-forge only: not in the Forge lane hook set, so it stays in forge's settings"
+      "reason": "in the Forge lane hook set since harmonic-forge#2206; forge's settings keep it for a session with no lane"
     },
     {
       "event": "SessionStart",
@@ -413,7 +413,7 @@
     {
       "event": "Stop",
       "matcher": null,
-      "command": "python3 \"${CLAUDE_PROJECT_DIR}/tools/hooks/block_batch_stop.py\"",
+      "command": "python3 \"${HOME}/harmonic-forge/tools/hooks/block_batch_stop.py\"",
       "reason": "harmonic-forge only: not in the Forge lane hook set, so it stays in forge's settings"
     }
   ]

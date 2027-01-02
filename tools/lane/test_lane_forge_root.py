@@ -82,7 +82,7 @@ class OutsideHome(_Tmp):
         # -2: downshift and sweep reminders (harmonic-forge#1777); +1: provenance_prompt
         # and +2: record_provenance PostToolUse and PostToolUseFailure (harmonic-forge#1293)
         # +1: require_local_times Stop hook (harmonic-forge#1951)
-        for data, count in ((core, 65), (effective, 75)):  # +3 harmonic-forge#2216; +1 reconcile_tasklist, harmonic-forge#2141; +2 deny_foreground_slot/yield_to_operator, harmonic-forge#2140; +2 start_gate, harmonic-forge#1835; +1 precheck_lint, harmonic-forge#1292
+        for data, count in ((core, 68), (effective, 78)):  # +3 harmonic-forge#2206; +3 harmonic-forge#2216; +1 reconcile_tasklist, harmonic-forge#2141; +2 deny_foreground_slot/yield_to_operator, harmonic-forge#2140; +2 start_gate, harmonic-forge#1835; +1 precheck_lint, harmonic-forge#1292
             commands = _commands(data)
             self.assertEqual(len(commands), count)
             for command in commands:

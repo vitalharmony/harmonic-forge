@@ -67,6 +67,7 @@ closed as not planned on 2026-12-29: lane status comes from GitHub comments
 
 Committed core (10, approved 2026-12-29): F2260, F1778, F1779, F2286, F2045,
 F2052, F1788, F1789, F2203, F2204. The release can close when they are done.
+The release also waits for F2206, F2207, F2208, F2209 and F2210 (approved 2027-01-01).
 
 ## 0.7 — the corpus improves by evidence
 

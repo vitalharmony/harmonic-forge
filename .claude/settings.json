@@ -389,7 +389,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PROJECT_DIR}/tools/hooks/block_batch_stop.py\"",
+            "command": "python3 \"${HOME}/harmonic-forge/tools/hooks/block_batch_stop.py\"",
             "timeout": 10
           },
           {

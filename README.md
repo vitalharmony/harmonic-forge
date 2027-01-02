@@ -266,12 +266,31 @@ Then follow [one small ticket through the lanes](docs/first-ticket.md), and read
 VS Code or a JetBrains IDE, read [the IDE guide](docs/ide.md).
 
 **Plain sessions.** For each repo in [`projects.toml`](projects.toml),
-`python3 ~/harmonic-forge/tools/onboard/sync_pieces.py --all` writes the hooks behind
-`RESUME` and the start text into the repo's own `.claude/settings.local.json`, so a plain
-`claude` session there gets them too. That start text opens by saying that the pieces are
-loaded, not enforced, and a session with `LANE` set that the lane launcher did not start is
-told to use the launcher. Updating the forge checkout runs the sync by itself. It
-skips a repo where git does not ignore that file.
+`python3 ~/harmonic-forge/tools/onboard/sync_pieces.py --all` writes every forge hook that is
+not for lanes only, and forge's permission rules, into the repo's own
+`.claude/settings.local.json`, so a plain `claude` session there gets them too. In such a
+session a protection that crashes or hangs refuses the call; any other hook that fails lets it
+through with a warning ([the exceptions, and how to recover](docs/hook-lockout-recovery.md)).
+The start text opens by saying that the pieces are loaded, not enforced, and a session with
+`LANE` set that the lane launcher did not start is told to use the launcher. Updating the forge
+checkout runs the sync by itself. It skips a repo where git does not ignore that file, and it
+never removes a permission rule.
+
+The sync needs `lane_hook_overlay` in your
+[`instance.toml`](docs/agent-foundation.md#per-user-instance-settings-harmonic-forge1505),
+which also decides which operator hooks a plain session gets. With none declared it writes
+nothing at all.
+
+A repo can leave out a piece whose level is `optional` in
+[the piece list](docs/reference/pieces.md), in its `projects.toml` entry and with a reason:
+
+```toml
+[project.opt_out]
+mypy_cwd_trap = "no Python in this repo"
+```
+
+An opt-out of any other piece, of one that the sync does not write (a skill, an agent or a rule,
+for example), or without a reason, is named by the sync and ignored.
 
 To be told when those hooks go missing, add the entry in
 [`user_pieces_notice.json`](tools/hooks/user_pieces_notice.json) to your user settings file; its

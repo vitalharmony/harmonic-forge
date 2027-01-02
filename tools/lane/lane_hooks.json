@@ -251,6 +251,29 @@
             "onFailure": "block"
           }
         ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"@FORGE_ROOT@/tools/hooks/guard_gh_rest_budget.py\"",
+            "timeout": 15,
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "python3 \"@FORGE_ROOT@/tools/hooks/block_unchecked_push.py\"",
+            "timeout": 30,
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "f=\"@FORGE_ROOT@/tools/hooks/afk_defer.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
+            "timeout": 10,
+            "onFailure": "block"
+          }
+        ]
       }
     ],
     "PostToolUse": [

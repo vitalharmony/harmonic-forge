@@ -1,7 +1,10 @@
 # The core piece manifest (harmonic-forge#2217): each thing forge puts in a repo
 # or a session, declared once. `tools/registry/pieces.py` holds the format and
 # validates this file. It names no repo. A name is permanent: a removed piece
-# moves to [[retired]] with its date, and its name is never used again.
+# moves to [[retired]] with its date, and its name is never used again. A retired hook
+# keeps a script that does nothing, and its `file` line there, for one release. A hook
+# moved to the user settings, an agent or Codex keeps its old line in each repo's
+# settings.local.json until someone removes it by hand (harmonic-forge#2206).
 # Lowering, retiring or moving a `protection` needs the operator's approval, as an
 # `approval` reference on its entry: `check_protections.py` (harmonic-forge#2205).
 #
@@ -22,17 +25,9 @@ codex = true
 
 [[piece.wiring]]
 event = "PreToolUse"
-list = "repo"
-order = 26
+order = 36
 matcher = "Bash"
 timeout = 10
-guarded = true
-
-[[piece.wiring]]
-event = "PreToolUse"
-list = "codex"
-order = 10
-matcher = "^Bash$"
 guarded = true
 
 [[piece]]
@@ -319,8 +314,7 @@ codex = false
 
 [[piece.wiring]]
 event = "PreToolUse"
-list = "repo"
-order = 15
+order = 35
 matcher = "Bash"
 timeout = 30
 guarded = false
@@ -505,8 +499,7 @@ codex = false
 
 [[piece.wiring]]
 event = "PreToolUse"
-list = "repo"
-order = 8
+order = 34
 matcher = "Bash"
 timeout = 15
 guarded = false
