@@ -277,6 +277,30 @@ class WhatIsWritten(Base):
         self.clean(self.two, self.two)
         self.assertEqual(self.run_sync("--project", str(lane2))[0], 1)
 
+    def test_a_clone_that_a_bad_worktree_dir_hides_is_not_called_unregistered(self) -> None:  # harmonic-forge#2208 AC4
+        lane2 = self.home / "work/one-lane2"
+        git("clone", "-q", str(self.one), str(lane2), cwd=self.home)
+        self.add_to_one('worktree_dir = "~no-such-user/w"\n')
+        code, text = self.run_sync("--project", str(lane2))
+        self.assertEqual(code, 1, text)
+        self.assertIn("may be a lane folder of one,", text)
+
+    def test_a_written_file_is_reported_before_the_next_one_starts(self) -> None:  # harmonic-forge#2208 AC1
+        """A launch that cuts the sync off still hears of it. git hangs in the second folder."""
+        git("worktree", "add", "-q", "--detach", str(self.home / "work/one-lane2"), cwd=self.one)
+        stub = self.home / "bin/git"
+        stub.parent.mkdir()
+        stub.write_text('#!/bin/sh\ncase "$*" in *one-lane2*) exec sleep 15;; esac\n'
+                        f'exec {shutil.which("git")} "$@"\n')
+        stub.chmod(0o755)
+        run = (f"import sys; from pathlib import Path; sys.path.insert(0, {str(HERE)!r}); import sync_pieces as S; "
+               f"S.FORGE_ROOT = Path({str(self.forge)!r}); sys.exit(S.main(['--project', {str(self.one)!r}]))")
+        with subprocess.Popen([sys.executable, "-c", run], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                              env={**os.environ, "PATH": f"{stub.parent}:{os.environ['PATH']}"}) as sync:
+            first = sync.stdout.readline()
+            sync.kill()
+        self.assertEqual(first, f"sync_pieces: {self.one / S.SETTINGS}: written\n")
+
     def test_a_repo_that_nobody_registered_has_its_own_exit_code(self) -> None:  # harmonic-forge#2208 AC4
         other = self.make_repo("work/other")
         self.assertEqual(self.run_sync("--project", str(other))[0], 4)

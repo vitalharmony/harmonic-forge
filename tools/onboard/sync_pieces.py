@@ -7,8 +7,8 @@ settings (harmonic-forge#2218 and harmonic-forge#2206, pieces 3a and 5a of harmo
 
 A plain `claude` session gets only the hooks its own repo names. This writes every hook
 and permission rule of the piece manifests that is not lane-only, with the text the lanes
-use, into `.claude/settings.local.json` of each repo's main checkout and lane worktrees. A
-hook whose text is the same in two settings files runs once, so a repo that already names
+use, into `.claude/settings.local.json` of each repo's main checkout and lane worktrees, and
+of no other worktree, one that `--project` names included. A hook whose text is the same in two settings files runs once, so a repo that already names
 one is not a special case. Left out: the operator pieces that `lane_hook_overlay` turns
 off, a piece whose `needs` the checkout does not meet, and an optional piece that the
 repo's `[project.opt_out]` names with a reason. Any other opt-out is reported and its
@@ -25,8 +25,8 @@ before it opens a repo, and it never writes a file that git tracks or does not i
 It rewrites a settings file whole, so one that Python cannot write back as it was, a
 repeated key for example, is skipped and named.
 
-Exit: 0 done; 1 a file was skipped for an error, an opt-out was refused, or the lock was
-held; 2 a manifest is invalid, `lane_hook_overlay` is not declared, or git cannot say where
+Exit: 0 done; 1 a file was skipped for an error, an opt-out was refused, the lock was held,
+or a bad `worktree_dir` leaves it unknown whose folder `--project` is; 2 a manifest is invalid, `lane_hook_overlay` is not declared, or git cannot say where
 the forge root or the main checkout of `--project` is; 3 this checkout may not sync;
 4 `--project` names a folder of no registered repo.
 
@@ -348,7 +348,7 @@ def sync(projects: list[manifest.Project], source: Source) -> int:
                         break
                     continue
                 done = sync_checkout(checkout, source.wanted(project, checkout), source.owns)
-                print(f"sync_pieces: {checkout / SETTINGS}: {done}")
+                print(f"sync_pieces: {checkout / SETTINGS}: {done}", flush=True)  # a time limit loses none
             except Exception as exc:  # whatever it is, the next checkout still runs
                 code = 1
                 print(f"sync_pieces: {checkout / SETTINGS}: skipped, {exc}", file=sys.stderr)
@@ -374,15 +374,22 @@ def main(argv: list[str] | None = None) -> int:
             source = Source(projects)
             if args.project:
                 folder = args.project.expanduser().resolve()
-                mine = []
+                mine: list[manifest.Project] = []
+                unread: list[str] = []
                 for project in projects:  # by path first: a lane path can hold a separate clone
-                    with contextlib.suppress(Exception):  # `sync` names a bad `worktree_dir`
+                    try:
                         if folder == project.checkout or folder in project.worktrees:
                             mine.append(project)
+                    except Exception:  # a `worktree_dir` that names no folder
+                        unread.append(project.name)
                 if not mine and (root := checkout_root(folder)):
                     main_folder = main_checkout(root)
                     mine = [p for p in projects if p.checkout == main_folder]
                 projects = mine
+                if not projects and unread:
+                    print(f"sync_pieces: nothing written: {args.project} may be a lane folder of "
+                          f"{', '.join(unread)}, whose `worktree_dir` names no folder", file=sys.stderr)
+                    return 1
                 if not projects:
                     print(f"sync_pieces: {args.project} is in no registered repo", file=sys.stderr)
                     return 4
