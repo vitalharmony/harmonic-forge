@@ -562,6 +562,7 @@ CHECK_STEPS: tuple[tuple[str, str], ...] = (
     ("check_gh_recognizers", 'python3 tools/rules/check_gh_recognizers.py || { echo "[PRECHECK] FAILED: check_gh_recognizers.py; the full check did not run" >&2; exit 1; }'),
     ("contracts_check", 'test ! -f tools/registry/contracts.py || python3 tools/registry/contracts.py --check || { echo "[PRECHECK] FAILED: contracts.py --check; the full check did not run" >&2; exit 1; }'),
     ("pieces_validate", 'test ! -f tools/registry/pieces.py || python3 tools/registry/pieces.py validate || { echo "[PRECHECK] FAILED: pieces.py validate; the full check did not run" >&2; exit 1; }'),
+    ("generate_lists_check", 'test ! -f tools/registry/generate_lists.py || python3 tools/registry/generate_lists.py --check || { echo "[PRECHECK] FAILED: generate_lists.py --check; the full check did not run" >&2; exit 1; }'),
     ("check_protections_offline", 'test ! -f tools/registry/check_protections.py || python3 tools/registry/check_protections.py --offline || { echo "[PRECHECK] FAILED: check_protections.py --offline; the full check did not run" >&2; exit 1; }'),
     ("docs_check", 'test ! -f tools/docs/generate_reference.py || python3 tools/docs/generate_reference.py --check || { echo "[PRECHECK] FAILED: generate_reference.py --check; the full check did not run" >&2; exit 1; }'),
     ("check_doc_refs", 'test ! -f tools/docs/check_doc_refs.py || python3 tools/docs/check_doc_refs.py || { echo "[PRECHECK] FAILED: check_doc_refs.py; the full check did not run" >&2; exit 1; }'),

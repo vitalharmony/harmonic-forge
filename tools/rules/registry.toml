@@ -25,9 +25,10 @@
 #   hooks         [{script, events, wired_in}] — NOT a scalar `enforcement`
 #                 field. Wiring is not uniform across checkouts, so "is this
 #                 rule mechanized?" has no single answer and any scalar
-#                 would be false in some scope. `wired_in` is written from
-#                 the piece manifests (`mise run pieces-generate`), except
-#                 for a script that no manifest knows.
+#                 would be false in some scope. Every table has `wired_in`:
+#                 a list is written from the piece manifests (`mise run
+#                 pieces-generate`; start with `[]`), and a string is typed
+#                 by hand, for a script that no manifest knows.
 #   restates      This rule restates another (AC4). The count of prose rules
 #                 restating a hook-enforced one is what sizes the corpus trim.
 #

@@ -161,9 +161,9 @@ def block_hooks() -> str:
 
 def block_pieces() -> str:
     rows = [(f"`{piece['name']}`", piece["kind"], piece["level"], data["side"],
-             "lane only" if "lane_only" in piece else "every session", f"[`{piece['file']}`](../../{piece['file']})")
+             "yes" if "lane_only" in piece else "", f"[`{piece['file']}`](../../{piece['file']})")
             for data in map(pieces.load, pieces.MANIFESTS) for piece in data["piece"]]
-    return table(("Piece", "Kind", "Level", "Side", "Sessions", "File"), sorted(rows))
+    return table(("Piece", "Kind", "Level", "Side", "Lane only", "File"), sorted(rows))
 
 
 def _frontmatter(path: Path) -> dict[str, str]:

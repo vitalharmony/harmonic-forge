@@ -9,14 +9,16 @@
 The lane lists are what a lane launch wires (`tools/lane/lane_hookset.py`). The no-lane
 lists hold what a plain session gets through a repo's settings: every hook of the lane
 and repo lists that is not lane-only, and the permission rules. A hook wired only for
-Codex, an agent or the user settings is not in them.
+Codex, an agent or the user settings is not in them. A lane list cannot hold a `deny` rule.
+A piece that no list could carry is refused, never dropped.
 
 Each command keeps the forge root's placeholder, so no file here holds a machine path:
 the reader fills it in (`tools/lane/hookset_root.py`).
 
-`wired_in` names the places a hook's registrations name. A script that is listed as not
-a piece is wired nowhere, so its value is empty. A script that no manifest knows (another
-repo's) keeps the value it has.
+`wired_in` names the places a hook's registrations name, as a list. A script that is listed
+as not a piece is wired nowhere, so its list is empty. A script that no manifest knows
+(another repo's) keeps the string typed for it. Every hook table has a `wired_in`, and
+nothing else in the registry changes.
 """
 from __future__ import annotations
 
@@ -44,8 +46,8 @@ EVENTS = ("PreToolUse", "PostToolUse", "PostToolBatch", "UserPromptSubmit", "Sto
 CODEX = ".codex/hooks.json"
 #: A registration's `list` -> what `wired_in` calls it. `lane` is the file of the piece's side.
 PLACES = {"repo": ".claude/settings.json", "agent": "agent-frontmatter", "codex": CODEX, "user": "user settings"}
-#: One registry hook table, which sits on one line.
-WIRED_IN = re.compile(r'(script = "([^"]+)".*?\bwired_in = )("[^"]*"|\[[^\]]*\])')
+#: One registry hook table, on one line.
+WIRED_IN = re.compile(r'(\{[^{}\n]*\bscript = "([^"]+)"[^{}\n]*\bwired_in = )("[^"]*"|\[[^\]]*\])')
 
 
 class Refused(Exception):
@@ -115,6 +117,14 @@ def lane_list(side: str, data: dict) -> dict:
 
 def no_lane_list(side: str, data: dict) -> dict:
     """What a plain session gets for this side: only a protection that fails refuses."""
+    for piece in data["piece"]:
+        if "lane_only" in piece and any(wiring.get("list") == "repo" for wiring in piece.get("wiring", [])):
+            raise Refused(f"{piece['name']}: `lane_only`, so no list can hold its registration in the repo list")
+        if side != "core" and piece["kind"] == "permission":
+            raise Refused(f"{piece['name']}: only a core list holds permission rules; declare it in pieces.core.toml")
+        if side == "core" and piece["kind"] == "hook" and piece.get("learning"):
+            raise Refused(f"{piece['name']}: only an operator list names learning hooks; "
+                          "declare it in pieces.operator.toml")
     hooks = [piece for piece in _hooks(data) if "wiring" in piece and "lane_only" not in piece]
     top: dict = {"schema": 1}
     if side == "core":
@@ -125,7 +135,7 @@ def no_lane_list(side: str, data: dict) -> dict:
 
 
 def _places(manifests: dict[str, dict]) -> dict[str, list[str]]:
-    """script name -> the places its registrations name."""
+    """script path -> the places the registrations of its pieces name."""
     found: dict[str, list[str]] = {}
     for side, data in manifests.items():
         for piece in _hooks(data):
@@ -133,7 +143,7 @@ def _places(manifests: dict[str, dict]) -> dict[str, list[str]]:
             places = {LANE[side] if name == "lane" else PLACES[name] for name in lists}
             if places and piece["codex"]:
                 places.add(CODEX)
-            found[Path(piece["file"]).name] = sorted(places)
+            found[piece["file"]] = sorted(places.union(found.get(piece["file"], ())))
     return found
 
 
@@ -143,25 +153,37 @@ def registry_text(text: str, manifests: dict[str, dict]) -> str:
     not_pieces = [entry["files"] for data in manifests.values() for entry in data.get("not_piece", [])]
 
     def value(script: str) -> list[str] | None:
-        name = Path(script).name
-        if name in places:
-            return places[name]
         path = script if "/" in script else f"tools/hooks/{script}"
+        if path in places:
+            return places[path]
         return [] if any(fnmatch.fnmatchcase(path, files) for files in not_pieces) else None
 
     def rewritten(match: re.Match[str]) -> str:
+        if "#" in text[text.rfind("\n", 0, match.start()) + 1:match.start()]:
+            return match[0]  # a comment
         new = value(match[2])
         return match[0] if new is None else match[1] + json.dumps(new)
 
     out = WIRED_IN.sub(rewritten, text)
-    # Read it back: a table in a layout the pattern misses is refused, never left as it was.
-    for rule in tomllib.loads(out)["rule"]:
+    # Read it back: every value asked for is there, and nothing else is different.
+    expected = tomllib.loads(text)
+    for rule in expected["rule"]:
         for hook in rule.get("hooks", []):
-            if isinstance(hook, dict) and "wired_in" in hook:
-                want = value(hook["script"])
-                if want is not None and hook["wired_in"] != want:
-                    raise Refused(f"{REGISTRY}: {rule['id']}: put the table of {hook['script']} on one line, "
-                                  "`script` before `wired_in`")
+            if not isinstance(hook, dict):
+                continue
+            at, want = f"{REGISTRY}: {rule['id']}: {hook['script']}", value(hook["script"])
+            if want is None and not isinstance(hook.get("wired_in"), str):
+                raise Refused(f"{at}: no manifest knows this script. If it is another repo's, give `wired_in` a string; "
+                              "if the hook is gone, change or remove this table")
+            if "wired_in" not in hook:
+                raise Refused(f"{at}: no `wired_in`. Add `wired_in = []`, then run mise run pieces-generate")
+            if want is not None:
+                hook["wired_in"] = want
+    got = tomllib.loads(out)
+    if got != expected:
+        wrong = [want["id"] for have, want in zip(got["rule"], expected["rule"]) if have != want]
+        raise Refused(f"{REGISTRY}: {', '.join(wrong) or 'outside the rules'}: put each hook table on a line of its own, "
+                      "`script` before `wired_in`, and no text like one anywhere else")
     return out
 
 

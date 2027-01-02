@@ -244,6 +244,14 @@ class ReforgePassOneFixes(unittest.TestCase):
                 self.assertIn("docs/reference/hooks.md", result.stderr)
                 self.assertEqual(page.read_bytes(), before)
 
+    def test_the_piece_list_says_lane_only_for_exactly_the_lane_only_pieces(self):
+        lane_only = {p["name"]: "lane_only" in p for d in map(gen.pieces.load, gen.pieces.MANIFESTS) for p in d["piece"]}
+        rows = [[cell.strip() for cell in line.split("|")[1:-1]] for line in gen.block_pieces().splitlines()]
+        column = rows[0].index("Lane only")
+        said = {row[0].strip("`"): row[column] for row in rows[2:]}
+        self.assertEqual(said, {name: "yes" if only else "" for name, only in lane_only.items()})
+        self.assertIn("yes", said.values())
+
     def test_no_renderer_states_a_claim_it_does_not_derive(self):
         """#3, #10: no hand-kept claim; the link prefixes and hook sources come from code."""
         self.assertNotIn("never clones", gen.block_sync_pull())
