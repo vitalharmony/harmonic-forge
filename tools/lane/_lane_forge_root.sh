@@ -67,4 +67,24 @@ if [ .claude/rules/lane-shorthand.md -ef "$_lane_forge_root/rules/lane-shorthand
   timeout 30 python3 "$_lane_forge_root/sync_rules.py" --project . >/dev/null 2>&1 \
     || echo "${_lane_name:-lane launcher}: the platform sync of $PWD did not finish cleanly -- to see why, run: python3 $_lane_forge_root/sync_rules.py --project $PWD" >&2
 fi
-unset _lane_root_out
+# This repo's hooks and permission rules, in its untracked settings
+# (harmonic-forge#2208): a line lost since the last sync comes back here. The
+# pull's own sync runs only when the pull moves main. This one is outside the
+# pull's limit, and its own limit cannot cut a write short: that is an atomic
+# replace. git names the main checkout, and the sync covers the lane worktrees
+# from there. Exit 4 is a repo that projects.toml does not register. Never stops
+# the launch.
+_lane_sync_exit=0 _lane_sync_said=""
+_lane_sync_repo="$(git rev-parse --path-format=absolute --git-common-dir)" || _lane_sync_exit=$?
+_lane_sync_repo="${_lane_sync_repo%/*}"
+if [ "$_lane_sync_exit" = 0 ]; then
+  _lane_sync_said="$(timeout 30 python3 "$_lane_forge_root/tools/onboard/sync_pieces.py" --project "$_lane_sync_repo" 2>/dev/null)" || _lane_sync_exit=$?
+fi
+if [[ "$_lane_sync_said"$'\n' == *": written"$'\n'* ]]; then
+  echo "${_lane_name:-lane launcher}: forge's hooks and permission rules in $_lane_sync_repo were brought up to date" >&2
+fi
+case "$_lane_sync_exit" in
+  0|4) ;;
+  *) echo "${_lane_name:-lane launcher}: the sync of forge's hooks and permission rules did not finish cleanly -- to see why, run: python3 $_lane_forge_root/tools/onboard/sync_pieces.py --project ${_lane_sync_repo:-$PWD}" >&2 ;;
+esac
+unset _lane_root_out _lane_sync_exit _lane_sync_said _lane_sync_repo

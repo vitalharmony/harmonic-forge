@@ -226,7 +226,7 @@ class WhatIsWritten(Base):
         self.assertTrue((self.two / S.SETTINGS).exists())
         self.assertFalse((self.one / S.SETTINGS).exists())
         code, text = self.run_sync("--project", str(self.home))
-        self.assertEqual(code, 1)
+        self.assertEqual(code, 4)
         self.assertIn("is not a registered checkout", text)
 
     def test_a_second_run_leaves_the_file_alone(self) -> None:  # AC2

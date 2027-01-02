@@ -79,8 +79,8 @@ edit removes it. Recover from an ordinary terminal:
    If the script is gone for good, the next sync removes its line.
 
    A revert runs no git hook, so the hook lines forge wrote into each registered
-   repo's `.claude/settings.local.json` stay as they were. Bring them up to date
-   by hand:
+   repo's `.claude/settings.local.json` stay as they were. A lane launch
+   brings its own repo's lines up to date. For every repo at once:
 
    ```
    python3 ~/harmonic-forge/tools/onboard/sync_pieces.py --all

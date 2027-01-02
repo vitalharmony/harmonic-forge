@@ -10,6 +10,7 @@ declaring the operator overlay). Every launch but the fallback case pins
 """
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 import sys
@@ -133,7 +134,7 @@ class LaunchFolderRefresh(unittest.TestCase):
     def test_the_launch_folder_is_synced_after_the_pull(self):
         cell, calls, folder = self._launch()
         self.assertEqual(calls, [f"--pull {folder}", f"--project . {folder}"])
-        self.assertNotIn("did not finish cleanly", cell["stderr"])
+        self.assertNotIn(f"the platform sync of {folder} did not finish cleanly", cell["stderr"])
 
     def test_only_a_folder_that_this_root_serves_is_synced(self):
         """Not one with no rules, one that was never synced, one that another
@@ -148,6 +149,157 @@ class LaunchFolderRefresh(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertEqual(cell["stderr"].count(f"the platform sync of {folder} did not finish cleanly"), 1)
         self.assertEqual(cell["stderr"].count("noise"), 1)  # the pull's; the sync's own output is silenced
+
+
+SETTINGS = ".claude/settings.local.json"
+BROUGHT = "were brought up to date"
+NOT_CLEAN = "the sync of forge's hooks and permission rules did not finish cleanly"
+
+
+def _git(cwd: Path, *args: str) -> str:
+    return subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", *args], cwd=cwd,
+                          check=True, capture_output=True, text=True).stdout.strip()
+
+
+class RepoSync(unittest.TestCase):
+    """harmonic-forge#2208 AC2 and AC4: after the pull, one sync of this repo, whatever
+    the pull did; it says at most one line and never stops the launch. The sync is a stub."""
+
+    def _launch(self, lane: str = "2", code: int = 0, said: str = "unchanged", pull: str = "",
+                pull_limit: str | None = None) -> tuple[str, list[str], Path]:
+        with tll._FixtureTree() as tree:
+            root = tree.root / "other-forge"
+            for name in ("hooks", "gh"):
+                shutil.copytree(WORKTREE / "tools" / name, root / "tools" / name,
+                                ignore=shutil.ignore_patterns("__pycache__"))
+            (root / "tools/onboard").mkdir()
+            note = f"import sys, time\nwith open({str(root / 'calls')!r}, 'a') as fh:\n    fh.write(%s + '\\n')\n"
+            (root / "sync_rules.py").write_text(note % "'pull'" + pull)
+            (root / "tools/onboard/sync_pieces.py").write_text(
+                "import time\ntime.sleep(1)\n" * bool(pull_limit) + note % "' '.join(sys.argv[1:])"
+                + "".join(f"print('sync_pieces: /{n}/{SETTINGS}: {said}')\n" for n in "abc")
+                + f"print('noise', file=sys.stderr)\nsys.exit({code})\n")
+            if pull_limit:  # a stand-in `timeout` that shortens the pull's limit only
+                stub = tree.stub_bin / "timeout"
+                stub.write_text('#!/bin/sh\ncase "$*" in *--pull*) shift; set -- ' + pull_limit
+                                + f' "$@";; esac\nexec {shutil.which("timeout")} "$@"\n')
+                stub.chmod(0o755)
+            cell = tree.run(lane, [], LANE_CLI="claude", HARMONIC_FORGE_ROOT=str(root))
+            self.assertTrue(cell["launched"], cell.get("stderr"))
+            self.assertNotIn("noise", cell["stderr"])
+            return cell["stderr"], (root / "calls").read_text().splitlines(), tree.main
+
+    def test_the_main_checkout_is_synced_once_after_the_pull(self):
+        for lane in ("1", "2"):
+            with self.subTest(lane=lane):
+                said, calls, main = self._launch(lane)
+                self.assertEqual(calls, ["pull", f"--project {main}"])
+                self.assertEqual((said.count(BROUGHT), said.count(NOT_CLEAN)), (0, 0), said)
+
+    def test_several_written_files_are_one_line(self):
+        said, _calls, main = self._launch(said="written")
+        self.assertEqual(said.count(f"lane2: forge's hooks and permission rules in {main} {BROUGHT}"), 1, said)
+        self.assertEqual(said.count(BROUGHT), 1, said)
+
+    def test_a_pull_that_fails_is_followed_by_the_sync(self):
+        said, calls, main = self._launch(pull="sys.exit(2)\n")
+        self.assertIn("--pull failed or timed out", said)
+        self.assertEqual(calls, ["pull", f"--project {main}"])
+
+    def test_a_pull_that_reaches_its_limit_is_followed_by_a_complete_sync(self):
+        said, calls, main = self._launch(pull="time.sleep(60)\n", pull_limit="0.5", said="written")
+        self.assertIn("--pull failed or timed out", said)
+        self.assertEqual(calls, ["pull", f"--project {main}"])
+        self.assertEqual((said.count(BROUGHT), said.count(NOT_CLEAN)), (1, 0), said)
+
+    def test_a_failed_sync_is_one_line_and_the_launch_goes_on(self):
+        """3 included: a forge checkout that may not sync has repaired nothing."""
+        for code, lines in ((1, 1), (2, 1), (3, 1), (4, 0)):
+            with self.subTest(code=code):
+                said, _calls, main = self._launch(code=code)
+                self.assertEqual(said.count(NOT_CLEAN), lines, said)
+                self.assertEqual(said.count(f"tools/onboard/sync_pieces.py --project {main}"), lines, said)
+
+
+class RepoSyncForReal(unittest.TestCase):
+    """harmonic-forge#2208 AC1 and AC3, with the real pull and the real sync: the forge root
+    is a git repo of its own, made of this checkout's tracked files and registered."""
+
+    def setUp(self):
+        self.tree = self.enterContext(tll._FixtureTree())
+        self.root = self.tree.root / "other-forge"
+        names = _git(WORKTREE, "ls-files", "-z").split("\0")
+        for name in filter(None, names):
+            if (WORKTREE / name).is_file():
+                (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy(WORKTREE / name, self.root / name)
+        self.register(self.tree.main)
+        origin = self.tree.root / "forge-origin.git"
+        _git(self.tree.root, "init", "-q", "--bare", "-b", "main", str(origin))
+        _git(self.root, "init", "-q", "-b", "main")
+        self.commit()
+        _git(self.root, "remote", "add", "origin", str(origin))
+        _git(self.root, "push", "-q", "-u", "origin", "main")
+        with (self.tree.main / ".git/info/exclude").open("a") as fh:
+            fh.write(SETTINGS + "\n")
+        self.files = [checkout / SETTINGS for checkout in (self.tree.main, self.tree.lane2, self.tree.lane3)]
+
+    def register(self, main: Path) -> None:
+        self.tree.write_manifest(at=self.root / "projects.toml")
+        text = (self.root / "projects.toml").read_text().replace(f'path = "{self.tree.main}"', f'path = "{main}"')
+        (self.root / "projects.toml").write_text(
+            f'[[project]]\nname = "forge"\nprefix = "F"\npath = "{self.root}"\n\n' + text)
+
+    def commit(self) -> None:
+        _git(self.root, "add", "-A")
+        _git(self.root, "commit", "-q", "--no-verify", "-m", "x")
+
+    def launch(self) -> str:
+        cell = self.tree.run("2", [], LANE_CLI="claude", HARMONIC_FORGE_ROOT=str(self.root))
+        self.assertTrue(cell["launched"], cell.get("stderr"))
+        self.assertNotIn(NOT_CLEAN, cell["stderr"])
+        return cell["stderr"]
+
+    def lose_a_line(self) -> list[str]:
+        """Take the first PreToolUse block out of the main checkout's file; what every file held."""
+        whole = [path.read_text() for path in self.files]
+        data = json.loads(whole[0])
+        del data["hooks"]["PreToolUse"][0]
+        self.files[0].write_text(json.dumps(data))
+        return whole
+
+    def test_a_lost_line_is_back_and_the_launch_says_so_once(self):
+        self.assertEqual(self.launch().count(BROUGHT), 1)
+        whole = self.lose_a_line()
+        self.assertEqual(self.launch().count(BROUGHT), 1)
+        self.assertEqual([path.read_text() for path in self.files], whole)
+        self.assertNotIn(BROUGHT, self.launch())
+
+    def test_a_launch_at_a_tag_stays_there_and_brings_in_nothing_new(self):
+        _git(self.root, "tag", "v1")
+        tagged = _git(self.root, "rev-parse", "HEAD")
+        new = "tools/hooks/remind_gate_readiness_sweep.py"  # a real script that no manifest declares
+        with (self.root / "tools/registry/pieces.core.toml").open("a") as fh:
+            fh.write(f'\n[[piece]]\nname = "brand-new"\nkind = "hook"\nfile = "{new}"\nlevel = "standard"\n'
+                     'codex = false\nwiring = [{event = "Stop", order = 999, guarded = false}]\n')
+        self.commit()
+        _git(self.root, "push", "-q", "origin", "main")
+        _git(self.root, "checkout", "-q", "v1")
+        self.launch()
+        whole = self.lose_a_line()
+        self.assertEqual(self.launch().count(BROUGHT), 1)
+        self.assertEqual(_git(self.root, "rev-parse", "HEAD"), tagged)
+        self.assertEqual([path.read_text() for path in self.files], whole)
+        self.assertNotIn(new, whole[0])
+        _git(self.root, "checkout", "-q", "main")  # the newer piece is real: main does bring it in
+        self.launch()
+        self.assertIn(new, self.files[0].read_text())
+
+    def test_an_unregistered_repo_launches_with_no_line(self):
+        self.register(self.tree.root / "elsewhere")
+        self.commit()
+        self.assertNotIn(BROUGHT, self.launch())
+        self.assertFalse(self.files[0].exists())
 
 
 class RootRefusalLaunch(unittest.TestCase):

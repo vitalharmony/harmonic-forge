@@ -27,7 +27,8 @@ repeated key for example, is skipped and named.
 
 Exit: 0 done; 1 a file was skipped for an error, an opt-out was refused, or the lock was
 held; 2 a manifest is invalid, `lane_hook_overlay` is not declared, or git cannot say where
-the forge root is; 3 this checkout may not sync.
+the forge root is; 3 this checkout may not sync; 4 `--project` names a folder that is not
+a registered checkout.
 
 Size analysis: it has one responsibility, to bring a repo's settings file to what the
 manifests say. It is better kept together because what is written, which lines count as
@@ -375,7 +376,7 @@ def main(argv: list[str] | None = None) -> int:
                 projects = [p for p in projects if p.checkout == args.project.expanduser().resolve()]
                 if not projects:
                     print(f"sync_pieces: {args.project} is not a registered checkout", file=sys.stderr)
-                    return 1
+                    return 4
             return sync(projects, source)
     except (Invalid, manifest.ManifestError) as exc:
         print(f"sync_pieces: nothing written: {exc}", file=sys.stderr)
