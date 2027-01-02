@@ -391,7 +391,7 @@
       "event": "PreToolUse",
       "matcher": "Bash",
       "command": "f=\"${HOME}/harmonic-forge/tools/hooks/afk_defer.py\"; [ -f \"$f\" ] && python3 \"$f\" || true",
-      "reason": "registered in HRSE2 settings by 2ed886528 (harmonic-forge#1338, afk mode) after the previous freeze; not in the Forge lane set (harmonic-forge#902 handoff, design alternative 3)"
+      "reason": "in the Forge lane hook set since harmonic-forge#2206; HRSE2's settings keep it for a session with no lane"
     },
     {
       "event": "UserPromptSubmit",

@@ -25,17 +25,9 @@ codex = true
 
 [[piece.wiring]]
 event = "PreToolUse"
-list = "repo"
-order = 26
+order = 36
 matcher = "Bash"
 timeout = 10
-guarded = true
-
-[[piece.wiring]]
-event = "PreToolUse"
-list = "codex"
-order = 10
-matcher = "^Bash$"
 guarded = true
 
 [[piece]]
@@ -322,8 +314,7 @@ codex = false
 
 [[piece.wiring]]
 event = "PreToolUse"
-list = "repo"
-order = 15
+order = 35
 matcher = "Bash"
 timeout = 30
 guarded = false
@@ -508,8 +499,7 @@ codex = false
 
 [[piece.wiring]]
 event = "PreToolUse"
-list = "repo"
-order = 8
+order = 34
 matcher = "Bash"
 timeout = 15
 guarded = false

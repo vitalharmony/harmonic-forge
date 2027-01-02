@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import dataclasses
 import datetime
 import fcntl
 import io
@@ -205,6 +206,20 @@ class WhatIsWritten(Base):
                 self.assertEqual(handler.get("onFailure"), "block" if refuses else None, handler)
         self.assertTrue(all(seen.values()), seen)
 
+    def test_a_lane_gives_back_every_refusal_the_file_leaves_out(self) -> None:
+        """Lanes read the file too, and a later source's `onFailure` wins, so a PreToolUse line
+        without the key must be in a lane list, which launch settings put last."""
+        lanes = {(block.get("matcher"), handler["command"])
+                 for name in ("lane_hooks.json", "lane_hooks.operator.json")
+                 for block in json.loads((REAL / "tools/lane" / name).read_text())["hooks"]["PreToolUse"]
+                 for handler in block["hooks"] if handler.get("onFailure") == "block"}
+        for name in ("no_lane_hooks.json", "no_lane_hooks.operator.json"):
+            for block in json.loads((REAL / "tools/registry" / name).read_text())["hooks"]["PreToolUse"]:
+                for handler in block["hooks"]:
+                    if handler.get("onFailure") != "block":
+                        with self.subTest(command=handler["command"]):
+                            self.assertIn((block.get("matcher"), handler["command"]), lanes)
+
     def test_project_writes_that_repo_only(self) -> None:
         code, text = self.run_sync("--project", str(self.two))
         self.assertEqual(code, 0, text)
@@ -370,6 +385,16 @@ class WhatIsLeftOut(Base):
                 self.assertEqual(len(commands(self.got(self.one))), ALL)
                 if script:
                     self.assertIn(script, self.scripts(self.one))
+
+    def test_every_optional_piece_is_left_out_or_named(self) -> None:  # AC3
+        """Over the shipped manifests: no opt-out is accepted and then changes nothing."""
+        source = S.Source(S.manifest.load(self.registry))
+        (one,) = [p for p in S.manifest.load(self.registry) if p.name == "one"]
+        for piece in (p for p in pieces_of("core", "operator") if p["level"] == "optional"):
+            with self.subTest(piece=piece["name"]):
+                entry = dataclasses.replace(one, opt_out=((piece["name"], "a reason"),))
+                changes = source.wanted(entry, self.one) != source.wanted(one, self.one)
+                self.assertNotEqual(changes, bool(source.opt_outs(entry)[1]))
 
     def test_a_bad_opt_out_of_a_repo_without_a_checkout_is_named(self) -> None:
         """Written above `path`, the table takes `path` as one more opt-out."""

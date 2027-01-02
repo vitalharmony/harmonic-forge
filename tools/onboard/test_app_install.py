@@ -332,10 +332,11 @@ class Migration(InstallCase):
         entry = self.app_entry(
             extra='workspace = "w"\nmilestones = true\nactive_milestones = ["@current-release", "Later"]\n'
                   f'onboarded = true\ntoken_exception = "a \\"reason\\""\nworktree_dir = "{self.app.parent}"\n'
-                  'board_path = "/app"\naudience = "client"\n',
+                  'board_path = "/app"\naudience = "client"\nopt_out = { mypy_cwd_trap = "no Python" }\n',
             protocol='[project.protocol]\nworktree_name = "{checkout}-lane{lane}"\n' + self.LANE_KEYS
                      + 'runs_lane3 = true\nrebase_regenerate = { "docs/a b.md" = "docs" }\n'
                        'rebase_provision_task = "provision"\n')
+        self.assertLessEqual(set(LEFT_BEHIND), set(entry))  # each key left behind is tried
         base = manifest.by_repo(self.manifest)["acme/app"]
         before = self.manifest.read_bytes()
         out = self.run_it("--migrate").stdout

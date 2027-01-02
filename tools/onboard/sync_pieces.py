@@ -129,7 +129,7 @@ class Source:
                        and any(w.get("list", "lane") in ("lane", "repo") for w in p.get("wiring", []))}
         #: what some machine's sync writes, so what an opt-out can leave out
         self._synced = {p["name"] for p in every if "lane_only" not in p
-                        and (p["kind"] == "permission" or p.get("file") in self._files)}
+                        and (p["kind"] == "permission" or p["kind"] == "hook" and p["file"] in self._files)}
         self._files |= {e["file"] for data in manifests.values() for e in data.get("retired", []) if "file" in e}
         self._own = []
         for form in (hookset_root.PLAIN_COMMAND, hookset_root.GUARDED_COMMAND):
